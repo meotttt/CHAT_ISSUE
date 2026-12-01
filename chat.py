@@ -6320,8 +6320,9 @@ def main():
     init_db()
     ensure_broadcast_tables()
     application = ApplicationBuilder().token(TOKEN).build()
-    application.add_handler( CommandHandler("sendd", send_broadcast_command))
-    application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
+    application.add_handler(CommandHandler("sendd", send_broadcast_command))
+    application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
+
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
     application.add_handler(CommandHandler("shop", shop))
