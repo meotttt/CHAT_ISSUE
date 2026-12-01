@@ -769,7 +769,7 @@ def save_season_snapshot(conn, season_number: int):
                 COALESCE(u.stars, 0),
                 COALESCE(u.max_stars, 0),
                 COALESCE(u.stars_all_time, 0),
-                COALESCE(u.season_reg_total, 0),
+                COALESCE(u.vseregnyt, 0),
                 COALESCE(u.season_reg_success, 0),
                 COALESCE(u.points, 0),
                 COALESCE(c.cards_total, 0),
@@ -785,7 +785,7 @@ def save_season_snapshot(conn, season_number: int):
                 GROUP BY user_id
             ) c ON c.user_id = u.user_id
             WHERE
-                COALESCE(u.season_reg_total, 0) > 0
+                COALESCE(u.vseregnyt, 0) > 0
                 OR COALESCE(u.stars, 0) > 0
             ON CONFLICT (telegram_user_id) DO UPDATE SET
                 bot_user_id = EXCLUDED.bot_user_id,
@@ -880,7 +880,7 @@ async def check_season_reset(context=None):
             cursor.execute("""
                 UPDATE moba_users
                 SET stars = 0,
-                    season_reg_total = 0,
+                    vseregnyt = 0,
                     season_reg_success = 0
             """)
 
@@ -970,7 +970,7 @@ async def manual_reset_season_command(update: Update, context: ContextTypes.DEFA
         if current_active_display_season_id:
             cursor.execute("""
                 INSERT INTO moba_season_history (user_id, season_id, total_games, wins, final_rank)
-                SELECT user_id, %s, season_reg_total, season_reg_success, 
+                SELECT user_id, %s, vseregnyt, season_reg_success, 
                        CASE WHEN stars > 0 THEN get_rank_info(stars)::text ELSE 'Игрок AFK в этом сезоне' END
                 FROM moba_users
                 ON CONFLICT DO NOTHING;
@@ -989,7 +989,7 @@ async def manual_reset_season_command(update: Update, context: ContextTypes.DEFA
             new_display_season_id = to_roman(roman_season_counter) + " SEASON"
 
         # 4. Сбрасываем текущие звезды и сезонную статистику игроков
-        cursor.execute("UPDATE moba_users SET stars = 0, season_reg_total = 0, season_reg_success = 0;")
+        cursor.execute("UPDATE moba_users SET stars = 0, vseregnyt = 0, season_reg_success = 0;")
 
         # 5. Обновляем системные настройки
         now = datetime.now()
@@ -1293,7 +1293,7 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     user["coins"] += coins
     user["reg_total"] = user.get("reg_total", 0) + 1
-    user["season_reg_total"] = user.get("season_reg_total", 0) + 1
+    user["vseregnyt"] = user.get("vseregnyt", 0) + 1
 
     if win:
         user["stars"] += 1
@@ -1410,7 +1410,7 @@ def get_moba_user(user_id):
         user_dict.setdefault('stars_all_time', 0)
         user_dict.setdefault('reg_total', 0)
         user_dict.setdefault('reg_success', 0)
-        user_dict.setdefault('season_reg_total', 0)
+        user_dict.setdefault('vseregnyt', 0)
         user_dict.setdefault('season_reg_success', 0)
         user_dict.setdefault('premium_until', None)
         user_dict['last_mobba_time'] = float(user_dict.get('last_mobba_time') or 0)
@@ -1816,7 +1816,7 @@ def save_moba_user(user):
                 stars_all_time = %s,
                 reg_total = %s,
                 reg_success = %s,
-                season_reg_total = %s,
+                vseregnyt = %s,
                 season_reg_success = %s,
                 premium_until = %s,
                 last_mobba_time = %s,
@@ -1842,7 +1842,7 @@ def save_moba_user(user):
             user.get('stars_all_time', 0),
             user.get('reg_total', 0),
             user.get('reg_success', 0),
-            user.get('season_reg_total', 0),
+            user.get('vseregnyt', 0),
             user.get('season_reg_success', 0),
             user.get('premium_until'),
             float(user.get('last_mobba_time') or 0),
@@ -2114,7 +2114,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     max_rank, _ = get_rank_info(user.get("stars_all_time", 0))
 
     # Сезонные данные
-    season_games = user.get("season_reg_total", 0)
+    season_games = user.get("vseregnyt", 0)
     season_wins = user.get("season_reg_success", 0)
     season_winrate = (season_wins / season_games * 100) if season_games > 0 else 0.0
 
@@ -4066,7 +4066,7 @@ def init_db():
                 stars_all_time INTEGER DEFAULT 0,
                 reg_total INTEGER DEFAULT 0,
                 reg_success INTEGER DEFAULT 0,
-                season_reg_total INTEGER DEFAULT 0,
+                vseregnyt INTEGER DEFAULT 0,
                 season_reg_success INTEGER DEFAULT 0,
                 premium_until TIMESTAMP WITH TIME ZONE,
                 last_mobba_time DOUBLE PRECISION DEFAULT 0,
@@ -4082,12 +4082,12 @@ def init_db():
             );
         """)
 
-        cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_total INTEGER DEFAULT 0;")
+        cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS vseregnyt INTEGER DEFAULT 0;")
         cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_success INTEGER DEFAULT 0;")
 
         
         cursor.execute("""
-        ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_total INTEGER DEFAULT 0;
+        ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS vseregnyt INTEGER DEFAULT 0;
         ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_success INTEGER DEFAULT 0;
         
             CREATE TABLE IF NOT EXISTS moba_season_history (
