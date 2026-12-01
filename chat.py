@@ -1279,7 +1279,7 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     now = time.time()
 
     if now - user.get("last_reg_time", 0) < 1200:
-        wait = int(1 - (now - user["last_reg_time"]))
+        wait = int(1200 - (now - user["last_reg_time"]))
         await update.message.reply_text(
             f"⏳ <b>Поиск матча</b>\n<blockquote>Катку можно регнуть через {wait // 60} мин {wait % 60} сек</blockquote>",
             parse_mode=ParseMode.HTML)
