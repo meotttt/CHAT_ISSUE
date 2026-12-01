@@ -5,7 +5,6 @@ import os
 import random
 from psycopg2 import Error
 from time import monotonic
-
 import re
 import time
 import html
@@ -971,6 +970,10 @@ async def reset_all_cards_command(update: Update, context: ContextTypes.DEFAULT_
     finally:
         if conn:
             conn.close()
+async def check_season_reset(context=None):
+    now = datetime.now(timezone.utc)
+
+    conn = None
 
 #3.втоматически проверяет наступление нового игрового сезона (Весна/Лето/Осень/Зима) и обнуляет звезды игроков
     try:
