@@ -1943,7 +1943,7 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     now = time.time()
     is_premium = user["premium_until"] and user["premium_until"] > datetime.now(timezone.utc)
-    base_cooldown = 14400  # 4 часа (нормальное значение)
+    base_cooldown = 1  # 4 часа (нормальное значение)
     if is_premium: base_cooldown *= 0.75
 
     time_passed = now - user["last_mobba_time"]
