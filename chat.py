@@ -1278,7 +1278,7 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = get_moba_user(update.effective_user.id)
     now = time.time()
 
-    if now - user.get("last_reg_time", 0) < 1200:
+    if now - user.get("last_reg_time", 0) < 10:
         wait = int(1200 - (now - user["last_reg_time"]))
         await update.message.reply_text(
             f"⏳ <b>Поиск матча</b>\n<blockquote>Катку можно регнуть через {wait // 60} мин {wait % 60} сек</blockquote>",
@@ -1943,7 +1943,7 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     now = time.time()
     is_premium = user["premium_until"] and user["premium_until"] > datetime.now(timezone.utc)
-    base_cooldown = 1  # 4 часа (нормальное значение)
+    base_cooldown = 14400  # 4 часа (нормальное значение)
     if is_premium: base_cooldown *= 0.75
 
     time_passed = now - user["last_mobba_time"]
