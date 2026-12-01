@@ -4,6 +4,8 @@ import logging
 import os
 import random
 from psycopg2 import Error
+from time import monotonic
+
 import re
 import time
 import html
@@ -23,6 +25,7 @@ from psycopg2.extras import DictCursor
 from telegram.error import BadRequest
 from functools import wraps, partial
 from dotenv import load_dotenv
+_COMMANDS_CLICKED = set()
 
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
