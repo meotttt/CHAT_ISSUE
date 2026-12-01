@@ -935,101 +935,147 @@ async def delete_message_callback(update: Update, context: ContextTypes.DEFAULT_
     except Exception as e:
         logger.warning(f"Не удалось удалить сообщение: {e}")
 
-#4.команда /reset_season для админа, позволяющая вручную сбросить сезон и обнулить звезды
-async def manual_reset_season_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# /reset_season — сохраняет завершённый сезон и запускает следующий.
+async def manual_reset_season_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     user_id = update.effective_user.id
 
     if user_id != ADMIN_ID:
-        await update.message.reply_text("❌ У вас нет прав для выполнения этой команды.")
+        await update.effective_message.reply_text(
+            "❌ У вас нет прав для выполнения этой команды."
+        )
         return
 
     if not context.args or context.args[0].lower() != "подтверждаю":
-        await update.message.reply_text(
-            "⚠️ <b>ВНИМАНИЕ! Вы собираетесь сбросить игровой сезон вручную.</b>\n\n"
-            "Это действие сбросит текущие звезды (stars) и сезонную статистику у <b>ВСЕХ</b> игроков в базе данных в 0.\n"
-            "<i>(Общие звезды за все время и рекорды останутся нетронутыми).</i>\n\n"
-            "Если вы уверены, отправьте команду строго в таком виде:\n"
+        await update.effective_message.reply_text(
+            "⚠️ <b>Ручной сброс сезона</b>\n\n"
+            "Бот сохранит данные участников в отдельную таблицу "
+            "и сбросит сезонные звёзды, игры и победы у всех игроков.\n\n"
+            "Общие звёзды, рекорды и карты останутся.\n\n"
+            "Для подтверждения отправь:\n"
             "<code>/reset_season подтверждаю</code>",
-            parse_mode=ParseMode.HTML)
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     conn = None
+    committed = False
+
     try:
         conn = get_db_connection()
-        cursor = conn.cursor()
 
-        # 1. Получаем текущие данные счетчиков
-        cursor.execute("SELECT value FROM system_settings WHERE key = 'roman_season_counter';")
-        roman_season_counter_str = cursor.fetchone()[0] if cursor.rowcount > 0 else '0'
-        roman_season_counter = int(roman_season_counter_str)
+        with conn.cursor() as cursor:
+            # Тот же ключ использует автоматический сброс.
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(%s)",
+                (92734125,),
+            )
 
-        cursor.execute("SELECT value FROM system_settings WHERE key = 'current_active_display_season_id';")
-        current_active_display_season_id = cursor.fetchone()[0] if cursor.rowcount > 0 else None
+            cursor.execute(
+                "SELECT value FROM system_settings WHERE key = 'season_number'"
+            )
+            row = cursor.fetchone()
 
-        # 2. Сохраняем статистику текущих игроков в историю предыдущего сезона
-        if current_active_display_season_id:
+            if not row or not row[0]:
+                raise ValueError(
+                    "В system_settings не указан season_number. "
+                    "Сброс отменён."
+                )
+
+            current_season = int(row[0])
+            if current_season < 1:
+                raise ValueError("Некорректный номер сезона")
+
+            table_name = f"season_{current_season}"
+
+            # Не перезаписываем ранее созданную историю.
+            cursor.execute(
+                "SELECT to_regclass(%s)",
+                (f"public.{table_name}",),
+            )
+            if cursor.fetchone()[0] is not None:
+                raise RuntimeError(
+                    f"Таблица {table_name} уже существует. "
+                    "Проверь её содержимое перед сбросом."
+                )
+
+            # Снимок сохраняется в таблицу season_N.
+            # Эта функция НЕ должна вызывать conn.commit() сама.
+            save_season_snapshot(conn, current_season)
+
+            # Убеждаемся, что функция действительно создала таблицу.
+            cursor.execute(
+                "SELECT to_regclass(%s)",
+                (f"public.{table_name}",),
+            )
+            if cursor.fetchone()[0] is None:
+                raise RuntimeError(
+                    f"Таблица {table_name} не была создана"
+                )
+
             cursor.execute("""
-                INSERT INTO moba_season_history (user_id, season_id, total_games, wins, final_rank)
-                SELECT user_id, %s, vseregnyt, season_reg_success, 
-                       CASE WHEN stars > 0 THEN get_rank_info(stars)::text ELSE 'Игрок AFK в этом сезоне' END
-                FROM moba_users
-                ON CONFLICT DO NOTHING;
-            """, (current_active_display_season_id,))
+                UPDATE moba_users
+                SET stars = 0,
+                    vseregnyt = 0,
+                    season_reg_success = 0
+            """)
 
-        # 3. Определяем новый ID для отображаемого сезона
-        new_display_season_id = ""
-        if current_active_display_season_id == "1/2 SEASON":
-            new_display_season_id = to_roman(1) + " SEASON"
-            roman_season_counter = 1
-        elif current_active_display_season_id is None or roman_season_counter == 0:
-            new_display_season_id = "1/2 SEASON"
-            roman_season_counter = 0
-        else:
-            roman_season_counter += 1
-            new_display_season_id = to_roman(roman_season_counter) + " SEASON"
+            next_season = current_season + 1
 
-        # 4. Сбрасываем текущие звезды и сезонную статистику игроков
-        cursor.execute("UPDATE moba_users SET stars = 0, vseregnyt = 0, season_reg_success = 0;")
+            # Автоматическая проверка не сбросит сезон повторно
+            # в том же календарном периоде.
+            trigger_id = get_current_calendar_season_id(
+                datetime.now(timezone.utc)
+            )
 
-        # 5. Обновляем системные настройки
-        now = datetime.now()
-        manual_trigger_id = f"{now.year}_MANUAL_{now.strftime('%m%d_%H%M')}"
-        cursor.execute("""
-            INSERT INTO system_settings (key, value) 
-            VALUES ('last_monthly_trigger_season', %s)
-            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
-        """, (manual_trigger_id,)) # Для ручного сброса тоже обновляем триггер, чтобы не сработало дважды
+            settings = (
+                ("season_number", str(next_season)),
+                ("current_active_display_season_id", f"{next_season} сезон"),
+                ("last_monthly_trigger_season", trigger_id),
+            )
 
-        cursor.execute("""
-            INSERT INTO system_settings (key, value) 
-            VALUES ('roman_season_counter', %s)
-            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
-        """, (str(roman_season_counter),))
-
-        cursor.execute("""
-            INSERT INTO system_settings (key, value) 
-            VALUES ('current_active_display_season_id', %s)
-            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
-        """, (new_display_season_id,))
+            for key, value in settings:
+                cursor.execute("""
+                    INSERT INTO system_settings (key, value)
+                    VALUES (%s, %s)
+                    ON CONFLICT (key)
+                    DO UPDATE SET value = EXCLUDED.value
+                """, (key, value))
 
         conn.commit()
+        committed = True
 
-        await update.message.reply_text(
-            f"✅ <b>Игровой сезон успешно сброшен вручную!</b>\n\n"
-            f"• Текущие звезды и сезонная статистика всех игроков обнулены.\n"
-            f"• Новый сезон: <b>{new_display_season_id}</b>",
-            parse_mode=ParseMode.HTML
+        logger.info(
+            "Администратор %s сохранил сезон %s в %s и начал сезон %s",
+            user_id, current_season, table_name, next_season,
         )
-        logger.info(f"Администратор {user_id} вручную обнулил сезон. Установлен ID: {new_display_season_id}")
 
-    except Exception as e:
-        logger.error(f"Ошибка ручного сброса сезона: {e}", exc_info=True)
-        if conn:
+    except Exception:
+        if conn and not committed:
             conn.rollback()
-        await update.message.reply_text("❌ Произошла ошибка при выполнении операции в базе данных.")
+
+        logger.exception("Ошибка ручного сброса сезона")
+        await update.effective_message.reply_text(
+            "❌ Не удалось сохранить и сбросить сезон. "
+            "Проверь логи бота; повторно команду пока не запускай."
+        )
+        return
+
     finally:
         if conn:
             conn.close()
+
+    # Отправляем ответ уже после успешного сохранения в БД.
+    await update.effective_message.reply_text(
+        f"✅ Сезон <b>{current_season}</b> сохранён "
+        f"в таблицу <code>{table_name}</code>.\n"
+        f"🏆 Начался сезон <b>{next_season}</b>.\n\n"
+        "Сезонные звёзды, игры и победы сброшены; "
+        "карты и общие рекорды сохранены.",
+        parse_mode=ParseMode.HTML,
+    )
             
 async def reset_all_cards_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
