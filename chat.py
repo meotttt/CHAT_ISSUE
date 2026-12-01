@@ -6314,7 +6314,7 @@ async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     init_db()
     application = ApplicationBuilder().token(TOKEN).build()
-
+    application.add_handler( CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
     application.add_handler(CommandHandler("shop", shop))
