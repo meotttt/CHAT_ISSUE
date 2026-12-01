@@ -28,6 +28,8 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import CommandHandler, ContextTypes
 from psycopg2.extras import DictCursor
+# Ограничение параллельных отправок рассылки
+BROADCAST_CONCURRENCY = 3
 
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
