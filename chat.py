@@ -296,6 +296,12 @@ async def collect_broadcast_message(
         f"Добавлено сообщений: {len(messages)}.\n"
         "Продолжай отправлять или заверши сбор командой /offsendd."
     )
+    logger.info(
+        "Broadcast collector: user=%s active=%s message_id=%s",
+        update.effective_user.id,
+        context.user_data.get("broadcast_mode"),
+        update.effective_message.message_id,
+    )
 
 
 async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
