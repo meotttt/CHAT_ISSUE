@@ -4055,7 +4055,7 @@ def init_db():
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS moba_users (
-                user_id BIGINT PRIMARY KEY,
+                
                 nickname TEXT DEFAULT 'моблер',
                 game_id TEXT,
                 points INTEGER DEFAULT 0,
@@ -4064,9 +4064,10 @@ def init_db():
                 stars INTEGER DEFAULT 0,
                 max_stars INTEGER DEFAULT 0,
                 stars_all_time INTEGER DEFAULT 0,
+                vseregnyt INTEGER DEFAULT 0,
                 reg_total INTEGER DEFAULT 0,
                 reg_success INTEGER DEFAULT 0,
-                vseregnyt INTEGER DEFAULT 0,
+                
                 season_reg_success INTEGER DEFAULT 0,
                 premium_until TIMESTAMP WITH TIME ZONE,
                 last_mobba_time DOUBLE PRECISION DEFAULT 0,
@@ -4078,6 +4079,7 @@ def init_db():
                 bought_luck_week INTEGER DEFAULT 0,
                 bought_protection_week INTEGER DEFAULT 0,
                 last_daily_reset TIMESTAMP WITH TIME ZONE,
+                user_id BIGINT PRIMARY KEY,
                 last_weekly_reset TIMESTAMP WITH TIME ZONE
             );
         """)
