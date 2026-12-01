@@ -2233,8 +2233,8 @@ async def handle_all_season_info(update: Update, context: ContextTypes.DEFAULT_T
         )
         NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
     
-        else:
-            await safe_edit_message_text(query, text, reply_markup)
+    else:
+        await safe_edit_message_text(query, text, reply_markup)
 
 async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
