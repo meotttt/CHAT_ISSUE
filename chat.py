@@ -995,11 +995,7 @@ async def manual_reset_season_command(
                 "SELECT to_regclass(%s)",
                 (f"public.{table_name}",),
             )
-            if cursor.fetchone()[0] is not None:
-                raise RuntimeError(
-                    f"Таблица {table_name} уже существует. "
-                    "Проверь её содержимое перед сбросом."
-                )
+
 
             # Снимок сохраняется в таблицу season_N.
             # Эта функция НЕ должна вызывать conn.commit() сама.
