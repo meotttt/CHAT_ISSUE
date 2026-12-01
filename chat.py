@@ -2556,15 +2556,7 @@ async def check_shop_reset(user):
         user["last_weekly_reset"] = now
 
     return user
-logger.info(
-    "Лимиты магазина user=%s: booster=%s luck=%s protect=%s daily_reset=%s weekly_reset=%s",
-    user_id,
-    user.get("bought_booster_today"),
-    user.get("bought_luck_week"),
-    user.get("bought_protection_week"),
-    user.get("last_daily_reset"),
-    user.get("last_weekly_reset"),
-)
+
 
 async def create_shop_keyboard(user, bot):
     user_id = user['user_id']
@@ -2667,6 +2659,15 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     time_to_weekly = next_weekly - now
     time_str = now.strftime("%H:%M:%S")
     coins = user.get('coins', 0)
+    logger.info(
+        "Лимиты магазина user=%s: booster=%s luck=%s protect=%s daily_reset=%s weekly_reset=%s",
+        user_id,
+        user.get("bought_booster_today"),
+        user.get("bought_luck_week"),
+        user.get("bought_protection_week"),
+        user.get("last_daily_reset"),
+        user.get("last_weekly_reset"),
+    )
     diamonds = user.get('diamonds', 0)
     text = (
         f"<b>🛍 «Магазин»  </b>\n"
