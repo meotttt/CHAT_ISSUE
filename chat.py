@@ -899,6 +899,65 @@ async def check_season_reset():
                 roman_season_counter += 1
                 new_display_season_id = to_roman(roman_season_counter) + " SEASON"
 
+            completed_season_id = f"{current_number} сезон"
+
+            cursor.execute("""
+                INSERT INTO moba_season_history (
+                    season_id,
+                    user_id,
+                    nickname,
+                    game_id,
+                    season_stars,
+                    max_stars,
+                    stars_all_time,
+                    season_games,
+                    season_wins,
+                    season_points,
+                    season_cards_count,
+                    final_rank
+                )
+                SELECT
+                    %s,
+                    u.user_id,
+                    COALESCE(NULLIF(u.nickname, ''), 'моблер'),
+                    u.game_id,
+                    COALESCE(u.stars, 0),
+                    COALESCE(u.max_stars, 0),
+                    COALESCE(u.stars_all_time, 0),
+                    COALESCE(u.season_reg_total, 0),
+                    COALESCE(u.season_reg_success, 0),
+                    COALESCE(u.points, 0),
+                    COALESCE(cards.card_count, 0),
+                    CASE
+                        WHEN COALESCE(u.stars, 0) > 0
+                            THEN u.stars::text
+                        ELSE 'Игрок AFK в этом сезоне'
+                    END
+                FROM moba_users AS u
+                LEFT JOIN (
+                    SELECT user_id, COUNT(*) AS card_count
+                    FROM moba_inventory
+                    GROUP BY user_id
+                ) AS cards ON cards.user_id = u.user_id
+                ON CONFLICT (season_id, user_id) DO UPDATE SET
+                    nickname = EXCLUDED.nickname,
+                    game_id = EXCLUDED.game_id,
+                    season_stars = EXCLUDED.season_stars,
+                    max_stars = EXCLUDED.max_stars,
+                    stars_all_time = EXCLUDED.stars_all_time,
+                    season_games = EXCLUDED.season_games,
+                    season_wins = EXCLUDED.season_wins,
+                    season_points = EXCLUDED.season_points,
+                    season_cards_count = EXCLUDED.season_cards_count,
+                    final_rank = EXCLUDED.final_rank,
+                    saved_at = NOW()
+            """, (completed_season_id,))
+            
+            
+
+
+            
+
             # --- Шаг 3: Сбрасываем текущие звезды и сезонную статистику игроков ---
             cursor.execute("UPDATE moba_users SET stars = 0, season_reg_total = 0, season_reg_success = 0;")
             
