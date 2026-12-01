@@ -4467,7 +4467,7 @@ async def prayer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     is_friday = current_time.weekday() == 4
 # Ночной промежуток пересекает полночь.
-is_early_morning = current_time.hour >= 21 or current_time.hour < 1
+    is_early_morning = current_time.hour >= 21 or current_time.hour < 1
     if (is_friday or is_early_morning) and random.random() < 0.08:
         cursed_until_new = current_time + timedelta(hours=8)
         await asyncio.to_thread(update_curse_db, user_id, cursed_until_new)
