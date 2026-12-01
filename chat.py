@@ -52,8 +52,6 @@ DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 
 
 
-BROADCAST_CONCURRENCY = 8
-
 
 def ensure_broadcast_tables() -> None:
     """Создаёт таблицы получателей и рассылок, не удаляя старые данные."""
@@ -374,17 +372,6 @@ async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT
 # asyncio.run(asyncio.to_thread(ensure_broadcast_tables))  # НЕ использовать внутри работающего event loop.
 # Вместо этого предпочтительно добавить async post_init в ApplicationBuilder или вызвать
 # ensure_broadcast_tables() синхронно до application.run_polling().
-
-
-
-
-
-
-
-
-
-
-
 
 
 
