@@ -6442,6 +6442,9 @@ def main():
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
+    application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
+   
+
     application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message,),group=-1,)
 
 
