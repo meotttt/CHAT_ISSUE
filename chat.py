@@ -5358,9 +5358,6 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         except Exception as e:
             logger.error(f"Ошибка 'send_papa': {e}")
 
-    elif data == 'show_commands':
-        await send_command_list(update, context)
-
     elif data.startswith('gospel_top_'):
         parts = data.split('_')
         view = parts[2]
