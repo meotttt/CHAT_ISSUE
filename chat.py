@@ -126,16 +126,18 @@ COLLECTION_SHORT_MAP = {
 
 
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
+# Меняет текст меню; повторное отображение того же текста допустимо.
 async def safe_edit_message_text(query, text, reply_markup=None):
     try:
-        await query.edit_message_text(text=text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-    except BadRequest as e:
-        if "Message is not modified" in str(e):
-            logger.info("Сообщение не изменено.")
-        else:
-            logger.error(f"Ошибка редактирования сообщения: {e}")
-    except Exception as e:
-        logger.error(f"Непредвиденная ошибка при редактировании: {e}")
+        return await query.edit_message_text(
+            text=text,
+            reply_markup=reply_markup,
+            parse_mode=ParseMode.HTML,        )
+    except BadRequest as exc:
+        if "message is not modified" in str(exc).lower():
+            return None
+        raise
+
 
 def to_roman(num):
     if not isinstance(num, int) or not (0 < num < 4000):
@@ -3103,12 +3105,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     if row:
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton(" 🛍 В МАГАЗИН", callback_data="back_to_shop")])
-    try:
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
-    except BadRequest:
-        await context.bot.send_message(chat_id=user_id, text=text, reply_markup=InlineKeyboardMarkup(keyboard),
-                                       parse_mode=ParseMode.HTML)
-
+    await safe_edit_message_text(query,text,InlineKeyboardMarkup(keyboard),)
 
 async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, now: datetime,
                             premium_invoice_link, bo_invoice_link):
