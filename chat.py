@@ -252,53 +252,46 @@ async def _send_one_broadcast(context, semaphore, broadcast_id: int, chat: dict,
 
 
 async def send_broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Админская рассылка: /sendd текст; пересылаемые медиа лучше добавить отдельно."""
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
-        await update.effective_message.reply_text("❌ Команда доступна только администратору.")
-        return
-
-    body = " ".join(context.args).strip()
-    if not body:
         await update.effective_message.reply_text(
-            "Использование: /sendd текст сообщения\n"
-            "Отправка идёт всем известным личным чатам и группам, где бот видел сообщения."
+            "❌ Команда доступна только администратору."
         )
         return
-    if len(body) > 4096:
-        await update.effective_message.reply_text("❌ Сообщение длиннее лимита Telegram (4096 символов).")
-        return
 
-    try:
-        broadcast_id = await asyncio.to_thread(create_broadcast, ADMIN_ID, body)
-        targets = await asyncio.to_thread(get_broadcast_targets)
-    except Exception:
-        logger.exception("Не удалось подготовить рассылку")
-        await update.effective_message.reply_text("❌ Не удалось подготовить рассылку. Проверь логи и БД.")
-        return
-
-    if not targets:
-        await update.effective_message.reply_text(
-            "Пока нет сохранённых получателей. Бот должен сначала увидеть сообщение в личке/группе."
-        )
-        return
+    context.user_data["broadcast_mode"] = True
+    context.user_data["broadcast_messages"] = []
 
     await update.effective_message.reply_text(
-        f"📣 Начинаю рассылку №{broadcast_id} по {len(targets)} чатам."
+        "📣 Режим сбора рассылки включён.\n\n"
+        "Отправляй мне сообщения по одному: текст с форматированием, "
+        "фото, видео, стикеры и другие поддерживаемые материалы.\n\n"
+        "Когда закончишь — отправь /offsendd.\n"
+        "Чтобы отменить — /offsendd отмена."
     )
 
-    semaphore = asyncio.Semaphore(BROADCAST_CONCURRENCY)
-    results = await asyncio.gather(*(
-        _send_one_broadcast(context, semaphore, broadcast_id, chat, body)
-        for chat in targets
-    ))
-    sent = results.count("sent")
-    unreachable = results.count("unreachable")
-    failed = results.count("failed")
+async def collect_broadcast_message(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    message = update.effective_message
+    user = update.effective_user
 
-    await update.effective_message.reply_text(
-        f"✅ Рассылка №{broadcast_id} завершена.\n"
-        f"Отправлено: {sent}\nНедоступно: {unreachable}\nОшибок: {failed}\n\n"
-        f"Удалить рассылку: /delbroadcast {broadcast_id}"
+    if (
+        not message
+        or not user
+        or user.id != ADMIN_ID
+        or not context.user_data.get("broadcast_mode")
+    ):
+        return
+
+    # Сохраняем исходный Telegram Message для copy_message:
+    # это сохраняет форматирование, custom emoji, медиа и стикеры.
+    messages = context.user_data.setdefault("broadcast_messages", [])
+    messages.append(message)
+
+    await message.reply_text(
+        f"Добавлено сообщений: {len(messages)}.\n"
+        "Продолжай отправлять или заверши сбор командой /offsendd."
     )
 
 
@@ -6440,6 +6433,7 @@ def main():
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
+
 
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
