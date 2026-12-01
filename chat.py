@@ -25,7 +25,6 @@ from psycopg2.extras import DictCursor
 from telegram.error import BadRequest
 from functools import wraps, partial
 from dotenv import load_dotenv
-_COMMANDS_CLICKED = set()
 
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
@@ -1702,12 +1701,21 @@ def save_moba_user(user):
             user['user_id']
         )
         cursor.execute(sql, params)
+
+        if cursor.rowcount != 1:
+            raise RuntimeError(f"Профиль {user['user_id']} не найден при сохранении")
         conn.commit()
-    except Exception as e:
-        if conn: conn.rollback()
-        logger.error(f"Ошибка сохранения пользователя {user.get('user_id')}: {e}", exc_info=True)
+
+    except Exception:
+        if conn:
+            conn.rollback()
+
+        logger.exception("Ошибка сохранения пользователя %s",user.get("user_id"),)
+        raise
+
     finally:
-        if conn: conn.close()
+        if conn:
+            conn.close()
 
 
 def add_card_to_inventory(user_id, card):
@@ -1826,7 +1834,6 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(wait_text, parse_mode=ParseMode.HTML)
         return
 
-    card_id = random.choice(list(CARDS.keys()))
     card_info = CARDS[card_id]
     rarity = FIXED_CARD_RARITIES.get(card_id, "regular card")
     raw_collection_name = card_info.get("collection", "").strip()
@@ -2493,23 +2500,36 @@ async def get_cards_for_pack(rarity):
     return card_names.get(rarity, [])
 
 
+def as_utc(value):
+    """Приводит datetime к UTC; старые даты без зоны считаются UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 async def check_shop_reset(user):
+    """Сбрасывает дневные и недельные лимиты покупок."""
+    if user is None:
+        raise ValueError("Не удалось загрузить профиль для магазина")
+
     now = datetime.now(timezone.utc)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = today_start - timedelta(days=now.weekday())
 
-    last_daily_reset = user.get('last_daily_reset')
-    if not last_daily_reset or last_daily_reset.date() < now.date():
-        user['bought_booster_today'] = 0
-        user['last_daily_reset'] = now
+    last_daily = as_utc(user.get("last_daily_reset"))
+    if last_daily is None or last_daily < today_start:
+        user["bought_booster_today"] = 0
+        user["last_daily_reset"] = now
 
-    last_weekly_reset = user.get('last_weekly_reset')
-    # 0 - это понедельник
-    if not last_weekly_reset or (now.weekday() == 0 and last_weekly_reset.date() < now.date()):
-        user['bought_luck_week'] = 0
-        user['bought_protection_week'] = 0
-        user['last_weekly_reset'] = now
+    last_weekly = as_utc(user.get("last_weekly_reset"))
+    if last_weekly is None or last_weekly < week_start:
+        user["bought_luck_week"] = 0
+        user["bought_protection_week"] = 0
+        user["last_weekly_reset"] = now
 
     return user
-
 
 async def create_shop_keyboard(user, bot):
     user_id = user['user_id']
@@ -2561,25 +2581,23 @@ def _next_monday_utc(now: datetime) -> datetime:
 
 
 def _format_timedelta_short(td: timedelta) -> str:
-    total_seconds = int(td.total_seconds())
-    if total_seconds <= 0:
-        return "0с"
-    days = total_seconds // 86400
-    hours = (total_seconds % 86400) // 3600
-    minutes = (total_seconds % 3600) // 60
-    seconds = total_seconds % 60
+    """Показывает оставшееся время, включая секунды."""
+    total = max(0, int(td.total_seconds()))
+    days, remainder = divmod(total, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+
     parts = []
-    if days > 0:
-        parts.append(f"{days}д")
-    if hours > 0 or (days > 0 and (minutes > 0 or seconds > 0)):
-        parts.append(f"{hours}ч")
-    if minutes > 0 or (days > 0 or hours > 0) and seconds > 0:
-        parts.append(f"{minutes}м")
-    if len(parts) > 3:
-        return " ".join(parts[:3])
+    for value, suffix in (
+        (days, "д"),
+        (hours, "ч"),
+        (minutes, "м"),
+        (seconds, "с"),
+    ):
+        if value:
+            parts.append(f"{value}{suffix}")
 
-    return " ".join(parts)
-
+    return " ".join(parts[:3]) or "0с"
 
 async def get_moon_status(user_id, context, current_chat_id):
     if not CHAT_ISSUE_USERNAME:
@@ -3192,12 +3210,7 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     if row:
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")])
-    try:
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
-    except BadRequest:
-        await context.bot.send_message(chat_id=user_id, text=text, reply_markup=InlineKeyboardMarkup(keyboard),
-                                       parse_mode=ParseMode.HTML)
-
+    await safe_edit_message_text(query,text,InlineKeyboardMarkup(keyboard),)
 
 async def start_payment_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -3297,7 +3310,7 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
         prices=[LabeledPrice("Цена", price)])
     keyboard = [
         [InlineKeyboardButton(f"💳 Подтвердить оплату ({price} ⭐️)", url=invoice_link)],
-        [InlineKeyboardButton("< Отмена", callback_query_handler="shop")] ]
+        [InlineKeyboardButton("< Отмена", callback_data="back_to_shop")] ]
     await query.edit_message_text(
         text=f"{title}\n\n{description}\n\nНажмите на кнопку ниже для перехода к оплате:",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -4453,12 +4466,13 @@ async def prayer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode=ParseMode.HTML)
         return
     is_friday = current_time.weekday() == 4
-    is_early_morning = (21 <= current_time.hour < 1)
+# Ночной промежуток пересекает полночь.
+is_early_morning = current_time.hour >= 21 or current_time.hour < 1
     if (is_friday or is_early_morning) and random.random() < 0.08:
         cursed_until_new = current_time + timedelta(hours=8)
         await asyncio.to_thread(update_curse_db, user_id, cursed_until_new)
         await update.message.reply_text(
-            "У вас бесноватость 👹. Похоже вашу мольбу услышал кое-кто….другой\n<blockquote>📿 Вы не сможете молиться сутки.</blockquote>",
+            "У вас бесноватость 👹. Похоже вашу мольбу услышал кое-кто….другой\n<blockquote>📿 Вы пока не можете молиться.</blockquote>",
             parse_mode=ParseMode.HTML)
         return
     last_prayer_time = user_data['last_prayer_time']
@@ -4680,7 +4694,6 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         else:
             chosen_card_id = int(random.choice(list(owned_card_ids_set))) if owned_card_ids_set else random.choice(
                 range(1, NUM_PHOTOS + 1))
-            user_data["crystals"] += REPEAT_CRYSTALS_BONUS
             await update.message.reply_text(
                 f"У вас уже есть все карточки! Вы потратили жетон, вам начислены {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов. Следующую команду можно написать через 10 минут.")
     else:
@@ -5115,51 +5128,58 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
 
 
 
-async def send_command_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    command_list = """⚙️ Список команд:
-<blockquote>👾 MOBA
-/account, аккаунт — профиль моблера; коллекция; сумка
-/premium — покупка премиума
-/name ник — установка ника 
-123456789 (1234) — добавление айди в профиль 
-моба — получение карточки
-регнуть — сыграть катку
-моба топ — рейтинг игроков в чате
-моба топ вся — рейтинг игроков </blockquote>
-<blockquote>❤️‍🔥Love is…
-лав иска — получение вкладыша 
-блокнот — коллекция;  обменник жетонов</blockquote>
-<blockquote>⛩ EVANGELIE 
-мольба — поход на службу
-топ евангелий — топ игроков 
-евангелие — просмотр успехов</blockquote>
-"""
-    query = update.callback_query
-    if query:
-        await query.answer()
-        if query.message and getattr(query.message, "photo", None):
-            try:
-                await query.message.delete()
-            except Exception:
-                pass
-            await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=command_list,
-                parse_mode=ParseMode.HTML)
-        else:
-            try:
-                await query.edit_message_text(command_list, parse_mode=ParseMode.HTML)
-            except BadRequest as e:
-                if "Message is not modified" in str(e):
-                    return
-                logger.warning(f"Failed to edit command list message: {e}. Sending new one.")
-                await context.bot.send_message(
-                    chat_id=query.message.chat_id,
-                    text=command_list,
-                    parse_mode=ParseMode.HTML)
-    else:
-        await update.effective_message.reply_text(command_list, parse_mode=ParseMode.HTML)
+COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
 
+<b>👾 MOBA</b>
+/account — профиль, карты и сумка
+/shop — магазин предметов и наборов
+/premium — статус и покупка Premium
+/name ник — сменить игровой ник
+моба — получить карточку
+регнуть — сыграть матч
+моба топ — рейтинг этого чата
+моба топ вся — общий рейтинг
+
+<b>❤️‍🔥 Love is…</b>
+лав иска — получить вкладыш
+блокнот — коллекция, достижения и жетоны
+
+<b>⛩ Евангелие</b>
+найти евангелие — начать игру
+мольба — получить набожность
+евангелие — личная статистика
+топ евангелий — рейтинг игроков
+"""
+
+
+async def send_command_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+
+    if query is None:
+        if update.effective_message:
+            await update.effective_message.reply_text(
+                COMMAND_LIST_TEXT,
+                parse_mode=ParseMode.HTML,)
+        return
+ # Эта функция отвечает за answer() для кнопки show_commands.
+    await query.answer()
+    if not isinstance(query.message, Message):
+        return
+    try:
+        if query.message.photo:
+            await query.edit_message_caption(
+                caption=COMMAND_LIST_TEXT,
+                parse_mode=ParseMode.HTML,
+                reply_markup=None, )
+        else:
+            await safe_edit_message_text(query, COMMAND_LIST_TEXT)
+    except BadRequest as exc:
+        error = str(exc).lower()
+        if (
+            "message is not modified" in error
+            or "message to edit not found" in error):
+            return
+        raise
 
 @check_menu_owner
 async def unified_button_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5234,8 +5254,8 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         "buy_pack_") or data.endswith("_item") or data == "shop_packs"):
         await query.answer()
         return
-
-
+    elif data == "show_commands":
+        return await send_command_list(update, context)
     if data == "back_to_moba_profile":
         return
     elif data == "show_love_is_menu":
