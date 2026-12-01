@@ -2779,20 +2779,34 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         # 3. Бесплатный премиум
         elif payload == "premium_30":
             current_time_utc = datetime.now(timezone.utc)
-            if user.get("premium_until") and user["premium_until"] > current_time_utc:
+            if (
+                user.get("premium_until")
+                and user["premium_until"] > current_time_utc):
                 user["premium_until"] += timedelta(days=30)
             else:
                 user["premium_until"] = current_time_utc + timedelta(days=30)
-
             await asyncio.to_thread(save_moba_user, user)
-            await query.edit_message_text(
-                "🚀 <b>Premium активирован бесплатно!</b>\n\n"
-                "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️.",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),
-                parse_mode=ParseMode.HTML
-            )
+            success_text = ("🚀 <b>Premium активирован бесплатно!</b>\n\n"
+                            "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️.")
+            success_keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]])
+            try:
+                await query.edit_message_text(
+                    text=success_text,
+                    reply_markup=success_keyboard,
+                    parse_mode=ParseMode.HTML
+                )
+            except BadRequest as e:
+                if "Message is not modified" in str(e):
+                    logger.info(
+                        "Сообщение Premium уже было изменено для пользователя %s",
+                        user_id
+                    )
+                else:
+                    raise
         return
+                return
     # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
+
     # --- БЛОК ПОДТВЕРЖДЕНИЯ ПОКУПКИ НАБОРОВ ---
     if data and data.startswith("confirm_pack_"):
         pack_type = data.split("_")[-1]
