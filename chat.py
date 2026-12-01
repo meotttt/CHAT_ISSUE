@@ -2804,7 +2804,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 else:
                     raise
         return
-                return
+
     # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
 
     # --- БЛОК ПОДТВЕРЖДЕНИЯ ПОКУПКИ НАБОРОВ ---
