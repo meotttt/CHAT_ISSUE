@@ -701,16 +701,13 @@ def get_season_table_name(season_number: int) -> str:
     Например: season_1, season_2, season_3.
     """
     season_number = int(season_number)
-
     if season_number < 1:
         raise ValueError("Номер сезона должен быть положительным")
-
     return f"season_{season_number}"
 
 
 def create_season_table(conn, season_number: int):
-    table_name = season_table_name(season_number)
-
+    table_name = get_season_table_name(season_number)
     with conn.cursor() as cursor:
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS {table_name} (
@@ -740,10 +737,8 @@ def create_season_table(conn, season_number: int):
 
 def save_season_snapshot(conn, season_number: int):
     """Создаёт season_N и сохраняет туда данные игроков."""
-    table_name = season_table_name(season_number)
-
+    table_name = get_season_table_name(season_number)
     create_season_table(conn, season_number)
-
     with conn.cursor() as cursor:
         cursor.execute(f"""
             INSERT INTO {table_name} (
@@ -804,13 +799,10 @@ def save_season_snapshot(conn, season_number: int):
         """)
 
 
-
-
 async def check_season_reset(context=None):
     """Сохраняет завершённый сезон и запускает следующий."""
     now = datetime.now(timezone.utc)
     conn = None
-
     try:
         conn = get_db_connection()
 
@@ -819,7 +811,6 @@ async def check_season_reset(context=None):
                 "SELECT pg_advisory_xact_lock(%s)",
                 (92734125,)
             )
-
             cursor.execute("""
                 SELECT value
                 FROM system_settings
