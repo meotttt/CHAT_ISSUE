@@ -372,7 +372,125 @@ async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT
 # asyncio.run(asyncio.to_thread(ensure_broadcast_tables))  # НЕ использовать внутри работающего event loop.
 # Вместо этого предпочтительно добавить async post_init в ApplicationBuilder или вызвать
 # ensure_broadcast_tables() синхронно до application.run_polling().
+async def stop_broadcast_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(
+            "❌ Команда доступна только администратору."
+        )
+        return
 
+    # /offsendd отмена — очистить подготовленную рассылку.
+    if context.args and context.args[0].lower() in {"отмена", "cancel"}:
+        context.user_data.pop("broadcast_mode", None)
+        context.user_data.pop("broadcast_messages", None)
+        await update.effective_message.reply_text("Рассылка отменена.")
+        return
+
+    messages = context.user_data.get("broadcast_messages", [])
+    if not messages:
+        context.user_data.pop("broadcast_mode", None)
+        await update.effective_message.reply_text(
+            "Рассылка не запущена: сообщений для отправки нет."
+        )
+        return
+
+    # Выключаем сбор перед началом отправки.
+    context.user_data["broadcast_mode"] = False
+
+    try:
+        targets = await asyncio.to_thread(get_broadcast_targets)
+    except Exception:
+        logger.exception("Не удалось получить адресатов рассылки")
+        await update.effective_message.reply_text(
+            "❌ Не удалось получить список адресатов. Проверь логи и базу данных."
+        )
+        return
+
+    if not targets:
+        context.user_data.pop("broadcast_mode", None)
+        context.user_data.pop("broadcast_messages", None)
+        await update.effective_message.reply_text(
+            "Нет сохранённых адресатов. Пользователи должны сначала написать боту."
+        )
+        return
+
+    first_body = next(
+        (message.text or message.caption or "[рассылка с медиа]" for message in messages),
+        "[рассылка]",
+    )
+
+    try:
+        broadcast_id = await asyncio.to_thread(
+            create_broadcast,
+            ADMIN_ID,
+            first_body[:4096],
+        )
+    except Exception:
+        logger.exception("Не удалось создать запись рассылки")
+        await update.effective_message.reply_text(
+            "❌ Не удалось подготовить рассылку."
+        )
+        return
+
+    await update.effective_message.reply_text(
+        f"Начинаю рассылку №{broadcast_id}: "
+        f"{len(messages)} сообщений для {len(targets)} чатов."
+    )
+
+    sent_count = 0
+    failed_count = 0
+    semaphore = asyncio.Semaphore(BROADCAST_CONCURRENCY)
+
+    async def copy_one(chat_id: int, source_message):
+        async with semaphore:
+            while True:
+                try:
+                    copied = await context.bot.copy_message(
+                        chat_id=chat_id,
+                        from_chat_id=source_message.chat_id,
+                        message_id=source_message.message_id,
+                    )
+                    await asyncio.to_thread(
+                        save_broadcast_delivery,
+                        broadcast_id,
+                        chat_id,
+                        copied.message_id,
+                    )
+                    return True
+                except RetryAfter as exc:
+                    delay = getattr(exc, "retry_after", 1)
+                    if hasattr(delay, "total_seconds"):
+                        delay = delay.total_seconds()
+                    await asyncio.sleep(float(delay) + 0.2)
+                except (Forbidden, TelegramError):
+                    logger.exception(
+                        "Ошибка копирования рассылки %s в чат %s",
+                        broadcast_id,
+                        chat_id,
+                    )
+                    return False
+
+    for target in targets:
+        chat_id = int(target["chat_id"])
+
+        for source_message in messages:
+            if await copy_one(chat_id, source_message):
+                sent_count += 1
+            else:
+                failed_count += 1
+
+    context.user_data.pop("broadcast_mode", None)
+    context.user_data.pop("broadcast_messages", None)
+
+    await update.effective_message.reply_text(
+        f"Рассылка №{broadcast_id} завершена.\n"
+        f"Успешных отправок: {sent_count}\n"
+        f"Ошибок отправки: {failed_count}\n"
+        f"Удалить отправленные сообщения: /delbroadcast {broadcast_id}"
+    )
 
 
 
