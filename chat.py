@@ -168,15 +168,24 @@ def to_roman(num):
 
 
 async def safe_delete_message(query, context):
+    """Возвращает True, только если сообщение действительно удалено."""
     try:
         await query.message.delete()
+        return True
+
     except BadRequest as e:
-        if "Message to delete not found" in str(e):
+        error_text = str(e).lower()
+
+        if "message to delete not found" in error_text:
             logger.info("Сообщение уже удалено.")
         else:
-            logger.error(f"Ошибка при удалении: {e}")
-    except Exception as e:
-        logger.error(f"Непредвиденная ошибка удаления: {e}")
+            logger.warning("Не удалось удалить сообщение: %s", e)
+
+        return False
+
+    except Exception:
+        logger.exception("Непредвиденная ошибка удаления сообщения")
+        return False
 
 def format_first_card_date_iso(iso_str: Optional[str]) -> str:
     if not iso_str:
@@ -2009,13 +2018,15 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
                     await query.edit_message_media(media=media, reply_markup=reply_markup)
                 else:
-                    await safe_delete_message(query, context)
+                    if not await safe_delete_message(query, context):
+                        return
                     msg = await context.bot.send_message(chat_id=query.message.chat_id, text=text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
                     NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
             except BadRequest as e:
                 if "Message is not modified" not in str(e):
-                    await safe_delete_message(query, context)
-                    msg = await context.bot.send_photo(
+                    if not await safe_delete_message(query, context):
+                        return                    
+                        msg = await context.bot.send_photo(
                         chat_id=query.message.chat_id,
                         photo=photo_to_send if not (isinstance(photo_to_send, str) and os.path.exists(photo_to_send)) else open(photo_to_send, 'rb'),
                         caption=text,
@@ -2028,7 +2039,8 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             if photo_to_send:
                 # Удаляем текстовое сообщение и отправляем новое красивое сообщение с ФОТО
-                await safe_delete_message(query, context)
+                if not await safe_delete_message(query, context):
+                    return
                 try:
                     msg = await context.bot.send_photo(
                         chat_id=query.message.chat_id,
@@ -2209,16 +2221,20 @@ async def handle_all_season_info(update: Update, context: ContextTypes.DEFAULT_T
 
     # Метод вывода на экран (удаление фото и отправка текста)
     if query.message.photo:
-        await safe_delete_message(query, context)
+    # Второе нажатие не отправит копию, если сообщение уже удалили.
+        if not await safe_delete_message(query, context):
+            return
+
         msg = await context.bot.send_message(
-            chat_id=query.message.chat_id, 
-            text=text, 
+            chat_id=query.message.chat_id,
+            text=text,
             reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML
+            parse_mode=ParseMode.HTML,
         )
         NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
-    else:
-        await safe_edit_message_text(query, text, reply_markup)
+    
+        else:
+            await safe_edit_message_text(query, text, reply_markup)
 
 async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -3345,7 +3361,8 @@ async def handle_bag(update: Update, context: ContextTypes.DEFAULT_TYPE):
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     if query.message.photo:
-        await safe_delete_message(query, context)
+        if not await safe_delete_message(query, context):
+            return
         msg = await context.bot.send_message(chat_id=query.message.chat_id, text=msg_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
         NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
     else:
