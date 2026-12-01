@@ -683,6 +683,16 @@ LOSE_PHRASES = [
     "Мама забрала телефон, вы слили катку! Тебе же говорили — «сначала уроки!»"
 ]
 
+def get_current_calendar_season_id(now: datetime) -> str:
+    if now.month in (3, 4, 5):
+        return f"{now.year}_SPRING"
+    if now.month in (6, 7, 8):
+        return f"{now.year}_SUMMER"
+    if now.month in (9, 10, 11):
+        return f"{now.year}_AUTUMN"
+
+    winter_year = now.year if now.month == 12 else now.year - 1
+    return f"{winter_year}_WINTER"
 
 
 def get_season_table_name(season_number: int) -> str:
@@ -699,13 +709,12 @@ def get_season_table_name(season_number: int) -> str:
 
 
 def create_season_table(conn, season_number: int):
-    table_name = get_season_table_name(season_number)
+    table_name = season_table_name(season_number)
 
     with conn.cursor() as cursor:
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS {table_name} (
                 id BIGSERIAL PRIMARY KEY,
-
                 bot_user_id BIGINT,
                 telegram_user_id BIGINT NOT NULL,
                 telegram_username TEXT,
@@ -729,25 +738,9 @@ def create_season_table(conn, season_number: int):
             )
         """)
 
-        cursor.execute(f"""
-            CREATE INDEX IF NOT EXISTS
-            idx_{table_name}_stars
-            ON {table_name}(season_stars DESC)
-        """)
-
-        cursor.execute(f"""
-            CREATE INDEX IF NOT EXISTS
-            idx_{table_name}_bot_user_id
-            ON {table_name}(bot_user_id)
-        """)
-
-
 def save_season_snapshot(conn, season_number: int):
-    """
-    Сохраняет текущие данные игроков в таблицу конкретного сезона.
-    Сохраняются только участники, у которых были игры или звёзды.
-    """
-    table_name = get_season_table_name(season_number)
+    """Создаёт season_N и сохраняет туда данные игроков."""
+    table_name = season_table_name(season_number)
 
     create_season_table(conn, season_number)
 
@@ -771,7 +764,7 @@ def save_season_snapshot(conn, season_number: int):
             SELECT
                 u.bot_user_id,
                 u.user_id,
-                NULL,
+                u.telegram_username,
                 COALESCE(NULLIF(u.nickname, ''), 'моблер'),
                 COALESCE(u.stars, 0),
                 COALESCE(u.max_stars, 0),
@@ -779,14 +772,10 @@ def save_season_snapshot(conn, season_number: int):
                 COALESCE(u.season_reg_total, 0),
                 COALESCE(u.season_reg_success, 0),
                 COALESCE(u.points, 0),
-                COALESCE(card_stats.cards_total, 0),
-                COALESCE(card_stats.cards_unique, 0),
-                CASE
-                    WHEN COALESCE(u.stars, 0) > 0
-                        THEN u.stars::TEXT
-                    ELSE 'Игрок AFK в этом сезоне'
-                END
-            FROM moba_users AS u
+                COALESCE(c.cards_total, 0),
+                COALESCE(c.cards_unique, 0),
+                COALESCE(u.stars, 0)::TEXT
+            FROM moba_users u
             LEFT JOIN (
                 SELECT
                     user_id,
@@ -794,8 +783,7 @@ def save_season_snapshot(conn, season_number: int):
                     COUNT(DISTINCT card_id) AS cards_unique
                 FROM moba_inventory
                 GROUP BY user_id
-            ) AS card_stats
-                ON card_stats.user_id = u.user_id
+            ) c ON c.user_id = u.user_id
             WHERE
                 COALESCE(u.season_reg_total, 0) > 0
                 OR COALESCE(u.stars, 0) > 0
@@ -816,6 +804,128 @@ def save_season_snapshot(conn, season_number: int):
         """)
 
 
+
+
+async def check_season_reset(context=None):
+    """Сохраняет завершённый сезон и запускает следующий."""
+    now = datetime.now(timezone.utc)
+    conn = None
+
+    try:
+        conn = get_db_connection()
+
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(%s)",
+                (92734125,)
+            )
+
+            cursor.execute("""
+                SELECT value
+                FROM system_settings
+                WHERE key = 'season_number'
+            """)
+            row = cursor.fetchone()
+            current_season = int(row[0]) if row and row[0] else 1
+
+            cursor.execute("""
+                SELECT value
+                FROM system_settings
+                WHERE key = 'last_monthly_trigger_season'
+            """)
+            row = cursor.fetchone()
+            last_trigger = row[0] if row else None
+
+            trigger_id = get_current_calendar_season_id(now)
+
+            # Первый запуск: только запоминаем текущий календарный сезон.
+            if not last_trigger:
+                cursor.execute("""
+                    INSERT INTO system_settings (key, value)
+                    VALUES ('season_number', %s)
+                    ON CONFLICT (key)
+                    DO UPDATE SET value = EXCLUDED.value
+                """, (str(current_season),))
+
+                cursor.execute("""
+                    INSERT INTO system_settings (key, value)
+                    VALUES ('last_monthly_trigger_season', %s)
+                    ON CONFLICT (key)
+                    DO UPDATE SET value = EXCLUDED.value
+                """, (trigger_id,))
+
+                cursor.execute("""
+                    INSERT INTO system_settings (key, value)
+                    VALUES ('current_active_display_season_id', %s)
+                    ON CONFLICT (key)
+                    DO UPDATE SET value = EXCLUDED.value
+                """, (f"{current_season} сезон",))
+
+                conn.commit()
+
+                logger.info(
+                    "Сезонная система инициализирована: сезон %s",
+                    current_season
+                )
+                return
+
+            # Этот календарный сезон уже обработан.
+            if last_trigger == trigger_id:
+                conn.commit()
+                return
+
+            # Сначала сохраняем данные, затем сбрасываем показатели.
+            save_season_snapshot(conn, current_season)
+
+            cursor.execute("""
+                UPDATE moba_users
+                SET stars = 0,
+                    season_reg_total = 0,
+                    season_reg_success = 0
+            """)
+
+            next_season = current_season + 1
+
+            cursor.execute("""
+                INSERT INTO system_settings (key, value)
+                VALUES ('season_number', %s)
+                ON CONFLICT (key)
+                DO UPDATE SET value = EXCLUDED.value
+            """, (str(next_season),))
+
+            cursor.execute("""
+                INSERT INTO system_settings (key, value)
+                VALUES ('last_monthly_trigger_season', %s)
+                ON CONFLICT (key)
+                DO UPDATE SET value = EXCLUDED.value
+            """, (trigger_id,))
+
+            cursor.execute("""
+                INSERT INTO system_settings (key, value)
+                VALUES ('current_active_display_season_id', %s)
+                ON CONFLICT (key)
+                DO UPDATE SET value = EXCLUDED.value
+            """, (f"{next_season} сезон",))
+
+        # Сохранение, создание таблицы и сброс выполняются атомарно.
+        conn.commit()
+
+        logger.info(
+            "Сезон %s сохранён в %s. Начался сезон %s",
+            current_season,
+            season_table_name(current_season),
+            next_season
+        )
+
+    except Exception:
+        if conn:
+            conn.rollback()
+
+        logger.exception("Ошибка сохранения и сброса сезона")
+
+    finally:
+        if conn:
+            conn.close()
 
 async def delete_message_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -970,143 +1080,7 @@ async def reset_all_cards_command(update: Update, context: ContextTypes.DEFAULT_
     finally:
         if conn:
             conn.close()
-async def check_season_reset(context=None):
-    now = datetime.now(timezone.utc)
 
-    conn = None
-
-#3.втоматически проверяет наступление нового игрового сезона (Весна/Лето/Осень/Зима) и обнуляет звезды игроков
-    try:
-        conn = get_db_connection()
-
-        with conn.cursor() as cursor:
-            # Защита от одновременного сброса двумя процессами бота
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(%s)",
-                (92734125,)
-            )
-
-            cursor.execute("""
-                SELECT value
-                FROM system_settings
-                WHERE key = 'season_number'
-            """)
-            row = cursor.fetchone()
-
-            if row and row[0]:
-                current_season = int(row[0])
-            else:
-                current_season = 1
-
-            cursor.execute("""
-                SELECT value
-                FROM system_settings
-                WHERE key = 'last_monthly_trigger_season'
-            """)
-            row = cursor.fetchone()
-            last_trigger = row[0] if row else None
-
-            trigger_id = get_current_calendar_season_id(now)
-
-            # Если этот календарный сезон уже обработан,
-            # повторный снимок не создаём.
-            if last_trigger == trigger_id:
-                conn.commit()
-                return
-
-            # Первый запуск: только инициализируем состояние.
-            # Текущий прогресс не сбрасываем.
-            if last_trigger in (None, ""):
-                cursor.execute("""
-                    INSERT INTO system_settings (key, value)
-                    VALUES ('season_number', %s)
-                    ON CONFLICT (key)
-                    DO UPDATE SET value = EXCLUDED.value
-                """, (str(current_season),))
-
-                cursor.execute("""
-                    INSERT INTO system_settings (key, value)
-                    VALUES ('last_monthly_trigger_season', %s)
-                    ON CONFLICT (key)
-                    DO UPDATE SET value = EXCLUDED.value
-                """, (trigger_id,))
-
-                conn.commit()
-
-                logger.info(
-                    "Сезонная система инициализирована: сезон %s",
-                    current_season
-                )
-                return
-
-            # 1. Сначала сохраняем завершённый сезон в season_N
-            save_season_snapshot(conn, current_season)
-
-            # 2. Только после успешного сохранения сбрасываем сезонные значения
-            cursor.execute("""
-                UPDATE moba_users
-                SET stars = 0,
-                    season_reg_total = 0,
-                    season_reg_success = 0
-            """)
-
-            # 3. Увеличиваем номер сезона
-            next_season = current_season + 1
-
-            cursor.execute("""
-                INSERT INTO system_settings (key, value)
-                VALUES ('season_number', %s)
-                ON CONFLICT (key)
-                DO UPDATE SET value = EXCLUDED.value
-            """, (str(next_season),))
-
-            cursor.execute("""
-                INSERT INTO system_settings (key, value)
-                VALUES ('last_monthly_trigger_season', %s)
-                ON CONFLICT (key)
-                DO UPDATE SET value = EXCLUDED.value
-            """, (trigger_id,))
-
-            cursor.execute("""
-                INSERT INTO system_settings (key, value)
-                VALUES ('current_active_display_season_id', %s)
-                ON CONFLICT (key)
-                DO UPDATE SET value = EXCLUDED.value
-            """, (f"{next_season} сезон",))
-
-        # Снимок, сброс и увеличение номера — одна транзакция
-        conn.commit()
-
-        logger.info(
-            "Сезон %s сохранён в season_%s. Начался сезон %s",
-            current_season,
-            current_season,
-            next_season,
-        )
-
-    except Exception:
-        if conn:
-            conn.rollback()
-
-        logger.exception("Ошибка сохранения и сброса сезона")
-
-    finally:
-        if conn:
-            conn.close()
-
-
-def get_current_calendar_season_id(now: datetime) -> str:
-    if now.month in (3, 4, 5):
-        return f"{now.year}_SPRING"
-
-    if now.month in (6, 7, 8):
-        return f"{now.year}_SUMMER"
-
-    if now.month in (9, 10, 11):
-        return f"{now.year}_AUTUMN"
-
-    winter_year = now.year if now.month == 12 else now.year - 1
-    return f"{winter_year}_WINTER"
 
 
 def generate_card_stats(rarity: str, card_info: dict, is_repeat: bool = False) -> dict:
