@@ -4162,6 +4162,39 @@ def init_db():
             $$ LANGUAGE plpgsql;
         """)
 
+
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS moba_season_history (
+                id BIGSERIAL PRIMARY KEY,
+                season_id TEXT NOT NULL,
+                user_id BIGINT NOT NULL,
+                nickname TEXT NOT NULL DEFAULT 'моблер',
+                game_id TEXT,
+                season_stars INTEGER NOT NULL DEFAULT 0,
+                max_stars INTEGER NOT NULL DEFAULT 0,
+                stars_all_time INTEGER NOT NULL DEFAULT 0,
+                season_games INTEGER NOT NULL DEFAULT 0,
+                season_wins INTEGER NOT NULL DEFAULT 0,
+                season_points INTEGER NOT NULL DEFAULT 0,
+                season_cards_count INTEGER NOT NULL DEFAULT 0,
+                final_rank TEXT,
+                saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (season_id, user_id)
+            );
+        """)
+
+
+
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_moba_season_history_user
+            ON moba_season_history (user_id, id DESC)
+        """)
+
+
+
+
+        
         cursor.execute("""
             DO $$
             BEGIN
