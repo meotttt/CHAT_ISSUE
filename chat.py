@@ -2526,26 +2526,45 @@ def as_utc(value):
 
 
 async def check_shop_reset(user):
-    """Сбрасывает дневные и недельные лимиты покупок."""
     if user is None:
-        raise ValueError("Не удалось загрузить профиль для магазина")
+        raise ValueError("Профиль пользователя не загружен")
 
     now = datetime.now(timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    week_start = today_start - timedelta(days=now.weekday())
 
-    last_daily = as_utc(user.get("last_daily_reset"))
-    if last_daily is None or last_daily < today_start:
+    # Сбрасываем дневной лимит, если дата последнего сброса не сегодняшняя.
+    last_daily = user.get("last_daily_reset")
+    if last_daily and last_daily.tzinfo is None:
+        last_daily = last_daily.replace(tzinfo=timezone.utc)
+
+    today_utc = now.date()
+    if last_daily is None or last_daily.astimezone(timezone.utc).date() < today_utc:
         user["bought_booster_today"] = 0
         user["last_daily_reset"] = now
 
-    last_weekly = as_utc(user.get("last_weekly_reset"))
-    if last_weekly is None or last_weekly < week_start:
+    # Сбрасываем недельные лимиты, если последняя запись была до понедельника этой недели.
+    last_weekly = user.get("last_weekly_reset")
+    if last_weekly and last_weekly.tzinfo is None:
+        last_weekly = last_weekly.replace(tzinfo=timezone.utc)
+
+    monday_utc = (now - timedelta(days=now.weekday())).date()
+    if (
+        last_weekly is None
+        or last_weekly.astimezone(timezone.utc).date() < monday_utc
+    ):
         user["bought_luck_week"] = 0
         user["bought_protection_week"] = 0
         user["last_weekly_reset"] = now
 
     return user
+logger.info(
+    "Лимиты магазина user=%s: booster=%s luck=%s protect=%s daily_reset=%s weekly_reset=%s",
+    user_id,
+    user.get("bought_booster_today"),
+    user.get("bought_luck_week"),
+    user.get("bought_protection_week"),
+    user.get("last_daily_reset"),
+    user.get("last_weekly_reset"),
+)
 
 async def create_shop_keyboard(user, bot):
     user_id = user['user_id']
