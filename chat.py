@@ -287,7 +287,8 @@ async def collect_broadcast_message(
     # Сохраняем исходный Telegram Message для copy_message:
     # это сохраняет форматирование, custom emoji, медиа и стикеры.
     messages = context.user_data.setdefault("broadcast_messages", [])
-    messages.append(message)
+    messages.append(update.effective_message)
+
 
     await message.reply_text(
         f"Добавлено сообщений: {len(messages)}.\n"
@@ -6433,6 +6434,7 @@ def main():
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
+    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message,),group=-1,)
 
 
     application.add_handler(CommandHandler("start", unified_start_command))
