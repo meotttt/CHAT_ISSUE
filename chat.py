@@ -24,11 +24,419 @@ from psycopg2.extras import DictCursor
 from telegram.error import BadRequest
 from functools import wraps, partial
 from dotenv import load_dotenv
+from telegram.constants import ParseMode
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.ext import CommandHandler, ContextTypes
+from psycopg2.extras import DictCursor
 
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
 load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+BROADCAST_CONCURRENCY = 8
+
+
+def ensure_broadcast_tables() -> None:
+    """Создаёт таблицы получателей и рассылок, не удаляя старые данные."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS broadcast_chats (
+                    chat_id BIGINT PRIMARY KEY,
+                    chat_type TEXT NOT NULL,
+                    title TEXT,
+                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS broadcasts (
+                    id BIGSERIAL PRIMARY KEY,
+                    admin_user_id BIGINT NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS broadcast_messages (
+                    broadcast_id BIGINT NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
+                    chat_id BIGINT NOT NULL,
+                    message_id BIGINT NOT NULL,
+                    delivery_status TEXT NOT NULL DEFAULT 'sent',
+                    PRIMARY KEY (broadcast_id, chat_id)
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def remember_broadcast_chat(chat_id: int, chat_type: str, title: str | None) -> None:
+    """Запоминает личный чат/группу, где пользователь написал боту."""
+    if chat_type not in ("private", "group", "supergroup"):
+        return
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO broadcast_chats (chat_id, chat_type, title, is_active)
+                VALUES (%s, %s, %s, TRUE)
+                ON CONFLICT (chat_id) DO UPDATE SET
+                    chat_type = EXCLUDED.chat_type,
+                    title = EXCLUDED.title,
+                    is_active = TRUE,
+                    updated_at = NOW()
+            """, (chat_id, chat_type, title))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def create_broadcast(admin_user_id: int, body: str) -> int:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO broadcasts (admin_user_id, body) VALUES (%s, %s) RETURNING id",
+                (admin_user_id, body),
+            )
+            broadcast_id = cur.fetchone()[0]
+        conn.commit()
+        return broadcast_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_broadcast_targets() -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor(cursor_factory=DictCursor) as cur:
+            cur.execute("""
+                SELECT chat_id, chat_type, title
+                FROM broadcast_chats
+                WHERE is_active = TRUE
+                ORDER BY chat_id
+            """)
+            return [dict(row) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def save_broadcast_delivery(broadcast_id: int, chat_id: int, message_id: int) -> None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO broadcast_messages (broadcast_id, chat_id, message_id)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (broadcast_id, chat_id) DO UPDATE SET
+                    message_id = EXCLUDED.message_id,
+                    delivery_status = 'sent'
+            """, (broadcast_id, chat_id, message_id))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def deactivate_broadcast_chat(chat_id: int) -> None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE broadcast_chats SET is_active = FALSE, updated_at = NOW() WHERE chat_id = %s",
+                (chat_id,),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_broadcast_messages(broadcast_id: int) -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor(cursor_factory=DictCursor) as cur:
+            cur.execute("""
+                SELECT chat_id, message_id
+                FROM broadcast_messages
+                WHERE broadcast_id = %s AND delivery_status = 'sent'
+                ORDER BY chat_id
+            """, (broadcast_id,))
+            return [dict(row) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def finish_broadcast_deletion(broadcast_id: int, chat_id: int, status: str) -> None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE broadcast_messages
+                SET delivery_status = %s
+                WHERE broadcast_id = %s AND chat_id = %s
+            """, (status, broadcast_id, chat_id))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+async def _send_one_broadcast(context, semaphore, broadcast_id: int, chat: dict, body: str):
+    chat_id = int(chat["chat_id"])
+    async with semaphore:
+        while True:
+            try:
+                sent = await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=body,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+                await asyncio.to_thread(
+                    save_broadcast_delivery,
+                    broadcast_id,
+                    chat_id,
+                    sent.message_id,
+                )
+                return "sent"
+            except RetryAfter as exc:
+                wait_seconds = getattr(exc, "retry_after", 1)
+                if hasattr(wait_seconds, "total_seconds"):
+                    wait_seconds = wait_seconds.total_seconds()
+                await asyncio.sleep(float(wait_seconds) + 0.2)
+            except Forbidden:
+                # Бот заблокирован или удалён из чата — исключаем адресата.
+                await asyncio.to_thread(deactivate_broadcast_chat, chat_id)
+                return "unreachable"
+            except (BadRequest, TelegramError):
+                logger.exception("Ошибка доставки рассылки broadcast=%s chat=%s", broadcast_id, chat_id)
+                return "failed"
+            except Exception:
+                logger.exception("Неожиданная ошибка рассылки broadcast=%s chat=%s", broadcast_id, chat_id)
+                return "failed"
+
+
+async def send_broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Админская рассылка: /sendd текст; пересылаемые медиа лучше добавить отдельно."""
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("❌ Команда доступна только администратору.")
+        return
+
+    body = " ".join(context.args).strip()
+    if not body:
+        await update.effective_message.reply_text(
+            "Использование: /sendd текст сообщения\n"
+            "Отправка идёт всем известным личным чатам и группам, где бот видел сообщения."
+        )
+        return
+    if len(body) > 4096:
+        await update.effective_message.reply_text("❌ Сообщение длиннее лимита Telegram (4096 символов).")
+        return
+
+    try:
+        broadcast_id = await asyncio.to_thread(create_broadcast, ADMIN_ID, body)
+        targets = await asyncio.to_thread(get_broadcast_targets)
+    except Exception:
+        logger.exception("Не удалось подготовить рассылку")
+        await update.effective_message.reply_text("❌ Не удалось подготовить рассылку. Проверь логи и БД.")
+        return
+
+    if not targets:
+        await update.effective_message.reply_text(
+            "Пока нет сохранённых получателей. Бот должен сначала увидеть сообщение в личке/группе."
+        )
+        return
+
+    await update.effective_message.reply_text(
+        f"📣 Начинаю рассылку №{broadcast_id} по {len(targets)} чатам."
+    )
+
+    semaphore = asyncio.Semaphore(BROADCAST_CONCURRENCY)
+    results = await asyncio.gather(*(
+        _send_one_broadcast(context, semaphore, broadcast_id, chat, body)
+        for chat in targets
+    ))
+    sent = results.count("sent")
+    unreachable = results.count("unreachable")
+    failed = results.count("failed")
+
+    await update.effective_message.reply_text(
+        f"✅ Рассылка №{broadcast_id} завершена.\n"
+        f"Отправлено: {sent}\nНедоступно: {unreachable}\nОшибок: {failed}\n\n"
+        f"Удалить рассылку: /delbroadcast {broadcast_id}"
+    )
+
+
+async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Удаляет все сохранённые сообщения рассылки; в группах удаление зависит от прав бота."""
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("❌ Команда доступна только администратору.")
+        return
+
+    if not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Использование: /delbroadcast ID_рассылки")
+        return
+
+    broadcast_id = int(context.args[0])
+    try:
+        messages = await asyncio.to_thread(get_broadcast_messages, broadcast_id)
+    except Exception:
+        logger.exception("Не удалось получить сообщения рассылки %s", broadcast_id)
+        await update.effective_message.reply_text("❌ Не удалось получить список сообщений рассылки.")
+        return
+
+    if not messages:
+        await update.effective_message.reply_text("Для этой рассылки не найдено отправленных сообщений.")
+        return
+
+    deleted = 0
+    failed = 0
+    for item in messages:
+        chat_id = int(item["chat_id"])
+        message_id = int(item["message_id"])
+        try:
+            await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
+            deleted += 1
+            await asyncio.to_thread(finish_broadcast_deletion, broadcast_id, chat_id, "deleted")
+        except BadRequest as exc:
+            if "message to delete not found" in str(exc).lower():
+                deleted += 1
+                await asyncio.to_thread(finish_broadcast_deletion, broadcast_id, chat_id, "deleted")
+            else:
+                failed += 1
+                logger.warning("Не удалось удалить broadcast=%s chat=%s: %s", broadcast_id, chat_id, exc)
+        except (Forbidden, TelegramError):
+            failed += 1
+            logger.exception("Ошибка удаления broadcast=%s chat=%s", broadcast_id, chat_id)
+        except Exception:
+            failed += 1
+            logger.exception("Неожиданная ошибка удаления broadcast=%s chat=%s", broadcast_id, chat_id)
+
+    await update.effective_message.reply_text(
+        f"Удаление рассылки №{broadcast_id} завершено.\n"
+        f"Удалено/уже отсутствует: {deleted}\nНе удалось удалить: {failed}\n\n"
+        "В личных чатах удаление возможно для сообщения бота. В группах оно зависит от прав бота и ограничений Telegram."
+    )
+
+
+# Регистрация в main(), после создания application и остальных CommandHandler:
+# ensure_broadcast_tables() можно вызвать один раз при старте, например через asyncio.to_thread.
+# application.add_handler(CommandHandler("sendd", send_broadcast_command))
+# application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
+#
+# Чтобы сохранять личные чаты и группы, добавьте в существующий unified_text_message_handler
+# после проверки, что message и message.from_user существуют:
+# await asyncio.to_thread(
+#     remember_broadcast_chat,
+#     message.chat_id,
+#     message.chat.type,
+#     message.chat.title or message.chat.username or message.chat.first_name,
+# )
+#
+# Также добавьте в main() до run_polling():
+# asyncio.run(asyncio.to_thread(ensure_broadcast_tables))  # НЕ использовать внутри работающего event loop.
+# Вместо этого предпочтительно добавить async post_init в ApplicationBuilder или вызвать
+# ensure_broadcast_tables() синхронно до application.run_polling().
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 def normalize_collection_name(name: Optional[str]) -> str:
     if not name: return ""
