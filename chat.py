@@ -5685,6 +5685,15 @@ async def send_collection_card(query: Update.callback_query, user_data, card_id)
 
 async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+    chat = update.effective_chat
+    if chat:
+        await asyncio.to_thread(
+            remember_broadcast_chat,
+            chat.id,
+            chat.type,
+            chat.title or chat.username or chat.first_name,
+        )
+    
     if user:
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
         await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
@@ -5747,6 +5756,15 @@ async def gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message: Optional[Message] = None
+    chat = update.effective_chat
+    if chat:
+        await asyncio.to_thread(
+            remember_broadcast_chat,
+            chat.id,
+            chat.type,
+            chat.title or chat.username or chat.first_name,
+        )
+
     if update.message:
         message = update.message
     elif update.edited_message:
@@ -6313,8 +6331,10 @@ async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     init_db()
+    ensure_broadcast_tables()
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler( CommandHandler("sendd", send_broadcast_command))
+    application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
     application.add_handler(CommandHandler("shop", shop))
