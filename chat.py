@@ -2446,6 +2446,9 @@ def get_user_inventory(user_id):
     conn.close()
     return [dict(r) for r in rows]
 
+
+MIN_NICK_LEN = 3
+MAX_NICK_LEN = 16
 async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Смена ника сразу через команду /name <ник>."""
     message = update.effective_message
