@@ -2448,34 +2448,106 @@ def get_user_inventory(user_id):
 
 async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-
-    # get_moba_user выполняет блокирующие операции с БД, поэтому оборачиваем в asyncio.to_thread
     user = await asyncio.to_thread(get_moba_user, user_id)
-
-    # Проверка на существование пользователя (если get_moba_user может вернуть None)
     if user is None:
         await update.message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
         logger.error(f"set_name: Профиль пользователя {user_id} не найден.")  # Используем logger
         return
-
     new_name = " ".join(context.args).strip()
-
-    if 5 <= len(new_name) <= 16:
+    if 3 <= len(new_name) <= 25:
         user["nickname"] = new_name  # Изменяем данные в локальном объекте/словаре
-
-        # <<< ВОТ ЗДЕСЬ МЫ ИСПОЛЬЗУЕМ ВАШУ ФУНКЦИЮ save_moba_user! >>>
-        # save_moba_user также выполняет блокирующие операции, поэтому оборачиваем ее.
         await asyncio.to_thread(save_moba_user, user)
-
         await update.message.reply_text(f"<b>👾 Ник изменен на {new_name}</b>", parse_mode=ParseMode.HTML)
-        logger.info(f"set_name: Ник пользователя {user_id} успешно изменен на '{new_name}'.")  # Используем logger
+        logger.info(f"set_name: Ник пользователя {user_id} успешно изменен на '{new_name}'.")  
     else:
         await update.message.reply_text(
-            "<b>👾 Придумай свой ник</b>\n<blockquote>Длина от 5 до 16 символов\nПример: /name помидорка</blockquote>",
+            "<b>👾 Придумай свой ник</b>\n<blockquote>Длина от 3 до 25 символов\nПример: /name помидорка, мой ник (ник)</blockquote>",
             parse_mode=ParseMode.HTML)
         logger.warning(
             f"set_name: Попытка установить невалидный ник: '{new_name}' (длина: {len(new_name)}) для user_id: {user_id}")  # Используем logger
+        
+async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Реагирует на «мой ник ...» и спрашивает подтверждение кнопками."""
+    message = update.effective_message
+    user_id = update.effective_user.id
+    raw_text = (message.text or "").strip()
 
+    match = re.match(r"^мой\s+ник(?:\s+(.+))?$", raw_text, flags=re.IGNORECASE)
+    new_name = match.group(1).strip() if match and match.group(1) else ""
+
+    if not (MIN_NICK_LEN <= len(new_name) <= MAX_NICK_LEN):
+        await message.reply_text(
+            f"<b>👾 Придумай свой ник</b>\n"
+            f"<blockquote>Длина от {MIN_NICK_LEN} до {MAX_NICK_LEN} символов\n"
+            f"Пример: мой ник соня</blockquote>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    user = await asyncio.to_thread(get_moba_user, user_id)
+    if user is None:
+        await message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
+        logger.error(f"ask_set_name_confirm: Профиль пользователя {user_id} не найден.")
+        return
+
+    # Сохраняем предложенный ник во временную память для этого пользователя
+    context.user_data["pending_nickname"] = new_name
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Да", callback_data=f"nick_confirm_yes:{user_id}"),
+            InlineKeyboardButton("❌ Нет", callback_data=f"nick_confirm_no:{user_id}"),
+        ]
+    ])
+
+    safe_name = html.escape(new_name)
+    await message.reply_text(
+        f"<b>Добавить ник «{safe_name}» в аккаунт?</b>",
+        reply_markup=keyboard,
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Обрабатывает нажатие кнопок Да / Нет при смене ника."""
+    query = update.callback_query
+    action, owner_id_str = query.data.split(":", 1)
+    owner_id = int(owner_id_str)
+
+    # В групповом чате чужой человек не должен нажать кнопку за автора
+    if query.from_user.id != owner_id:
+        await query.answer("❌ Подтвердить может только тот, кто вводил ник.", show_alert=True)
+        return
+
+    await query.answer()
+
+    if action == "nick_confirm_no":
+        context.user_data.pop("pending_nickname", None)
+        await query.edit_message_text("❌ Изменение ника отменено.")
+        return
+
+    new_name = context.user_data.pop("pending_nickname", None)
+    if not new_name:
+        await query.edit_message_text(
+            "⚠️ Запрос устарел. Напиши <code>мой ник ...</code> ещё раз.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    user = await asyncio.to_thread(get_moba_user, owner_id)
+    if user is None:
+        await query.edit_message_text("❌ Не удалось найти ваш профиль.")
+        return
+
+    user["nickname"] = new_name
+    await asyncio.to_thread(save_moba_user, user)
+
+    safe_name = html.escape(new_name)
+    await query.edit_message_text(
+        f"<b>👾 Ник изменен на {safe_name}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    logger.info(f"set_name_confirm_callback: Ник пользователя {owner_id} изменен на '{new_name}'.")
 
 async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text: return
