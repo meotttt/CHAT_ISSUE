@@ -94,12 +94,20 @@ def ensure_broadcast_tables() -> None:
         conn.close()
 
 
+_REMEMBERED_CHATS_CACHE: dict[int, str | None] = {}
+
+
 def remember_broadcast_chat(chat_id: int, chat_type: str, title: str | None) -> None:
-    """Запоминает личный чат/группу, где пользователь написал боту."""
+    """Запоминает личный чат/группу один раз без лишних запросов к БД."""
     if chat_type not in ("private", "group", "supergroup"):
         return
-    conn = get_db_connection()
+
+    if chat_id in _REMEMBERED_CHATS_CACHE and _REMEMBERED_CHATS_CACHE[chat_id] == title:
+        return
+
+    conn = None
     try:
+        conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute("""
                 INSERT INTO broadcast_chats (chat_id, chat_type, title, is_active)
@@ -111,11 +119,15 @@ def remember_broadcast_chat(chat_id: int, chat_type: str, title: str | None) -> 
                     updated_at = NOW()
             """, (chat_id, chat_type, title))
         conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+        _REMEMBERED_CHATS_CACHE[chat_id] = title
+    except Exception as e:
+        if conn:
+            conn.rollback()
+        logger.warning(f"Не удалось сохранить чат {chat_id} для рассылки: {e}")
     finally:
-        conn.close()
+        if conn:
+            conn.close()
+
 
 
 def create_broadcast(admin_user_id: int, body: str) -> int:
@@ -171,20 +183,23 @@ def save_broadcast_delivery(broadcast_id: int, chat_id: int, message_id: int) ->
 
 
 def deactivate_broadcast_chat(chat_id: int) -> None:
-    conn = get_db_connection()
+    conn = None
     try:
+        conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE broadcast_chats SET is_active = FALSE, updated_at = NOW() WHERE chat_id = %s",
                 (chat_id,),
             )
         conn.commit()
+        _REMEMBERED_CHATS_CACHE.pop(chat_id, None)
     except Exception:
-        conn.rollback()
+        if conn:
+            conn.rollback()
         raise
     finally:
-        conn.close()
-
+        if conn:
+            conn.close()
 
 def get_broadcast_messages(broadcast_id: int) -> list[dict]:
     conn = get_db_connection()
