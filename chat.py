@@ -1968,14 +1968,6 @@ async def get_user_chat_membership_status(user_id: int, chat_username: str, cont
         return False
 
 
-async def cancel_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    context.user_data.pop('temp_mlbb_id', None)  # Удаляем временные данные
-    await query.edit_message_text("<b>👾 GAME ID</b>\n<blockquote>Твой  ID не был добавлен.</blockquote>",
-                                  parse_mode=ParseMode.HTML)
-
-
 def get_moba_user(user_id):
     conn = None
     try:
