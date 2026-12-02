@@ -2546,7 +2546,7 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
 
     safe_name = html.escape(new_name)
     await message.reply_text(
-        f"<b>Добавить ник «{safe_name}» в аккаунт?</b>",
+        f"Добавить ник «{safe_name}» в аккаунт?",
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
     )
