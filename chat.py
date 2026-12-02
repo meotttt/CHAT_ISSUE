@@ -1943,17 +1943,19 @@ async def cancel_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not query or not query.from_user:
         return
 
-    user_id = query.from_user.id
+    if ":" not in query.data:
+        await query.answer("❌ Устаревшая кнопка.", show_alert=True)
+        return
 
-    if ":" in query.data:
-        owner_id = int(query.data.split(":", 1)[1])
-        if user_id != owner_id:
-            await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
-            return
+    owner_id = int(query.data.split(":", 1)[1])
+    if query.from_user.id != owner_id:
+        await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
+        return
 
     await query.answer()
     context.user_data.pop("temp_mlbb_id", None)
     await query.edit_message_text("❌ Добавление GAME ID отменено.")
+
 
 async def get_user_chat_membership_status(user_id: int, chat_username: str, context: ContextTypes.DEFAULT_TYPE) -> bool:
     if not chat_username:
