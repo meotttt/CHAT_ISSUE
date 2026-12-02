@@ -1875,45 +1875,85 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(res, parse_mode=ParseMode.HTML)
 
 async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text:
+    if not update.message or not update.message.text or not update.effective_user:
         return
+
+    user_id = update.effective_user.id
     text = update.message.text.strip()
     pattern = r"^\d{8,10}\s*\(\d{4,5}\)$"
+
     if re.match(pattern, text):
-        logger.info(f"ID обнаружен: {text} от пользователя {update.effective_user.id}")
+        logger.info(f"ID обнаружен: {text} от пользователя {user_id}")
         normalized_id = re.sub(r"\s*\(", " (", text)
-        context.user_data['temp_mlbb_id'] = normalized_id
+        context.user_data["temp_mlbb_id"] = normalized_id
+
         keyboard = [
-            [InlineKeyboardButton("✅ Добавить", callback_data="confirm_add_id"),
-             InlineKeyboardButton("❌ Отмена", callback_data="cancel_add_id")]        ]
+            [
+                InlineKeyboardButton("✅ Добавить", callback_data=f"confirm_add_id:{user_id}"),
+                InlineKeyboardButton("❌ Отмена", callback_data=f"cancel_add_id:{user_id}"),
+            ]
+        ]
         await update.message.reply_text(
             f"<b>👾 GAME ID</b>\n<blockquote>Добавить айди <code>{normalized_id}</code> в профиль?</blockquote>",
-            reply_markup=InlineKeyboardMarkup(keyboard), 
-            parse_mode=ParseMode.HTML        )
+            reply_markup=InlineKeyboardMarkup(keyboard),
+            parse_mode=ParseMode.HTML,
+        )
     else:
         logger.debug(f"Сообщение '{text}' не подошло под паттерн ID")
-        pass 
+
 
 async def confirm_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    if not query:  # Добавим проверку на существование query
+    if not query or not query.from_user:
         return
-    await query.answer()  # Отвечаем на callback_query, чтобы убрать "часики" на кнопке
+
     user_id = query.from_user.id
+
+    # Проверяем владельца меню
+    if ":" in query.data:
+        owner_id = int(query.data.split(":", 1)[1])
+        if user_id != owner_id:
+            await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
+            return
+
+    await query.answer()
+
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         await query.edit_message_text("Произошла ошибка: не удалось найти ваш профиль.")
         return
-    new_game_id = context.user_data.get('temp_mlbb_id')
+
+    new_game_id = context.user_data.get("temp_mlbb_id")
     if new_game_id:
-        user['game_id'] = new_game_id  # Сохраняем в профиль
+        user["game_id"] = new_game_id
         await asyncio.to_thread(save_moba_user, user)
-        await query.edit_message_text("👾 GAME ID \n Твой GAME ID обновлен! Проверь профиль", parse_mode=ParseMode.HTML)
-        context.user_data.pop('temp_mlbb_id', None)
+        await query.edit_message_text(
+            "👾 GAME ID \n Твой GAME ID обновлен! Проверь профиль",
+            parse_mode=ParseMode.HTML,
+        )
+        context.user_data.pop("temp_mlbb_id", None)
     else:
         await query.edit_message_text(
-            "❌ Произошла ошибка. Не удалось найти GAME ID для сохранения. Попробуйте отправить ID еще раз.")
+            "❌ Произошла ошибка. Не удалось найти GAME ID для сохранения. Попробуйте отправить ID еще раз."
+        )
 
+
+async def cancel_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.from_user:
+        return
+
+    user_id = query.from_user.id
+
+    if ":" in query.data:
+        owner_id = int(query.data.split(":", 1)[1])
+        if user_id != owner_id:
+            await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
+            return
+
+    await query.answer()
+    context.user_data.pop("temp_mlbb_id", None)
+    await query.edit_message_text("❌ Добавление GAME ID отменено.")
 
 async def get_user_chat_membership_status(user_id: int, chat_username: str, context: ContextTypes.DEFAULT_TYPE) -> bool:
     if not chat_username:
@@ -6562,8 +6602,8 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections_page_"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections$"))
-    application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern="^confirm_add_id$"))
-    application.add_handler(CallbackQueryHandler(cancel_id_callback, pattern="^cancel_add_id$"))
+    application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
+    application.add_handler(CallbackQueryHandler(cancel_id_callback, pattern=r"^cancel_add_id(?::\d+)?$"))
     application.add_handler(CallbackQueryHandler(top_category_callback, pattern="^top_category_"))
     application.add_handler(CallbackQueryHandler(edit_to_love_is_menu, pattern="^back_to_main_collection$"))
     application.add_handler(CallbackQueryHandler(send_command_list, pattern="^show_commands$"))
