@@ -1887,7 +1887,7 @@ async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYP
             [InlineKeyboardButton("✅ Добавить", callback_data="confirm_add_id"),
              InlineKeyboardButton("❌ Отмена", callback_data="cancel_add_id")]        ]
         await update.message.reply_text(
-            f"<b>👾 GAME ID</b>\n<blockquote>Хотите добавить свой айди <code>{normalized_id}</code> в профиль?</blockquote>",
+            f"<b>👾 GAME ID</b>\n<blockquote>Хотите добавить айди <code>{normalized_id}</code> в профиль?</blockquote>",
             reply_markup=InlineKeyboardMarkup(keyboard), 
             parse_mode=ParseMode.HTML        )
     else:
