@@ -2447,25 +2447,32 @@ def get_user_inventory(user_id):
     return [dict(r) for r in rows]
 
 async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Смена ника сразу через команду /name <ник>."""
+    message = update.effective_message
     user_id = update.effective_user.id
+
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
-        await update.message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
-        logger.error(f"set_name: Профиль пользователя {user_id} не найден.")  # Используем logger
+        await message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
+        logger.error(f"set_name: Профиль пользователя {user_id} не найден.")
         return
+
     new_name = " ".join(context.args).strip()
-    if 3 <= len(new_name) <= 25:
-        user["nickname"] = new_name  # Изменяем данные в локальном объекте/словаре
+
+    if MIN_NICK_LEN <= len(new_name) <= MAX_NICK_LEN:
+        user["nickname"] = new_name
         await asyncio.to_thread(save_moba_user, user)
-        await update.message.reply_text(f"<b>👾 Ник изменен на {new_name}</b>", parse_mode=ParseMode.HTML)
-        logger.info(f"set_name: Ник пользователя {user_id} успешно изменен на '{new_name}'.")  
+
+        safe_name = html.escape(new_name)
+        await message.reply_text(f"<b>👾 Ник изменен на {safe_name}</b>", parse_mode=ParseMode.HTML)
+        logger.info(f"set_name: Ник пользователя {user_id} изменен на '{new_name}'.")
     else:
-        await update.message.reply_text(
-            "<b>👾 Придумай свой ник</b>\n<blockquote>Длина от 3 до 25 символов\nПример: /name помидорка, мой ник (ник)</blockquote>",
-            parse_mode=ParseMode.HTML)
-        logger.warning(
-            f"set_name: Попытка установить невалидный ник: '{new_name}' (длина: {len(new_name)}) для user_id: {user_id}")  # Используем logger
-        
+        await message.reply_text(
+            f"<b>👾 Придумай свой ник</b>\n"
+            f"<blockquote>Длина от {MIN_NICK_LEN} до {MAX_NICK_LEN} символов\n"
+            f"Пример: /name помидорка или мой ник 'ник' </blockquote>",
+            parse_mode=ParseMode.HTML,
+        )
 async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Реагирует на «мой ник ...» и спрашивает подтверждение кнопками."""
     message = update.effective_message
