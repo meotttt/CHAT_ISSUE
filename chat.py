@@ -6534,7 +6534,7 @@ def main():
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
     application.job_queue.run_once(check_season_reset, when=5,name="season_reset_startup",)
     application.job_queue.run_repeating(check_season_reset,interval=3600,first=3600,name="season_reset_hourly",)
-    
+    application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"), group=0)
     application.add_handler(CallbackQueryHandler(shop_callback_handler, pattern="^(buy_shop_|do_buy_|back_to_shop|booster_item|luck_item|protect_item|diamond_item|coins_item|shop_packs|confirm_buy_|buy_pack_|confirm_pack_|do_buy_pack_)"))
     application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^show_love_is_menu$"))
@@ -6571,8 +6571,7 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(shop_callback_handler))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler,pattern=r"^(?!all_season_info$).+"),group=1)
-
-
+    application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^аккаунт$"), profile))
     application.add_handler(MessageHandler(filters.SuccessfulPayment(), successful_payment_callback))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"(?i)^моба топ( вся)?$")), handle_moba_top_message))
