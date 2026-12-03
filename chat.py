@@ -3437,38 +3437,6 @@ async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_
     logger.info(f"MOBA TOP: User {user_id} requested top for scope={scope}, chat_id={filter_chat}, page={page}")
     now = datetime.now(timezone.utc)  # Получаем текущее время для проверки премиума
     if page == 1:
-        top_cards = await asyncio.to_thread(get_moba_leaderboard_paged, "cards", 10, 0, chat_id=filter_chat)
-        top_points = await asyncio.to_thread(get_moba_leaderboard_paged, "points", 10, 0, chat_id=filter_chat)
-        rank_cards = await asyncio.to_thread(get_moba_user_rank, user_id, "cards", chat_id=filter_chat)
-        rank_points = await asyncio.to_thread(get_moba_user_rank, user_id, "points", chat_id=filter_chat)
-        title = f"🏆 MOBA. Cards {'\nРейтинг чата  • ' + target_chat_title if scope == 'chat' else '• Глобальный рейтинг'}"
-        text = f"{title}\n\n"
-        text += "👾 <b><i>ТОП 10 МОБЛЕРОВ ПО КАРТАМ:</i></b>\n"
-        text += "<blockquote>"
-        for i, r in enumerate(top_cards, 1):
-            nickname_display = html.escape(r['nickname'] or f"Игрок {r['user_id']}")
-            moon = await get_moon_status(r['user_id'], context, update.effective_chat.id)
-            is_prem = r.get("premium_until") and r["premium_until"] > now
-            prem_icon = " 🚀" if is_prem else ""
-            text += f"{i}. {nickname_display} {moon} — {r['val']} шт.\n"
-        text += "</blockquote>"
-        text += f"<i>— Вы на {rank_cards} месте</i>\n\n"
-        text += "👾<b><i> ТОП 10 МОБЛЕРОВ ПО ОЧКАМ:</i></b>\n"
-        text += "<blockquote>"
-        for i, r in enumerate(top_points, 1):
-            nickname_display = html.escape(r['nickname'] or f"Игрок {r['user_id']}")
-            moon = await get_moon_status(r['user_id'], context, update.effective_chat.id)
-            is_prem = r.get("premium_until") and r["premium_until"] > now
-            prem_icon = " 🚀" if is_prem else ""
-            text += f"{i}. {nickname_display} {moon} — {r['val']}\n"
-        text += "</blockquote>"
-        text += f"<i>— Вы на {rank_points} месте</i>"
-        text += "\n\n<blockquote>Для обновления топа используйте команды «моба»\nДля смены ника используйте /name ник»</blockquote>"
-        keyboard = [
-            [InlineKeyboardButton("⭐️ ТОП ПО РАНГУ", callback_data=f"moba_top_{scope}_page_2")],
-            [InlineKeyboardButton("🗑 Удалить", callback_data="delete_message")]]
-
-    elif page == 2:
         top_season = await asyncio.to_thread(get_moba_leaderboard_paged, "stars_season", 10, 0, chat_id=filter_chat)
         top_all = await asyncio.to_thread(get_moba_leaderboard_paged, "stars_all", 10, 0, chat_id=filter_chat)
         rank_s = await asyncio.to_thread(get_moba_user_rank, user_id, "stars", chat_id=filter_chat)
@@ -3512,6 +3480,38 @@ async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_
         text += "\n\n<blockquote>Для обновления топа используйте команду «регнуть\nДля смены ника используйте /name ник»</blockquote>"
         keyboard = [
             [InlineKeyboardButton("🃏 ТОП ПО КАРТАМ", callback_data=f"moba_top_{scope}_page_1")],
+            [InlineKeyboardButton("🗑 Удалить", callback_data="delete_message")]]
+
+    elif page == 2:
+        top_cards = await asyncio.to_thread(get_moba_leaderboard_paged, "cards", 10, 0, chat_id=filter_chat)
+        top_points = await asyncio.to_thread(get_moba_leaderboard_paged, "points", 10, 0, chat_id=filter_chat)
+        rank_cards = await asyncio.to_thread(get_moba_user_rank, user_id, "cards", chat_id=filter_chat)
+        rank_points = await asyncio.to_thread(get_moba_user_rank, user_id, "points", chat_id=filter_chat)
+        title = f"🏆 MOBA. Cards {'\nРейтинг чата  • ' + target_chat_title if scope == 'chat' else '• Глобальный рейтинг'}"
+        text = f"{title}\n\n"
+        text += "👾 <b><i>ТОП 10 МОБЛЕРОВ ПО КАРТАМ:</i></b>\n"
+        text += "<blockquote>"
+        for i, r in enumerate(top_cards, 1):
+            nickname_display = html.escape(r['nickname'] or f"Игрок {r['user_id']}")
+            moon = await get_moon_status(r['user_id'], context, update.effective_chat.id)
+            is_prem = r.get("premium_until") and r["premium_until"] > now
+            prem_icon = " 🚀" if is_prem else ""
+            text += f"{i}. {nickname_display} {moon} — {r['val']} шт.\n"
+        text += "</blockquote>"
+        text += f"<i>— Вы на {rank_cards} месте</i>\n\n"
+        text += "👾<b><i> ТОП 10 МОБЛЕРОВ ПО ОЧКАМ:</i></b>\n"
+        text += "<blockquote>"
+        for i, r in enumerate(top_points, 1):
+            nickname_display = html.escape(r['nickname'] or f"Игрок {r['user_id']}")
+            moon = await get_moon_status(r['user_id'], context, update.effective_chat.id)
+            is_prem = r.get("premium_until") and r["premium_until"] > now
+            prem_icon = " 🚀" if is_prem else ""
+            text += f"{i}. {nickname_display} {moon} — {r['val']}\n"
+        text += "</blockquote>"
+        text += f"<i>— Вы на {rank_points} месте</i>"
+        text += "\n\n<blockquote>Для обновления топа используйте команды «моба»\nДля смены ника используйте /name ник»</blockquote>"
+        keyboard = [
+            [InlineKeyboardButton("⭐️ ТОП ПО РАНГУ", callback_data=f"moba_top_{scope}_page_2")],
             [InlineKeyboardButton("🗑 Удалить", callback_data="delete_message")]]
     else:
         return await handle_moba_top_display(update, context, scope, 1)
