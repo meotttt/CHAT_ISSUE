@@ -3479,7 +3479,7 @@ async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_
         text += f"<i>— Вы на {rank_a} месте</i>"
         text += "\n\n<blockquote>Для обновления топа используйте команду «регнуть\nДля смены ника используйте /name ник»</blockquote>"
         keyboard = [
-            [InlineKeyboardButton("🃏 ТОП ПО КАРТАМ", callback_data=f"moba_top_{scope}_page_1")],
+            [InlineKeyboardButton("🃏 ТОП ПО КАРТАМ", callback_data=f"moba_top_{scope}_page_2")],
             [InlineKeyboardButton("🗑 Удалить", callback_data="delete_message")]]
 
     elif page == 2:
@@ -3511,7 +3511,7 @@ async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_
         text += f"<i>— Вы на {rank_points} месте</i>"
         text += "\n\n<blockquote>Для обновления топа используйте команды «моба»\nДля смены ника используйте /name ник»</blockquote>"
         keyboard = [
-            [InlineKeyboardButton("⭐️ ТОП ПО РАНГУ", callback_data=f"moba_top_{scope}_page_2")],
+            [InlineKeyboardButton("⭐️ ТОП ПО РАНГУ", callback_data=f"moba_top_{scope}_page_1")],
             [InlineKeyboardButton("🗑 Удалить", callback_data="delete_message")]]
     else:
         return await handle_moba_top_display(update, context, scope, 1)
