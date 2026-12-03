@@ -1544,6 +1544,47 @@ async def check_season_reset(context=None):
     finally:
         if conn:
             conn.close()
+def get_next_season_reset(now: datetime | None = None) -> datetime:
+    """Возвращает дату ближайшего сброса по временам года (1 марта, 1 июня, 1 сентября, 1 декабря 00:00 UTC)."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+
+    m = now.month
+    if m == 12:
+        # Зима началась в декабре -> следующий сезон весна (1 марта следующего года)
+        return datetime(now.year + 1, 3, 1, 0, 0, 0, tzinfo=timezone.utc)
+    elif m in (1, 2):
+        # Зима (январь-февраль) -> весна 1 марта этого года
+        return datetime(now.year, 3, 1, 0, 0, 0, tzinfo=timezone.utc)
+    elif m in (3, 4, 5):
+        # Весна -> лето 1 июня
+        return datetime(now.year, 6, 1, 0, 0, 0, tzinfo=timezone.utc)
+    elif m in (6, 7, 8):
+        # Лето -> осень 1 сентября
+        return datetime(now.year, 9, 1, 0, 0, 0, tzinfo=timezone.utc)
+    else:
+        # Осень (9, 10, 11) -> зима 1 декабря
+        return datetime(now.year, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+
+
+def format_time_until_season_end() -> str:
+    """Форматирует оставшееся время до конца сезона."""
+    now = datetime.now(timezone.utc)
+    next_reset = get_next_season_reset(now)
+    diff = next_reset - now
+
+    total_seconds = max(0, int(diff.total_seconds()))
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes = remainder // 60
+
+    if days > 0:
+        return f"{days} дн. {hours} ч. {minutes} мин."
+    if hours > 0:
+        return f"{hours} ч. {minutes} мин."
+    return f"{minutes} мин."
 
 async def delete_message_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -2937,7 +2978,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n\n"
-        f"<b>🌐 Сервер •</b> <i>{display_server}</i></blockquote>\n\n"
+        f"<blockquote><b>🌐 SERVER •</b> <i>{display_server}</i></blockquote>\n\n"
         f"<b></b> <i>{current_season_display_id}</i>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
         f"<b>🎮 Игр в сезоне •</b> <i>{season_games}</i>\n"
