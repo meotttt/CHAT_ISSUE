@@ -3459,7 +3459,7 @@ async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_
             prem_icon = " 🚀" if is_prem else ""
             text += f"<code>{i}.</code> {nickname_display} {moon} — {rank_name} [{star_info}]\n"
         text += "</blockquote>"
-        text += f"<i>— Вы на {rank_s} месте</i>\n\n"
+        text += f"<i>— Вы на {rank_s} месте</i>\n\n\n"
         text += "<b>👾 ТОП 10 МОБЛЕРОВ ЗА ВСЕ ВРЕМЯ:</b>\n"
         text += "<blockquote>"
         for i, r in enumerate(top_all, 1):
@@ -3498,7 +3498,7 @@ async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_
             prem_icon = " 🚀" if is_prem else ""
             text += f"{i}. {nickname_display} {moon} — {r['val']} шт.\n"
         text += "</blockquote>"
-        text += f"<i>— Вы на {rank_cards} месте</i>\n\n"
+        text += f"<i>— Вы на {rank_cards} месте</i>\n\n\n"
         text += "👾<b><i> ТОП 10 МОБЛЕРОВ ПО ОЧКАМ:</i></b>\n"
         text += "<blockquote>"
         for i, r in enumerate(top_points, 1):
