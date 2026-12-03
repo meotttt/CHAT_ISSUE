@@ -4871,7 +4871,7 @@ def init_db():
                 last_weekly_reset TIMESTAMP WITH TIME ZONE
             );
         """)
-
+        cursor.execute("""ALTER TABLE moba_users   ADD COLUMN IF NOT EXISTS server TEXT;  """)
         cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS vseregnyt INTEGER DEFAULT 0;")
         cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_success INTEGER DEFAULT 0;")
 
