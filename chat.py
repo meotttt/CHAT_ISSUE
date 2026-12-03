@@ -1523,7 +1523,7 @@ async def check_season_reset(context=None):
                 VALUES ('current_active_display_season_id', %s)
                 ON CONFLICT (key)
                 DO UPDATE SET value = EXCLUDED.value
-            """, (f"{next_season} сезон",))
+            """, (   f"{int_to_roman(next_season)} SEASON",))
 
         # Сохранение, создание таблицы и сброс выполняются атомарно.
         conn.commit()
@@ -2096,6 +2096,7 @@ def get_moba_user(user_id):
         user_dict = dict(user_data)
         user_dict.setdefault('nickname', 'моблер')
         user_dict.setdefault('game_id', None)
+        user_dict.setdefault('server', None)
         user_dict.setdefault('points', 0)
         user_dict.setdefault('diamonds', 0)
         user_dict.setdefault('coins', 0)
@@ -2502,6 +2503,7 @@ def save_moba_user(user):
             UPDATE moba_users SET
                 nickname = %s,
                 game_id = %s,
+                server = %s,
                 points = %s,
                 diamonds = %s,
                 coins = %s,
@@ -2528,6 +2530,7 @@ def save_moba_user(user):
         params = (
             user.get('nickname', 'моблер'),
             user.get('game_id'),
+            user.get('server'),
             user.get('points', 0),
             user.get('diamonds', 0),
             user.get('coins', 0),
@@ -2858,6 +2861,24 @@ async def get_unique_card_count_for_user(user_id):
         if conn:
             conn.close()
 
+def int_to_roman(num: int) -> str:
+    """Переводит номер сезона в римские цифры (1 -> I, 2 -> II, 4 -> IV)."""
+    if not isinstance(num, int) or num <= 0:
+        return str(num)
+    roman_map = [
+        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+        (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+        (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+    ]
+    result = []
+    for arabic, roman in roman_map:
+        while num >= arabic:
+            result.append(roman)
+            num -= arabic
+    return "".join(result)
+
+
+
 async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     user = await asyncio.to_thread(get_moba_user, user_id)
@@ -2869,11 +2890,26 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.callback_query.answer("Произошла ошибка загрузки профиля.")
         return
     conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=DictCursor)
-    cursor.execute("SELECT value FROM system_settings WHERE key = 'current_active_display_season_id';")
-    active_season_row = cursor.fetchone()
-    current_season_display_id = active_season_row['value'] if active_season_row else "Не определен"
-    conn.close()
+    try:
+        cursor = conn.cursor(cursor_factory=DictCursor)
+        cursor.execute(
+            "SELECT key, value FROM system_settings WHERE key IN ('season_number', 'current_active_display_season_id');"
+        )
+        settings = {row['key']: row['value'] for row in cursor.fetchall()}
+    finally:
+        conn.close()
+
+    season_num_raw = settings.get('season_number')
+    if season_num_raw and str(season_num_raw).strip().isdigit():
+        current_season_display_id = f"{int_to_roman(int(season_num_raw))} SEASON"
+    else:
+        raw_display = settings.get('current_active_display_season_id') or ""
+        match = re.search(r"(\d+)", raw_display)
+        if match:
+            current_season_display_id = f"{int_to_roman(int(match.group(1)))} SEASON"
+        else:
+            current_season_display_id = raw_display or "Не определен"
+
 
     now = datetime.now(timezone.utc)
     now = datetime.now(timezone.utc)
@@ -2896,10 +2932,12 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     total_card_count = len(user.get('cards', []))
     display_id = user.get('game_id') if user.get('game_id') else "Не добавлен"
+    display_server = html.escape(str(user.get('server'))) if user.get('server') else "Не указан"
 
     text = (
         f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n\n"
+        f"<b>🌐 Сервер •</b> <i>{display_server}</i></blockquote>\n\n"
         f"<b></b> <i>{current_season_display_id}</i>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
         f"<b>🎮 Игр в сезоне •</b> <i>{season_games}</i>\n"
@@ -2950,7 +2988,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if "Message is not modified" not in str(e):
                     if not await safe_delete_message(query, context):
                         return                    
-                        msg = await context.bot.send_photo(
+                    msg = await context.bot.send_photo(
                         chat_id=query.message.chat_id,
                         photo=photo_to_send if not (isinstance(photo_to_send, str) and os.path.exists(photo_to_send)) else open(photo_to_send, 'rb'),
                         caption=text,
