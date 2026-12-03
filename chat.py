@@ -139,7 +139,7 @@ async def set_server_confirm_callback(update: Update, context: ContextTypes.DEFA
 
     safe_server = html.escape(new_server)
     await query.edit_message_text(
-        f"<b>🌐 Сервер изменен на {safe_server}</b>",
+        f"<b>📍 Сервер изменен на {safe_server}</b>",
         parse_mode=ParseMode.HTML,
     )
     logger.info(f"set_server_confirm_callback: Сервер пользователя {owner_id} изменен на '{new_server}'.")
@@ -2081,7 +2081,7 @@ async def confirm_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         user["game_id"] = new_game_id
         await asyncio.to_thread(save_moba_user, user)
         await query.edit_message_text(
-            "👾 GAME ID \n Твой GAME ID обновлен! Проверь профиль",
+            "👾 <b>Твой GAME ID обновлен! Проверь профиль</b>",
             parse_mode=ParseMode.HTML,
         )
         context.user_data.pop("temp_mlbb_id", None)
