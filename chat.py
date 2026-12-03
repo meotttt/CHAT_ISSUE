@@ -635,6 +635,9 @@ REPEAT_DIAMOND_MULTIPLIER = 5
 
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
                     level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+   
+
 logger = logging.getLogger(__name__)
 
 COLLECTION_SHORT_MAP = {
@@ -4714,16 +4717,28 @@ async def format_duration(start_date_obj: datetime) -> str:
         return "неизвестно"
 
 
-#1.создает и возвращает подключение к базе данных PostgreSQL
 def get_db_connection():
-    try:
-        conn = psycopg2.connect(DATABASE_URL)
-        return conn
-    except Error as e:
-        logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
-        raise
+    max_attempts = 6
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return psycopg2.connect(DATABASE_URL)
+        except psycopg2.OperationalError as e:
+            err_text = str(e).lower()
+            is_waking_up = "starting up" in err_text or "connection refused" in err_text
+            if is_waking_up and attempt < max_attempts:
+                logger.warning(
+                    "БД просыпается/перезапускается (попытка %s/%s), жду 1 сек...",
+                    attempt,
+                    max_attempts,
+                )
+                time.sleep(1)
+                continue
+            logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
+            raise
+        except Error as e:
+            logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
+            raise
 
-#2.инициализирует базу данных при старте: создает все таблицы (пользователи, инвентарь, браки, муты, евангелие) и добавляет недостающие колонки.
 def init_db():
     conn = None
     try:
