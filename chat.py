@@ -84,8 +84,8 @@ async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_T
 
     keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("✅ Да", callback_data=f"server_confirm_yes:{user_id}"),
-            InlineKeyboardButton("❌ Нет", callback_data=f"server_confirm_no:{user_id}"),
+            InlineKeyboardButton("✅ Добавить", callback_data=f"server_confirm_yes:{user_id}"),
+            InlineKeyboardButton("❌ Отмена", callback_data=f"server_confirm_no:{user_id}"),
         ]
     ])
 
@@ -2047,7 +2047,7 @@ async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYP
             ]
         ]
         await update.message.reply_text(
-            f"<b>👾 GAME ID</b>\n<blockquote>Добавить айди <code>{normalized_id}</code> в профиль?</blockquote>",
+            f"<b>👾 Добавить айди {normalized_id} в профиль?</b>",
             reply_markup=InlineKeyboardMarkup(keyboard),
             parse_mode=ParseMode.HTML,
         )
@@ -2679,7 +2679,7 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
         await message.reply_text(
             f"<b>👾 Придумай свой ник</b>\n"
             f"<blockquote>Длина от {MIN_NICK_LEN} до {MAX_NICK_LEN} символов\n"
-            f"Пример: мой ник соня</blockquote>",
+            f"Пример: мой ник ПРО100пушка</blockquote>",
             parse_mode=ParseMode.HTML,
         )
         return
@@ -2695,14 +2695,14 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
 
     keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("✅ Да", callback_data=f"nick_confirm_yes:{user_id}"),
-            InlineKeyboardButton("❌ Нет", callback_data=f"nick_confirm_no:{user_id}"),
+            InlineKeyboardButton("✅ Добавить", callback_data=f"nick_confirm_yes:{user_id}"),
+            InlineKeyboardButton("❌ Отмена", callback_data=f"nick_confirm_no:{user_id}"),
         ]
     ])
 
     safe_name = html.escape(new_name)
     await message.reply_text(
-        f"Добавить ник «{safe_name}» в аккаунт?",
+        f"<b>🔖 Добавить ник «{safe_name}» в аккаунт?</b>",
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
     )
@@ -2977,7 +2977,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     text = (
         f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
-        f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n\n"
+        f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n"
         f"<blockquote><b📍 SERVER •</b> <i>{display_server}</i></blockquote>\n\n"
         f"<b></b> <i>{current_season_display_id}</i>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
