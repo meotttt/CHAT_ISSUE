@@ -91,7 +91,7 @@ async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_T
 
     safe_server = html.escape(new_server)
     await message.reply_text(
-        f"<b>🌐 Добавить сервер «{safe_server}» в аккаунт?</b>",
+        f"<b>📍 Добавить сервер «{safe_server}» в аккаунт?</b>",
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
     )
@@ -2978,7 +2978,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n\n"
-        f"<blockquote><b>🌐 SERVER •</b> <i>{display_server}</i></blockquote>\n\n"
+        f"<blockquote><b📍 SERVER •</b> <i>{display_server}</i></blockquote>\n\n"
         f"<b></b> <i>{current_season_display_id}</i>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
         f"<b>🎮 Игр в сезоне •</b> <i>{season_games}</i>\n"
