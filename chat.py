@@ -2669,18 +2669,36 @@ async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Реагирует на «мой ник ...» и спрашивает подтверждение кнопками."""
     message = update.effective_message
-    user_id = update.effective_user.id
-    raw_text = (message.text or "").strip()
+    if not message or not message.text or not update.effective_user:
+        return
 
-    match = re.match(r"^мой\s+ник(?:\s+(.+))?$", raw_text, flags=re.IGNORECASE)
+    user_id = update.effective_user.id
+    raw_text = message.text.strip()
+
+    match = re.match(r"^мой\s+ник(?:\s+(.+))?$", raw_text, flags=re.IGNORECASE | re.DOTALL)
     new_name = match.group(1).strip() if match and match.group(1) else ""
 
-    if not (MIN_NICK_LEN <= len(new_name) <= MAX_NICK_LEN):
+    # 1. Ник не указан (написали просто «мой ник»)
+    if not new_name:
         await message.reply_text(
             f"<b>👾 Придумай свой ник</b>\n"
             f"<blockquote>Длина от {MIN_NICK_LEN} до {MAX_NICK_LEN} символов\n"
             f"Пример: мой ник ПРО100пушка</blockquote>",
             parse_mode=ParseMode.HTML,
+        )
+        return
+
+    # 3. Слишком короткий
+    if len(new_name) < MIN_NICK_LEN:
+        await message.reply_text(
+            f"<b>Ник слишком длинный. Минимум — {MIN_NICK_LEN} символа</b>"
+        )
+        return
+
+    # 4. Слишком длинный
+    if len(new_name) > MAX_NICK_LEN:
+        await message.reply_text(
+            f"<b>Ник слишком длинный. Максимум — {MAX_NICK_LEN} символов</b>"
         )
         return
 
@@ -2690,9 +2708,10 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
         logger.error(f"ask_set_name_confirm: Профиль пользователя {user_id} не найден.")
         return
 
-    # Сохраняем предложенный ник во временную память для этого пользователя
     context.user_data["pending_nickname"] = new_name
 
+
+    
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("✅ Добавить", callback_data=f"nick_confirm_yes:{user_id}"),
