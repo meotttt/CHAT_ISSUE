@@ -49,6 +49,100 @@ DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 
 
 
+MIN_SERVER_LEN = 2
+MAX_SERVER_LEN = 20
+
+
+async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Реагирует на «мой серв ...» и спрашивает подтверждение кнопками."""
+    message = update.effective_message
+    if not message or not message.text or not update.effective_user:
+        return
+
+    user_id = update.effective_user.id
+    raw_text = message.text.strip()
+
+    match = re.match(r"^мой\s+серв(?:ер)?(?:\s+(.+))?$", raw_text, flags=re.IGNORECASE)
+    new_server = match.group(1).strip() if match and match.group(1) else ""
+
+    if not (MIN_SERVER_LEN <= len(new_server) <= MAX_SERVER_LEN):
+        await message.reply_text(
+            f"<b>🌐 Укажи свой сервер</b>\n"
+            f"<blockquote>Длина от {MIN_SERVER_LEN} до {MAX_SERVER_LEN} символов\n"
+            f"Пример: мой серв европа</blockquote>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    user = await asyncio.to_thread(get_moba_user, user_id)
+    if user is None:
+        await message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
+        logger.error(f"ask_set_server_confirm: Профиль пользователя {user_id} не найден.")
+        return
+
+    context.user_data["pending_server"] = new_server
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Да", callback_data=f"server_confirm_yes:{user_id}"),
+            InlineKeyboardButton("❌ Нет", callback_data=f"server_confirm_no:{user_id}"),
+        ]
+    ])
+
+    safe_server = html.escape(new_server)
+    await message.reply_text(
+        f"<b>🌐 Добавить сервер «{safe_server}» в аккаунт?</b>",
+        reply_markup=keyboard,
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def set_server_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Обрабатывает нажатие Да / Нет при установке сервера (только для автора)."""
+    query = update.callback_query
+    if not query or not query.from_user:
+        return
+
+    if ":" not in query.data:
+        await query.answer("❌ Устаревшая кнопка.", show_alert=True)
+        return
+
+    action, owner_id_str = query.data.split(":", 1)
+    owner_id = int(owner_id_str)
+
+    if query.from_user.id != owner_id:
+        await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
+        return
+
+    await query.answer()
+
+    if action == "server_confirm_no":
+        context.user_data.pop("pending_server", None)
+        await query.edit_message_text("❌ Добавление сервера отменено.")
+        return
+
+    new_server = context.user_data.pop("pending_server", None)
+    if not new_server:
+        await query.edit_message_text(
+            "⚠️ Запрос устарел. Напиши <code>мой серв ...</code> ещё раз.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    user = await asyncio.to_thread(get_moba_user, owner_id)
+    if user is None:
+        await query.edit_message_text("❌ Не удалось найти ваш профиль.")
+        return
+
+    user["server"] = new_server
+    await asyncio.to_thread(save_moba_user, user)
+
+    safe_server = html.escape(new_server)
+    await query.edit_message_text(
+        f"<b>🌐 Сервер изменен на {safe_server}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    logger.info(f"set_server_confirm_callback: Сервер пользователя {owner_id} изменен на '{new_server}'.")
 
 
 
@@ -6624,6 +6718,10 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
     application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
+    application.add_handler(
+    CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$")
+)
+
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections_page_"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections$"))
     application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
@@ -6644,6 +6742,10 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
+    application.add_handler(
+    MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm)
+)
+
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^аккаунт$"), profile))
     application.add_handler(MessageHandler(filters.SuccessfulPayment(), successful_payment_callback))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"(?i)^моба топ( вся)?$")), handle_moba_top_message))
