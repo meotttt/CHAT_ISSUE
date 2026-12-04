@@ -4271,26 +4271,20 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
 
 
 def inline_rows_to_rich_html(rows) -> str:
-    """Преобразует ряды InlineKeyboardButton в теги Rich HTML (<tg-button-row>)."""
+    """Преобразует кнопки в блоки <tg-button-row> (по одной кнопке на всю ширину)."""
     parts = []
     for row in rows:
-        btns_html = []
         for btn in row:
             label = html.escape(btn.text, quote=True)
             if btn.callback_data:
                 data = html.escape(btn.callback_data, quote=True)
-                btns_html.append(f'<tg-button type="callback_data" data="{data}">{label}</tg-button>')
+                button_html = f'<tg-button type="callback_data" data="{data}">{label}</tg-button>'
             elif btn.url:
                 url = html.escape(btn.url, quote=True)
-                btns_html.append(f'<tg-button type="url" url="{url}">{label}</tg-button>')
-        if btns_html:
-            for button_html in btns_html:
-    parts.append(
-        '<tg-button-row align="center">'
-        + button_html
-        + '</tg-button-row>'
-    )
-
+                button_html = f'<tg-button type="url" url="{url}">{label}</tg-button>'
+            else:
+                continue
+            parts.append(f'<tg-button-row align="center">{button_html}</tg-button-row>')
     return "".join(parts)
 
 
