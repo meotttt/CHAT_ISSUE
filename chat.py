@@ -68,6 +68,40 @@ async def send_rich_message(
 
 
 
+def describe_rich_buttons(rich_message):
+    blocks = rich_message.get("blocks", [])
+
+    for index, block in enumerate(blocks, start=1):
+        if not isinstance(block, dict):
+            continue
+
+        if block.get("type") != "buttons":
+            continue
+
+        buttons = block.get("buttons", [])
+        button_types = []
+
+        for button in buttons:
+            if not isinstance(button, dict):
+                button_types.append(type(button).__name__)
+                continue
+
+            if "callback_data" in button:
+                button_types.append("callback_data")
+            elif "url" in button:
+                button_types.append("url")
+            elif "disabled" in button:
+                button_types.append("disabled")
+            else:
+                button_types.append("unknown")
+
+        logging.info(
+            "Rich buttons: блок=%s align=%r количество=%s типы=%s",
+            index,
+            block.get("align"),
+            len(buttons),
+            button_types,
+        )
 
 
 
