@@ -41,13 +41,6 @@ DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 
 
 
-rich = getattr(message, "rich_message", None)
-logger.info(
-        "Rich message: type=%s, fields=%s",
-        type(rich).__name__ if rich is not None else None,
-        sorted(rich.to_dict().keys()) if rich and hasattr(rich, "to_dict") else None,
-    )
-
 
 
 
@@ -319,9 +312,20 @@ async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_
     if not message:
         return
 
+    # Используем to_dict(): поле rich_message может быть неизвестно
+    # установленной версии python-telegram-bot.
+    message_data = message.to_dict()
+    rich = message_data.get("rich_message")
+
+    if isinstance(rich, dict):
+        fields = sorted(rich.keys())
+    else:
+        fields = None
+
     logger.info(
-        "Поля пересланного сообщения: %s",
-        sorted(message.to_dict().keys()),
+        "Rich message: type=%s, fields=%s",
+        type(rich).__name__ if rich is not None else None,
+        fields,
     )
 
 
