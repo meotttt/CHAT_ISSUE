@@ -3691,14 +3691,14 @@ async def create_shop_keyboard(user, bot):
             prices=[LabeledPrice("Цена", 10)])
         premium_btn = InlineKeyboardButton("🚀 Premium", url=premium_invoice_link)
     keyboard = [
-        [InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item", ),
+        [InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item"),
         InlineKeyboardButton("💎 Алмазы", callback_data="diamond_item")],
-        [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item",), 
+        [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item"), 
         InlineKeyboardButton("💰 БО", callback_data="coins_item")], 
-        [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}", callback_data="protect_item",),
-        InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],]
+        [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}", callback_data="protect_item"),
+        InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
 
-        [premium_btn],
+        [premium_btn]]
     return keyboard
 
 
