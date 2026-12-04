@@ -4339,13 +4339,34 @@ async def edit_rich_message(
     return data.get("result")
 
 def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
-    return (
-        "<h3>Тест Rich Message</h3>"
-        "<tg-button-row align=\"center\">"
-        "<tg-button type=\"callback_data\" data=\"test\">Тест</tg-button>"
-        "</tg-button-row>"
-    )
+    booster_count = user.get('bought_booster_today', 0)
+    booster_limit = SHOP_BOOSTER_DAILY_LIMIT
+    luck_count = user.get('bought_luck_week', 0)
+    luck_limit = SHOP_LUCK_WEEKLY_LIMIT
+    protect_count = user.get('bought_protection_week', 0)
+    protect_limit = SHOP_PROTECT_WEEKLY_LIMIT
 
+    time_to_daily = _next_midnight_utc(now) - now
+    time_to_weekly = _next_monday_utc(now) - now
+    time_str = now.strftime("%H:%M:%S")
+
+    coins = user.get('coins', 0)
+    diamonds = user.get('diamonds', 0)
+    buttons_html = inline_rows_to_rich_html(keyboard_rows)
+
+    return (
+        f"<h3>🛍 Магазин</h3>"
+        f"<blockquote><b>💰 БО • {coins}      💎 Алмазы • {diamonds}</b></blockquote>"
+        f"<p><b>Текущие лимиты:</b></p>"
+        f"<p><b>Обновится через • {_format_timedelta_short(time_to_daily)}</b><br>"
+        f"⚡️ Бустер {booster_count}/{booster_limit}</p>"
+        f"<p><b>Обновится через • {_format_timedelta_short(time_to_weekly)}</b><br>"
+        f"🍀 Удача {luck_count}/{luck_limit}<br>"
+        f"🛡 Защита {protect_count}/{protect_limit}</p>"
+        f"<blockquote>⌛️ Глобальное обновление в магазине по понедельникам!</blockquote>"
+        f"<p><b>Время сервера: {time_str}</b></p>"
+        f"{buttons_html}"
+    )
 
 
 async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, now: datetime,
