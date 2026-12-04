@@ -4331,7 +4331,7 @@ def inline_rows_to_rich_html(rows) -> str:
                 button_html = f'<tg-button type="url" url="{url}">{label}</tg-button>'
             else:
                 continue
-            parts.append(f'<tg-button-row align="center">{button_html}</tg-button-row>')
+            parts.append(f'<tg-button-row >{button_html}</tg-button-row>')
     return "".join(parts)
 
 
