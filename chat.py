@@ -374,19 +374,32 @@ async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_
     rich = message.to_dict().get("rich_message") or {}
     blocks = rich.get("blocks", []) if isinstance(rich, dict) else []
 
-    for block in blocks:
-        if not isinstance(block, dict):
+    for index, block in enumerate(blocks, start=1):
+        if not isinstance(block, dict) or block.get("type") != "buttons":
             continue
 
-        block_type = block.get("type")
+        buttons = block.get("buttons") or []
+        button_types = []
 
-        if block_type == "buttons":
-            buttons = block.get("buttons")
-            logger.info("Rich buttons: структура=%s", describe_rich_structure(buttons))
+        for button in buttons:
+            if not isinstance(button, dict):
+                button_types.append("unknown")
+            elif "callback_data" in button:
+                button_types.append("callback_data")
+            elif "url" in button:
+                button_types.append("url")
+            elif "disabled" in button:
+                button_types.append("disabled")
+            else:
+                button_types.append("unknown")
 
-        elif block_type == "table":
-            cells = block.get("cells")
-            logger.info("Rich table: структура=%s", describe_rich_structure(cells))
+        logger.info(
+            "Rich buttons: блок=%s align=%r количество=%s типы=%s",
+            index,
+            block.get("align"),
+            len(buttons),
+            button_types,
+        )
 
 
 def describe_rich_structure(value):
