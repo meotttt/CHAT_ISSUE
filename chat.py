@@ -312,22 +312,27 @@ async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_
     if not message:
         return
 
-    # Используем to_dict(): поле rich_message может быть неизвестно
-    # установленной версии python-telegram-bot.
+    import telegram
+
     message_data = message.to_dict()
     rich = message_data.get("rich_message")
+    blocks = rich.get("blocks", []) if isinstance(rich, dict) else []
 
-    if isinstance(rich, dict):
-        fields = sorted(rich.keys())
-    else:
-        fields = None
+    block_summary = []
+    for block in blocks:
+        if isinstance(block, dict):
+            block_summary.append({
+                "type": block.get("type"),
+                "fields": sorted(block.keys()),
+            })
+        else:
+            block_summary.append({"type": type(block).__name__})
 
     logger.info(
-        "Rich message: type=%s, fields=%s",
-        type(rich).__name__ if rich is not None else None,
-        fields,
+        "Rich message (ptb=%s): blocks=%s",
+        getattr(telegram, "__version__", "?"),
+        block_summary,
     )
-
 
 
 def finish_broadcast_deletion(broadcast_id: int, chat_id: int, status: str) -> None:
