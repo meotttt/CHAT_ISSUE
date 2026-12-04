@@ -3696,7 +3696,7 @@ async def create_shop_keyboard(user, bot):
         [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item",), 
         InlineKeyboardButton("💰 БО", callback_data="coins_item")], 
         [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}", callback_data="protect_item",),
-        InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
+        InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],]
 
         [premium_btn],
     return keyboard
