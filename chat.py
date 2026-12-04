@@ -312,27 +312,41 @@ async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_
     if not message:
         return
 
-    import telegram
-
-    message_data = message.to_dict()
-    rich = message_data.get("rich_message")
+    rich = message.to_dict().get("rich_message") or {}
     blocks = rich.get("blocks", []) if isinstance(rich, dict) else []
 
-    block_summary = []
     for block in blocks:
-        if isinstance(block, dict):
-            block_summary.append({
-                "type": block.get("type"),
-                "fields": sorted(block.keys()),
-            })
-        else:
-            block_summary.append({"type": type(block).__name__})
+        if not isinstance(block, dict):
+            continue
 
-    logger.info(
-        "Rich message (ptb=%s): blocks=%s",
-        getattr(telegram, "__version__", "?"),
-        block_summary,
-    )
+        block_type = block.get("type")
+
+        if block_type == "buttons":
+            buttons = block.get("buttons")
+            logger.info("Rich buttons: структура=%s", describe_rich_structure(buttons))
+
+        elif block_type == "table":
+            cells = block.get("cells")
+            logger.info("Rich table: структура=%s", describe_rich_structure(cells))
+
+
+def describe_rich_structure(value):
+    """Показывает форму данных и названия полей, но не значения."""
+    if isinstance(value, dict):
+        return {
+            "type": "dict",
+            "fields": {
+                key: describe_rich_structure(item)
+                for key, item in value.items()
+            },
+        }
+    if isinstance(value, list):
+        return {
+            "type": "list",
+            "length": len(value),
+            "first": describe_rich_structure(value[0]) if value else None,
+        }
+    return type(value).__name__
 
 
 def finish_broadcast_deletion(broadcast_id: int, chat_id: int, status: str) -> None:
