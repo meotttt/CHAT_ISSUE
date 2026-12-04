@@ -4514,7 +4514,7 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
         ])
     if love_count > 0:
         keyboard_layout.append([
-            InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis")
+            InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="show_collection")
         ])
 
     if not keyboard_layout:
