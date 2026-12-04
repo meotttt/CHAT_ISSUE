@@ -4284,7 +4284,13 @@ def inline_rows_to_rich_html(rows) -> str:
                 url = html.escape(btn.url, quote=True)
                 btns_html.append(f'<tg-button type="url" url="{url}">{label}</tg-button>')
         if btns_html:
-            parts.append('<tg-button-row align="center">' + "".join(btns_html) + "</tg-button-row>")
+            for button_html in btns_html:
+    parts.append(
+        '<tg-button-row align="center">'
+        + button_html
+        + '</tg-button-row>'
+    )
+
     return "".join(parts)
 
 
