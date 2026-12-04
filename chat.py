@@ -3691,9 +3691,10 @@ async def create_shop_keyboard(user, bot):
             prices=[LabeledPrice("Цена", 10)])
         premium_btn = InlineKeyboardButton("🚀 Premium", url=premium_invoice_link)
     keyboard = [
-        [InlineKeyboardButton("⚡️ Бустер", callback_data="booster_item"),
-         InlineKeyboardButton("🍀 Удача", callback_data="luck_item"),
-         InlineKeyboardButton("🛡 Защита", callback_data="protect_item")],
+        [InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item", ),InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}",
+                callback_data="luck_item",), InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}",
+                callback_data="protect_item",),],
+
         [InlineKeyboardButton("💎 Алмазы", callback_data="diamond_item"),
          InlineKeyboardButton("💰 БО", callback_data="coins_item"),
          InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
@@ -4355,8 +4356,8 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     buttons_html = inline_rows_to_rich_html(keyboard_rows)
 
     return (
-        f"<h3>🛍 «Магазин»</h3>"
-        f"<blockquote><b>💰 БО • {coins}   💎 Алмазы • {diamonds}</b></blockquote>"
+        f"<h3>🛍 Магазин</h3>"
+        f"<blockquote><b>💰 БО • {coins}      💎 Алмазы • {diamonds}</b></blockquote>"
         f"<p><b>Текущие лимиты:</b></p>"
         f"<p><b>Обновится через • {_format_timedelta_short(time_to_daily)}</b><br>"
         f"⚡️ Бустер {booster_count}/{booster_limit}</p>"
