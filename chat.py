@@ -37,6 +37,31 @@ load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 
 
+async def send_rich_message(
+    bot_token: str,
+    chat_id: int | str,
+    html_content: str,
+    reply_to_message_id: int | None = None,
+) -> dict | None:
+    """Отправляет Rich Message через Telegram Bot API (режим html)."""
+    url = f"https://api.telegram.org/bot{bot_token}/sendRichMessage"
+    payload: dict = {
+        "chat_id": chat_id,
+        "rich_message": {
+            "html": html_content,
+        },
+    }
+    if reply_to_message_id is not None:
+        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, json=payload)
+
+    data = resp.json()
+    if not data.get("ok"):
+        logger.error("Ошибка sendRichMessage: %s", data)
+        return None
+    return data.get("result")
 
 
 
@@ -3739,19 +3764,8 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)
     await asyncio.to_thread(save_moba_user, user)
-    now = datetime.now(timezone.utc)  # Получаем текущее время для расчетов
-    booster_count = user.get('bought_booster_today', 0)
-    booster_limit = SHOP_BOOSTER_DAILY_LIMIT
-    luck_count = user.get('bought_luck_week', 0)
-    luck_limit = SHOP_LUCK_WEEKLY_LIMIT
-    protect_count = user.get('bought_protection_week', 0)
-    protect_limit = SHOP_PROTECT_WEEKLY_LIMIT
-    next_daily = _next_midnight_utc(now)  # Предполагается, что эта функция определена
-    time_to_daily = next_daily - now
-    next_weekly = _next_monday_utc(now)  # Предполагается, что эта функция определена
-    time_to_weekly = next_weekly - now
-    time_str = now.strftime("%H:%M:%S")
-    coins = user.get('coins', 0)
+
+    now = datetime.now(timezone.utc)
     logger.info(
         "Лимиты магазина user=%s: booster=%s luck=%s protect=%s daily_reset=%s weekly_reset=%s",
         user_id,
@@ -3761,29 +3775,30 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user.get("last_daily_reset"),
         user.get("last_weekly_reset"),
     )
-    diamonds = user.get('diamonds', 0)
-    text = (
-        f"<b>🛍 «Магазин»  </b>\n"
-        f"<blockquote><b>💰БО • {coins} 💎 Алмазы • {diamonds}</b> </blockquote>\n\n"
-        f"<b>Текущие лимиты:</b>\n "
-        f"<b>Обновится через • {_format_timedelta_short(time_to_weekly)}</b> \n"  # Ежедневный сброс для бустера
-        f"🍀Удача {luck_count}/{luck_limit} \n"
-        f"🛡️Защита  {protect_count}/{protect_limit} \n\n"
-        f"<b>Обновится через • {_format_timedelta_short(time_to_daily)}</b>  \n"  # Еженедельный сброс для удачи/защиты
-        f"⚡️Бустер   {booster_count}/{booster_limit}\n\n"
-        f"<blockquote>⌛️Глобальное обновление в магазине по понедельникам!</blockquote>\n"
-        f" <b>Время сервера: {time_str} </b>\n"
-    )
-    keyboard = await create_shop_keyboard(user, context.bot)
+
+    keyboard_rows = await create_shop_keyboard(user, context.bot)
+    rich_html = _build_shop_rich_html(user, now, keyboard_rows)
+
     if update.callback_query:
-        query = update.callback_query  #
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard),
-                                      parse_mode=ParseMode.HTML)
+        query = update.callback_query
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=rich_html,
+        )
         NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
     else:
-        msg = await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard),
-                                              parse_mode=ParseMode.HTML)
-        NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
+        chat_id = update.effective_chat.id
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            html_content=rich_html,
+            reply_to_message_id=update.message.message_id if update.message else None,
+        )
+        if sent and "message_id" in sent:
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+
 
 
 async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, pack_type: str):
@@ -4254,53 +4269,122 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     keyboard.append([InlineKeyboardButton(" 🛍 В МАГАЗИН", callback_data="back_to_shop")])
     await safe_edit_message_text(query,text,InlineKeyboardMarkup(keyboard),)
 
-async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, now: datetime,
-                            premium_invoice_link, bo_invoice_link):
-    keyboard_markup = await create_shop_keyboard(user, context.bot)
-    time_str = datetime.now(timezone.utc).strftime("%H:%M:%S")
+
+def inline_rows_to_rich_html(rows) -> str:
+    """Преобразует ряды InlineKeyboardButton в теги Rich HTML (<tg-button-row>)."""
+    parts = []
+    for row in rows:
+        btns_html = []
+        for btn in row:
+            label = html.escape(btn.text, quote=True)
+            if btn.callback_data:
+                data = html.escape(btn.callback_data, quote=True)
+                btns_html.append(f'<tg-button type="callback_data" data="{data}">{label}</tg-button>')
+            elif btn.url:
+                url = html.escape(btn.url, quote=True)
+                btns_html.append(f'<tg-button type="url" url="{url}">{label}</tg-button>')
+        if btns_html:
+            parts.append('<tg-button-row align="center">' + "".join(btns_html) + "</tg-button-row>")
+    return "".join(parts)
+
+
+async def send_rich_message(
+    bot_token: str,
+    chat_id: int | str,
+    html_content: str,
+    reply_to_message_id: int | None = None,
+) -> dict | None:
+    """Отправляет Rich Message через Telegram Bot API (sendRichMessage)."""
+    url = f"https://api.telegram.org/bot{bot_token}/sendRichMessage"
+    payload: dict = {
+        "chat_id": chat_id,
+        "rich_message": {"html": html_content},
+    }
+    if reply_to_message_id is not None:
+        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, json=payload)
+
+    data = resp.json()
+    if not data.get("ok"):
+        logger.error("Ошибка sendRichMessage: %s", data)
+        return None
+    return data.get("result")
+
+
+async def edit_rich_message(
+    bot_token: str,
+    chat_id: int | str,
+    message_id: int,
+    html_content: str,
+) -> dict | bool | None:
+    """Редактирует сообщение в формат Rich Message через Telegram Bot API (editMessageText)."""
+    url = f"https://api.telegram.org/bot{bot_token}/editMessageText"
+    payload = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "rich_message": {"html": html_content},
+    }
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, json=payload)
+
+    data = resp.json()
+    if not data.get("ok"):
+        desc = str(data.get("description", ""))
+        if "message is not modified" not in desc.lower():
+            logger.error("Ошибка editMessageText (rich_message): %s", data)
+        return None
+    return data.get("result")
+
+def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     booster_count = user.get('bought_booster_today', 0)
-    now = datetime.now(timezone.utc)
-    next_global = _next_monday_utc(now)  # Теперь это сработает
     booster_limit = SHOP_BOOSTER_DAILY_LIMIT
-    time_to_global = next_global - now
-
-    # Суточный ресет (для бустера) — до следующей полуночи UTC
-    # Если у пользователя есть last_daily_reset, можно ориентироваться на него,
-    # но общепринято — ежедневный ресет в 00:00 UTC следующего дня.
-    next_daily = _next_midnight_utc(now)
-    time_to_daily = next_daily - now
-
-    # Недельный ресет для удачи/защиты — считаем до следующего понедельника 00:00 UTC
-    next_weekly = _next_monday_utc(now)
-    time_to_weekly = next_weekly - now
-
-    coins = user.get('coins', 0)
-    diamonds = user.get('diamonds', 0)
-
     luck_count = user.get('bought_luck_week', 0)
     luck_limit = SHOP_LUCK_WEEKLY_LIMIT
-
     protect_count = user.get('bought_protection_week', 0)
     protect_limit = SHOP_PROTECT_WEEKLY_LIMIT
 
-    text = (
-        f"<b>🛍 «Магазин»  </b>\n"
-        f"<blockquote><b>💰БО • {coins} 💎 Алмазы • {diamonds}</b> </blockquote>\n\n"
-        f"<b>Текущие лимиты:</b>\n "
-        f"<b>Обновится через • {_format_timedelta_short(time_to_weekly)}</b> \n"  # Ежедневный сброс для бустера
-        f"⚡️Бустер {booster_count}/{booster_limit}\n\n"
-        f"<b>Обновится через • {_format_timedelta_short(time_to_daily)}</b>  \n"  # Еженедельный сброс для удачи/защиты
-        f"🍀Удача {luck_count}/{luck_limit} \n"
-        f"🛡️Защита {protect_count}/{protect_limit} \n\n"
-        f"<blockquote>⌛️Глобальное обновление в магазине по понедельникам!</blockquote>\n"
-        f" <b>Время сервера: {time_str} </b>\n"
+    time_to_daily = _next_midnight_utc(now) - now
+    time_to_weekly = _next_monday_utc(now) - now
+    time_str = now.strftime("%H:%M:%S")
+
+    coins = user.get('coins', 0)
+    diamonds = user.get('diamonds', 0)
+    buttons_html = inline_rows_to_rich_html(keyboard_rows)
+
+    return (
+        f"<h3>🛍 «Магазин»</h3>"
+        f"<blockquote><b>💰 БО • {coins}   💎 Алмазы • {diamonds}</b></blockquote>"
+        f"<p><b>Текущие лимиты:</b></p>"
+        f"<p><b>Обновится через • {_format_timedelta_short(time_to_daily)}</b><br>"
+        f"⚡️ Бустер {booster_count}/{booster_limit}</p>"
+        f"<p><b>Обновится через • {_format_timedelta_short(time_to_weekly)}</b><br>"
+        f"🍀 Удача {luck_count}/{luck_limit}<br>"
+        f"🛡 Защита {protect_count}/{protect_limit}</p>"
+        f"<blockquote>⌛️ Глобальное обновление в магазине по понедельникам!</blockquote>"
+        f"<p><b>Время сервера: {time_str}</b></p>"
+        f"{buttons_html}"
     )
 
+
+async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, now: datetime,
+                            premium_invoice_link, bo_invoice_link):
+    now = datetime.now(timezone.utc)
+    keyboard_rows = await create_shop_keyboard(user, context.bot)
+    rich_html = _build_shop_rich_html(user, now, keyboard_rows)
+
     try:
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard_markup),
-                                      parse_mode=ParseMode.HTML)
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=rich_html,
+        )
+        NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user['user_id']
     except Exception as e:
-        print(f"Error editing message: {e}")
+        logger.error(f"Error editing rich shop message: {e}", exc_info=True)
 
 
 async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
