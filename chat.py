@@ -308,6 +308,20 @@ def get_broadcast_messages(broadcast_id: int) -> list[dict]:
             return [dict(row) for row in cur.fetchall()]
     finally:
         conn.close()
+async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message:
+        return
+
+    logger.info(
+        "Пересланное сообщение: chat_type=%s, forward_origin=%r, "
+        "has_text=%s, has_photo=%s, has_reply_markup=%s",
+        update.effective_chat.type if update.effective_chat else None,
+        message.forward_origin,
+        bool(message.text),
+        bool(message.photo),
+        bool(message.reply_markup),
+    )
 
 
 def finish_broadcast_deletion(broadcast_id: int, chat_id: int, status: str) -> None:
@@ -7348,6 +7362,7 @@ def main():
     application.add_handler(
     MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm)
 )
+    application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message),group=-2,)
 
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^аккаунт$"), profile))
     application.add_handler(MessageHandler(filters.SuccessfulPayment(), successful_payment_callback))
