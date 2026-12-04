@@ -4499,10 +4499,10 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
         if is_recent_callback(user_id, query.data or "moba_my_cards"):
             return
 
-    # Загружаем карты из обеих коллекций
     moba_cards = await asyncio.to_thread(get_user_inventory, user_id)
     love_user_data = await asyncio.to_thread(get_user_data, user_id, username)
     love_cards = (love_user_data or {}).get("cards", {})
+    fav_count = await asyncio.to_thread(get_user_favorites_count, user_id)
 
     moba_count = len(moba_cards)
     love_count = len(love_cards)
@@ -4514,24 +4514,29 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
         ])
     if love_count > 0:
         keyboard_layout.append([
-            InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="show_collection")
+            InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis")
         ])
 
-    if not keyboard_layout:
+    # Кнопка «Избранное» показывается всегда
+    keyboard_layout.append([
+        InlineKeyboardButton(f"❤️ Избранное ({fav_count})", callback_data="cards_favorites_0")
+    ])
+
+    if moba_count == 0 and love_count == 0:
         msg_text = (
             "🃏 <b>У тебя пока нет карт</b>\n"
             "<blockquote>Получи карту командой «моба» или «лав иска»</blockquote>"
         )
-        keyboard = None
     else:
         msg_text = (
             "🗂 <b>Ваши коллекции</b>\n"
             "<blockquote>Выберите коллекцию, чтобы посмотреть карты</blockquote>"
         )
-        keyboard_layout.append([
-            InlineKeyboardButton("⬅️ Назад в профиль", callback_data="back_to_moba_profile")
-        ])
-        keyboard = InlineKeyboardMarkup(keyboard_layout)
+
+    keyboard_layout.append([
+        InlineKeyboardButton("⬅️ Назад в профиль", callback_data="back_to_moba_profile")
+    ])
+    keyboard = InlineKeyboardMarkup(keyboard_layout)
 
     msg = None
     if query:
@@ -4564,7 +4569,185 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
     if msg:
         NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
 
+@check_menu_owner
+async def toggle_favorite_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Переключает 🤍 <-> ❤️ прямо под карточкой без переотправки фото."""
+    query = update.callback_query
+    if not query or not query.from_user:
+        return
 
+    user_id = query.from_user.id
+    try:
+        _, col_type, card_id_str = query.data.split(":", 2)
+        card_id = int(card_id_str)
+    except Exception:
+        await query.answer("❌ Ошибка данных карты.", show_alert=True)
+        return
+
+    is_now_fav = await asyncio.to_thread(toggle_favorite_card, user_id, col_type, card_id)
+    new_heart = "❤️" if is_now_fav else "🤍"
+
+    old_markup = query.message.reply_markup
+    if old_markup and old_markup.inline_keyboard:
+        new_rows = []
+        for row in old_markup.inline_keyboard:
+            new_row = []
+            for btn in row:
+                if btn.callback_data == query.data:
+                    new_row.append(InlineKeyboardButton(new_heart, callback_data=btn.callback_data))
+                else:
+                    new_row.append(btn)
+            new_rows.append(new_row)
+        try:
+            await query.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(new_rows))
+        except BadRequest as e:
+            if "Message is not modified" not in str(e):
+                logger.warning(f"toggle_favorite_callback: {e}")
+
+    await query.answer("❤️ Добавлено в избранное" if is_now_fav else "🤍 Убрано из избранного")
+
+
+@check_menu_owner
+async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Показывает карты из раздела «Избранное» (Mobile Legends + Love is...)."""
+    query = update.callback_query
+    user_id = query.from_user.id
+    chat_id = query.message.chat_id
+    username = query.from_user.username or query.from_user.first_name or str(user_id)
+
+    await query.answer()
+    if is_recent_callback(user_id, "cards_favorites"):
+        return
+
+    try:
+        index = int(query.data.rsplit("_", 1)[-1])
+    except Exception:
+        index = 0
+
+    raw_favs = await asyncio.to_thread(get_user_favorites, user_id)
+    moba_rows = await asyncio.to_thread(get_user_inventory, user_id)
+    love_data = await asyncio.to_thread(get_user_data, user_id, username)
+
+    moba_by_id = {int(c["card_id"]): c for c in moba_rows if c.get("card_id") is not None}
+    love_cards = (love_data or {}).get("cards", {})
+
+    items = []
+    for fav in raw_favs:
+        col_type = fav["collection_type"]
+        cid = int(fav["card_id"])
+        if col_type == "moba" and cid in moba_by_id:
+            items.append(("moba", cid, moba_by_id[cid]))
+        elif col_type == "love" and str(cid) in love_cards and cid in PHOTO_DETAILS:
+            items.append(("love", cid, love_cards[str(cid)]))
+
+    if not items:
+        empty_text = (
+            "❤️ <b>Избранное пусто</b>\n"
+            "<blockquote>Нажимай 🤍 под любой картой, чтобы добавить её сюда.</blockquote>"
+        )
+        back_kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")]
+        ])
+        if query.message.photo:
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+            msg = await context.bot.send_message(
+                chat_id=chat_id,
+                text=empty_text,
+                reply_markup=back_kb,
+                parse_mode=ParseMode.HTML,
+            )
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
+        else:
+            await query.edit_message_text(
+                text=empty_text,
+                reply_markup=back_kb,
+                parse_mode=ParseMode.HTML,
+            )
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
+        return
+
+    index = max(0, min(index, len(items) - 1))
+    col_type, card_id, payload = items[index]
+
+    if col_type == "moba":
+        card = payload
+        photo_path = (
+            card.get("image_path")
+            or CARDS.get(card_id, {}).get("path")
+            or PHOTO_DETAILS.get(card_id, {}).get("path")
+        )
+        caption = _moba_card_caption(card, index, len(items))
+    else:
+        photo_path = PHOTO_DETAILS[card_id]["path"]
+        raw_caption = html.escape(PHOTO_DETAILS[card_id]["caption"])
+        caption = (
+            f"❤️‍🔥 <b>Love is...</b>\n"
+            f"{raw_caption}\n"
+            f"<blockquote>Таких карт у вас — {payload}\n"
+            f"Карта {index + 1} из {len(items)}</blockquote>"
+        )
+
+    nav = []
+    if index > 0:
+        nav.append(InlineKeyboardButton("<", callback_data=f"cards_favorites_{index - 1}"))
+    nav.append(InlineKeyboardButton("❤️", callback_data=f"fav_t:{col_type}:{card_id}"))
+    if index < len(items) - 1:
+        nav.append(InlineKeyboardButton(">", callback_data=f"cards_favorites_{index + 1}"))
+
+    keyboard = InlineKeyboardMarkup([
+        nav,
+        [
+            InlineKeyboardButton(f"{index + 1}/{len(items)}", callback_data="moba_ignore"),
+            InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards"),
+        ],
+    ])
+
+    msg = None
+    try:
+        if query.message.photo:
+            with open(photo_path, "rb") as ph:
+                await query.edit_message_media(
+                    InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
+                    reply_markup=keyboard,
+                )
+            msg = query.message
+        else:
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+            with open(photo_path, "rb") as ph:
+                msg = await context.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=ph,
+                    caption=caption,
+                    reply_markup=keyboard,
+                    parse_mode=ParseMode.HTML,
+                )
+    except FileNotFoundError:
+        logger.error(f"Photo not found for favorite card: {photo_path}")
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=caption + "\n\n(Фото не найдено)",
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+    except BadRequest as e:
+        logger.warning(f"BadRequest in handle_cards_favorites: {e}", exc_info=True)
+        with open(photo_path, "rb") as ph:
+            msg = await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=ph,
+                caption=caption,
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+            )
+
+    if msg:
+        NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
 @check_menu_owner
 async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Открывает меню карт Mobile Legends из списка коллекций."""
@@ -4716,63 +4899,102 @@ async def moba_show_cards_all(update: Update, context: ContextTypes.DEFAULT_TYPE
     except Exception:
         index = 0
     user_id = query.from_user.id
-    logger.info(f"Вызов moba_get_sorted_user_cards_list для пользователя {user_id}")
-    cards = await moba_get_sorted_user_cards_list(user_id)  # <--- ЗДЕСЬ БЫЛА ОШИБКА, НУЖНО await
-    logger.info(f"Тип 'cards' после await: {type(cards)}")
-    logger.info(f"Значение 'cards' после await: {cards}")
+    cards = await moba_get_sorted_user_cards_list(user_id)
     if not cards:
         try:
             await query.edit_message_text(
-                "У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'.")
+                "У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'."
+            )
         except BadRequest:
-            await query.bot.send_message(chat_id=user_id,
-                                         text="У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'.")
+            await query.bot.send_message(
+                chat_id=user_id,
+                text="У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'.",
+            )
         return
-    if index < 0: index = 0
-    if index >= len(cards): index = len(cards) - 1
+
+    if index < 0:
+        index = 0
+    if index >= len(cards):
+        index = len(cards) - 1
+
     card = cards[index]
-    photo_path = card.get('image_path') or CARDS.get(card.get('card_id'), {}).get('path') or PHOTO_DETAILS.get(
-        card.get('card_id'), {}).get('path')
+    card_id = int(card.get("card_id"))
+    photo_path = (
+        card.get("image_path")
+        or CARDS.get(card_id, {}).get("path")
+        or PHOTO_DETAILS.get(card_id, {}).get("path")
+    )
     caption = _moba_card_caption(card, index, len(cards))
+
+    is_fav = await asyncio.to_thread(is_card_favorite, user_id, "moba", card_id)
+    heart_icon = "❤️" if is_fav else "🤍"
+
     nav = []
     if index > 0:
-        nav.append(
-            InlineKeyboardButton("<", callback_data=f"moba_show_cards_all_{index - 1}"))  # Исправлен callback_data
-    nav.append(InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"))
+        nav.append(InlineKeyboardButton("<", callback_data=f"moba_show_cards_all_{index - 1}"))
+    nav.append(InlineKeyboardButton(heart_icon, callback_data=f"fav_t:moba:{card_id}"))
     if index < len(cards) - 1:
-        nav.append(
-            InlineKeyboardButton(">", callback_data=f"moba_show_cards_all_{index + 1}"))  # Исправлен callback_data
-    keyboard = [nav, [InlineKeyboardButton("< В коллекцию",
-                                           callback_data="moba_show_collections")]]  # Исправлена кнопка "Назад"
+        nav.append(InlineKeyboardButton(">", callback_data=f"moba_show_cards_all_{index + 1}"))
+
+    keyboard = [
+        nav,
+        [
+            InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"),
+            InlineKeyboardButton("< В коллекцию", callback_data="moba_show_collections"),
+        ],
+    ]
+
+    msg = None
     try:
         if query.message.photo:
             with open(photo_path, "rb") as ph:
-                await query.edit_message_media(InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
-                                               reply_markup=InlineKeyboardMarkup(keyboard))
+                await query.edit_message_media(
+                    InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+            msg = query.message
         else:
             await query.message.delete()
             with open(photo_path, "rb") as ph:
-                await context.bot.send_photo(chat_id=query.message.chat_id, photo=ph, caption=caption,
-                                             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+                msg = await context.bot.send_photo(
+                    chat_id=query.message.chat_id,
+                    photo=ph,
+                    caption=caption,
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                    parse_mode=ParseMode.HTML,
+                )
     except FileNotFoundError:
         logger.error(f"Photo not found for moba card: {photo_path}")
         try:
-            await query.edit_message_text(caption + "\n\n(Фото не найдено)",
-                                          reply_markup=InlineKeyboardMarkup(keyboard),
-                                          parse_mode=ParseMode.HTML)
+            await query.edit_message_text(
+                caption + "\n\n(Фото не найдено)",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+                parse_mode=ParseMode.HTML,
+            )
         except Exception:
-            await query.bot.send_message(chat_id=query.message.chat_id, text=caption + "\n\n(Фото не найдено)",
-                                         reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+            msg = await query.bot.send_message(
+                chat_id=query.message.chat_id,
+                text=caption + "\n\n(Фото не найдено)",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+                parse_mode=ParseMode.HTML,
+            )
     except BadRequest as e:
         logger.warning(f"BadRequest in moba_show_cards_all: {e}", exc_info=True)
         try:
             with open(photo_path, "rb") as ph:
-                await context.bot.send_photo(chat_id=query.message.chat_id, photo=ph, caption=caption,
-                                             reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+                msg = await context.bot.send_photo(
+                    chat_id=query.message.chat_id,
+                    photo=ph,
+                    caption=caption,
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                    parse_mode=ParseMode.HTML,
+                )
         except Exception as e2:
             logger.error(f"Failed to fallback send photo in moba_show_cards_all: {e2}", exc_info=True)
             await context.bot.send_message(chat_id=query.message.chat_id, text=caption, parse_mode=ParseMode.HTML)
 
+    if msg:
+        NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
 
 async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -5160,6 +5382,19 @@ def init_db():
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_favorite_cards (
+                id SERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                collection_type TEXT NOT NULL,
+                card_id INTEGER NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (user_id, collection_type, card_id)
+            );
+        """)
+
+
+        
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS system_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT
@@ -5526,6 +5761,94 @@ def get_gospel_leaderboard_global(sort_by: str, limit: int = 50) -> List[Dict]:
         if conn:
             conn.close()
 
+def is_card_favorite(user_id: int, collection_type: str, card_id: int) -> bool:
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1 FROM user_favorite_cards
+                WHERE user_id = %s AND collection_type = %s AND card_id = %s
+                """,
+                (user_id, collection_type, card_id),
+            )
+            return cur.fetchone() is not None
+    finally:
+        if conn:
+            conn.close()
+
+
+def toggle_favorite_card(user_id: int, collection_type: str, card_id: int) -> bool:
+    """Переключает избранное: возвращает True, если карта добавлена, False если удалена."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM user_favorite_cards
+                WHERE user_id = %s AND collection_type = %s AND card_id = %s
+                """,
+                (user_id, collection_type, card_id),
+            )
+            if cur.rowcount > 0:
+                conn.commit()
+                return False
+
+            cur.execute(
+                """
+                INSERT INTO user_favorite_cards (user_id, collection_type, card_id)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (user_id, collection_type, card_id) DO NOTHING
+                """,
+                (user_id, collection_type, card_id),
+            )
+        conn.commit()
+        return True
+    except Exception:
+        if conn:
+            conn.rollback()
+        raise
+    finally:
+        if conn:
+            conn.close()
+
+
+def get_user_favorites(user_id: int) -> list[dict]:
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor(cursor_factory=DictCursor) as cur:
+            cur.execute(
+                """
+                SELECT collection_type, card_id
+                FROM user_favorite_cards
+                WHERE user_id = %s
+                ORDER BY created_at ASC, id ASC
+                """,
+                (user_id,),
+            )
+            return [dict(r) for r in cur.fetchall()]
+    finally:
+        if conn:
+            conn.close()
+
+
+def get_user_favorites_count(user_id: int) -> int:
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) FROM user_favorite_cards WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row else 0
+    finally:
+        if conn:
+            conn.close()
 
 def update_piety_and_prayer_db(user_id: int, gained_piety: float, last_prayer_time: datetime):
     conn = None
@@ -6216,41 +6539,61 @@ async def send_collection_card(query: Update.callback_query, user_data, card_id)
     user_id = query.from_user.id
     owned_card_ids = sorted([int(cid) for cid in user_data["cards"].keys()])
     if not owned_card_ids:
-        await edit_to_love_is_menu(query,
-                                   query.application)  # Передаем context, который хранится в query.application
+        await edit_to_love_is_menu(query, query.application)
         return
+
     card_count = user_data["cards"].get(str(card_id), 0)
     photo_path = PHOTO_DETAILS[card_id]["path"]
     caption_text = (
         f"{PHOTO_DETAILS[card_id]['caption']}"
-        f" Таких карт у вас - {card_count}")
+        f" Таких карт у вас - {card_count}"
+    )
+
+    is_fav = await asyncio.to_thread(is_card_favorite, user_id, "love", int(card_id))
+    heart_icon = "❤️" if is_fav else "🤍"
+
     keyboard = []
     nav_buttons = []
     if len(owned_card_ids) > 1:
-        nav_buttons.append(InlineKeyboardButton("← Предыдущая", callback_data=f"nav_card_prev"))
-        nav_buttons.append(InlineKeyboardButton("Следующая →", callback_data=f"nav_card_next"))
+        nav_buttons.append(InlineKeyboardButton("← Предыдущая", callback_data="nav_card_prev"))
+    nav_buttons.append(InlineKeyboardButton(heart_icon, callback_data=f"fav_t:love:{int(card_id)}"))
+    if len(owned_card_ids) > 1:
+        nav_buttons.append(InlineKeyboardButton("Следующая →", callback_data="nav_card_next"))
+
     keyboard.append(nav_buttons)
     keyboard.append([InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")])
     reply_markup = InlineKeyboardMarkup(keyboard)
+
     try:
-        await query.edit_message_media(media=InputMediaPhoto(media=open(photo_path, "rb"), caption=caption_text),
-                                       reply_markup=reply_markup)
+        with open(photo_path, "rb") as ph:
+            await query.edit_message_media(
+                media=InputMediaPhoto(media=ph, caption=caption_text),
+                reply_markup=reply_markup,
+            )
+        NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
     except BadRequest as e:
-        logger.warning(
-            f"Failed to edit message media for card view (likely old message or user blocked bot): {e}. Sending new message.",
-            exc_info=True)
+        logger.warning(f"Failed to edit message media for card view: {e}. Sending new message.", exc_info=True)
         try:
-            await query.bot.send_photo(chat_id=query.from_user.id, photo=open(photo_path, "rb"),
-                                       caption=caption_text, reply_markup=reply_markup)
+            with open(photo_path, "rb") as ph:
+                msg = await query.bot.send_photo(
+                    chat_id=query.message.chat_id,
+                    photo=ph,
+                    caption=caption_text,
+                    reply_markup=reply_markup,
+                )
+            NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
         except Exception as new_send_e:
             logger.error(f"Failed to send new photo for card view after edit failure: {new_send_e}", exc_info=True)
-            await query.bot.send_message(chat_id=query.from_user.id,
-                                         text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.")
+            await query.bot.send_message(
+                chat_id=query.from_user.id,
+                text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.",
+            )
     except Exception as e:
         logger.error(f"Failed to edit message media for card view with unexpected error: {e}", exc_info=True)
-        await query.bot.send_message(  # Используем query.bot.send_message для отправки текста в личку
+        await query.bot.send_message(
             chat_id=query.from_user.id,
-            text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.")
+            text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.",
+        )
 
 
 async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6965,6 +7308,9 @@ def main():
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^ignore_page_num$"))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^delete_message$"))
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
+    application.add_handler(CallbackQueryHandler(handle_cards_favorites, pattern=r"^cards_favorites_\d+$"))
+    application.add_handler(CallbackQueryHandler(toggle_favorite_callback, pattern=r"^fav_t:(moba|love):\d+$"))
+
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(
     MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm)
