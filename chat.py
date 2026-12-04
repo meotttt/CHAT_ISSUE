@@ -41,6 +41,12 @@ DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 
 
 
+    rich = getattr(message, "rich_message", None)
+    logger.info(
+        "Rich message: type=%s, fields=%s",
+        type(rich).__name__ if rich is not None else None,
+        sorted(rich.to_dict().keys()) if rich and hasattr(rich, "to_dict") else None,
+    )
 
 
 
