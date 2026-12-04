@@ -314,14 +314,10 @@ async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_
         return
 
     logger.info(
-        "Пересланное сообщение: chat_type=%s, forward_origin=%r, "
-        "has_text=%s, has_photo=%s, has_reply_markup=%s",
-        update.effective_chat.type if update.effective_chat else None,
-        message.forward_origin,
-        bool(message.text),
-        bool(message.photo),
-        bool(message.reply_markup),
+        "Поля пересланного сообщения: %s",
+        sorted(message.to_dict().keys()),
     )
+
 
 
 def finish_broadcast_deletion(broadcast_id: int, chat_id: int, status: str) -> None:
