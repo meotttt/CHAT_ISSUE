@@ -2425,12 +2425,14 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
     except Exception:
         pass
 
+    user_id = query.from_user.id
+
     try:
         base = (query.data or "moba_filtered").rsplit("_", 1)[0]
     except Exception:
         base = query.data or "moba_filtered"
 
-    if is_recent_callback(query.from_user.id, base):
+    if is_recent_callback(user_id, base):
         return
 
     if not cards:
@@ -2447,44 +2449,70 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
             else:
                 await query.edit_message_text("У вас нет карт в этой категории.")
         except Exception:
-            await context.bot.send_message(chat_id=query.from_user.id, text="У вас нет карт в этой категории.")
+            await context.bot.send_message(chat_id=user_id, text="У вас нет карт в этой категории.")
         return
 
     if index < 0:
         index = 0
     if index >= len(cards):
         index = len(cards) - 1
+
     card = cards[index]
-    photo_path = card.get('image_path') or CARDS.get(card.get('card_id'), {}).get('path') or \
-                 PHOTO_DETAILS.get(card.get('card_id'), {}).get('path')
+    raw_card_id = card.get("card_id")
+    card_id = int(raw_card_id) if raw_card_id is not None else None
+
+    photo_path = (
+        card.get("image_path")
+        or CARDS.get(card_id, {}).get("path")
+        or PHOTO_DETAILS.get(card_id, {}).get("path")
+    )
     caption = _moba_card_caption(card, index, len(cards))
+
+    if card_id is not None:
+        is_fav = await asyncio.to_thread(is_card_favorite, user_id, "moba", card_id)
+        heart_icon = "❤️" if is_fav else "🤍"
+        heart_cb = f"fav_t:moba:{card_id}"
+    else:
+        heart_icon = "🤍"
+        heart_cb = "moba_ignore"
 
     nav = []
     if index > 0:
         nav.append(InlineKeyboardButton("<", callback_data=f"{base}_{index - 1}"))
-    nav.append(InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"))
+    nav.append(InlineKeyboardButton(heart_icon, callback_data=heart_cb))
     if index < len(cards) - 1:
         nav.append(InlineKeyboardButton(">", callback_data=f"{base}_{index + 1}"))
-    keyboard = [nav, [InlineKeyboardButton("< В коллекцию", callback_data=back_cb)]]
 
+    keyboard = [
+        nav,
+        [
+            InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"),
+            InlineKeyboardButton("< В коллекцию", callback_data=back_cb),
+        ],
+    ]
+
+    msg = None
     try:
         if query.message and getattr(query.message, "photo", None):
             with open(photo_path, "rb") as ph:
                 await query.edit_message_media(
                     InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
-                    reply_markup=InlineKeyboardMarkup(keyboard))
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+            msg = query.message
         else:
             try:
                 await query.message.delete()
             except Exception:
                 pass
             with open(photo_path, "rb") as ph:
-                await context.bot.send_photo(
+                msg = await context.bot.send_photo(
                     chat_id=query.message.chat_id,
                     photo=ph,
                     caption=caption,
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML)
+                    parse_mode=ParseMode.HTML,
+                )
     except FileNotFoundError:
         logger.error(f"Photo not found for moba card: {photo_path}")
         try:
@@ -2493,25 +2521,31 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
                     await query.message.delete()
                 except Exception:
                     pass
-                await context.bot.send_message(
+                msg = await context.bot.send_message(
                     chat_id=query.message.chat_id,
                     text=caption + "\n\n⚠️ (Фото не найдено на сервере)",
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML)
+                    parse_mode=ParseMode.HTML,
+                )
             else:
                 await query.edit_message_text(
                     text=caption + "\n\n⚠️ (Фото не найдено на сервере)",
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML)
+                    parse_mode=ParseMode.HTML,
+                )
+                msg = query.message
         except Exception:
             await context.bot.send_message(
-                chat_id=query.from_user.id,
+                chat_id=user_id,
                 text=caption + "\n\n⚠️ (Фото не найдено на сервере)",
                 reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode=ParseMode.HTML)
+                parse_mode=ParseMode.HTML,
+            )
     except Exception as e:
         logger.exception("Ошибка при отправке отфильтрованной карты MOBA: %s", e)
 
+    if msg:
+        NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
 
 def log_moba_chat_activity(user_id: int, chat_id: int):
     conn = None
@@ -4507,7 +4541,11 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
     moba_count = len(moba_cards)
     love_count = len(love_cards)
 
-    keyboard_layout = []
+    # «Избранное» всегда идёт самой первой строкой
+    keyboard_layout = [
+        [InlineKeyboardButton(f"❤️ Избранное ({fav_count})", callback_data="cards_favorites_0")]
+    ]
+
     if moba_count > 0:
         keyboard_layout.append([
             InlineKeyboardButton(f"⚔️ Mobile Legends ({moba_count}/269)", callback_data="cards_col_moba")
@@ -4516,11 +4554,6 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
         keyboard_layout.append([
             InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis")
         ])
-
-    # Кнопка «Избранное» показывается всегда
-    keyboard_layout.append([
-        InlineKeyboardButton(f"❤️ Избранное ({fav_count})", callback_data="cards_favorites_0")
-    ])
 
     if moba_count == 0 and love_count == 0:
         msg_text = (
