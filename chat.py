@@ -4487,70 +4487,197 @@ async def show_specific_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
         cat = "all"
     await send_moba_global_leaderboard(update, context, category_token=cat, page=1)
 
-
 @check_menu_owner
 async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
+    username = update.effective_user.username or update.effective_user.first_name or str(user_id)
+
     if query:
         await query.answer()
-        cb_base = (query.data or "moba_my_cards").rsplit("_", 1)[0]
-        if is_recent_callback(user_id, cb_base):
+        if is_recent_callback(user_id, query.data or "moba_my_cards"):
             return
 
-    # Получаем карты пользователя
-    user_cards = await asyncio.to_thread(get_user_inventory, user_id)
-    total_cards_count = len(user_cards)
-    has_cards = total_cards_count > 0
+    # Загружаем карты из обеих коллекций
+    moba_cards = await asyncio.to_thread(get_user_inventory, user_id)
+    love_user_data = await asyncio.to_thread(get_user_data, user_id, username)
+    love_cards = (love_user_data or {}).get("cards", {})
 
-    msg = None
+    moba_count = len(moba_cards)
+    love_count = len(love_cards)
 
-    # Формируем текст и клавиатуру
-    if not has_cards:
-        msg_text = ("🃏 У тебя нет карт\n"
-                    "<blockquote>Получи карту командой «моба»</blockquote>")
+    keyboard_layout = []
+    if moba_count > 0:
+        keyboard_layout.append([
+            InlineKeyboardButton(f"⚔️ Mobile Legends ({moba_count}/269)", callback_data="cards_col_moba")
+        ])
+    if love_count > 0:
+        keyboard_layout.append([
+            InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis")
+        ])
+
+    if not keyboard_layout:
+        msg_text = (
+            "🃏 <b>У тебя пока нет карт</b>\n"
+            "<blockquote>Получи карту командой «моба» или «лав иска»</blockquote>"
+        )
         keyboard = None
     else:
-        msg_text = (f"🃏 Ваши карты\n"
-                    f"<blockquote>Всего {total_cards_count}/269 карт</blockquote>")
-        keyboard_layout = [
-            [InlineKeyboardButton("❤️‍🔥 Коллекции", callback_data="moba_show_collections")],
-            [InlineKeyboardButton("🪬 LIMITED", callback_data="moba_show_cards_rarity_LIMITED_0")],
-            [InlineKeyboardButton("🃏 Все карты", callback_data="moba_show_cards_all_0")]
-        ]
+        msg_text = (
+            "🗂 <b>Ваши коллекции</b>\n"
+            "<blockquote>Выберите коллекцию, чтобы посмотреть карты</blockquote>"
+        )
+        keyboard_layout.append([
+            InlineKeyboardButton("⬅️ Назад в профиль", callback_data="back_to_moba_profile")
+        ])
         keyboard = InlineKeyboardMarkup(keyboard_layout)
 
+    msg = None
     if query:
-        # Вызвано через КНОПКУ
         if query.message.photo:
-            await query.message.delete()
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
             msg = await context.bot.send_message(
                 chat_id=chat_id,
                 text=msg_text,
                 reply_markup=keyboard,
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
             )
         else:
             await query.edit_message_text(
                 text=msg_text,
                 reply_markup=keyboard,
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
             )
             msg = query.message
     else:
-        # Вызвано через ТЕКСТОВУЮ КОМАНДУ «мои карты»
         msg = await context.bot.send_message(
             chat_id=chat_id,
             text=msg_text,
             reply_markup=keyboard,
-            parse_mode=ParseMode.HTML
+            parse_mode=ParseMode.HTML,
         )
 
-    # Записываем владельца меню блокнота
     if msg:
         NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
 
+
+@check_menu_owner
+async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Открывает меню карт Mobile Legends из списка коллекций."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+
+    await query.answer()
+    if is_recent_callback(user_id, query.data or "cards_col_moba"):
+        return
+
+    user_cards = await asyncio.to_thread(get_user_inventory, user_id)
+    total_cards_count = len(user_cards)
+
+    if total_cards_count == 0:
+        msg_text = (
+            "🃏 У тебя нет карт Mobile Legends\n"
+            "<blockquote>Получи карту командой «моба»</blockquote>"
+        )
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")]
+        ])
+    else:
+        msg_text = (
+            f"⚔️ <b>Mobile Legends</b>\n"
+            f"<blockquote>Всего {total_cards_count}/269 карт</blockquote>"
+        )
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton("❤️‍🔥 Коллекции", callback_data="moba_show_collections")],
+            [InlineKeyboardButton("🪬 LIMITED", callback_data="moba_show_cards_rarity_LIMITED_0")],
+            [InlineKeyboardButton("🃏 Все карты", callback_data="moba_show_cards_all_0")],
+            [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")],
+        ])
+
+    await query.edit_message_text(
+        text=msg_text,
+        reply_markup=keyboard,
+        parse_mode=ParseMode.HTML,
+    )
+    NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
+
+
+@check_menu_owner
+async def handle_cards_col_loveis(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Открывает меню коллекции Love is... из списка коллекций."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+    username = update.effective_user.username or update.effective_user.first_name or str(user_id)
+
+    await query.answer()
+    if is_recent_callback(user_id, query.data or "cards_col_loveis"):
+        return
+
+    user_data = await asyncio.to_thread(get_user_data, user_id, username)
+    total_owned_cards = len((user_data or {}).get("cards", {}))
+
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"❤️‍🔥 Мои карты {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
+        [
+            InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
+            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
+        ],
+        [
+            InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards"),
+            InlineKeyboardButton("< Назад в профиль", callback_data="back_to_moba_profile"),
+        ],
+    ])
+
+    message_text = (
+        f"─────── ⋆⋅☆⋅⋆ ───────\n"
+        f"<b>КОЛЛЕКЦИЯ «❤️‍🔥 LOVE IS…»</b>\n"
+        f"➖➖➖➖➖➖➖➖➖➖\n"
+        f"🃏 Карты: {total_owned_cards}\n"
+        f"🧧 Жетоны: {(user_data or {}).get('spins', 0)}\n"
+        f"🧩 Фрагменты: {(user_data or {}).get('crystals', 0)}\n"
+        f"─────── ⋆⋅☆⋅⋆ ───────\n"
+    )
+
+    msg = None
+    try:
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+
+        with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo_file:
+            msg = await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=photo_file,
+                caption=message_text,
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+            )
+    except FileNotFoundError:
+        logger.error(f"COLLECTION_MENU_IMAGE_PATH не найден: {COLLECTION_MENU_IMAGE_PATH}", exc_info=True)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=message_text,
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as e:
+        logger.warning(f"handle_cards_col_loveis: ошибка отправки фото: {e}", exc_info=True)
+        msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=message_text,
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+
+    if msg:
+        NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
 
 async def moba_get_sorted_user_cards_list(user_id: int) -> List[dict]:
     rows = get_user_inventory(user_id)  # возвращает list[dict] из БД
@@ -6810,6 +6937,9 @@ def main():
     application.add_handler(CallbackQueryHandler(top_category_callback, pattern="^top_category_"))
     application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
+    application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
+    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern="^cards_col_loveis$"))
+
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
@@ -6834,9 +6964,7 @@ def main():
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^gospel_top_"))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^ignore_page_num$"))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^delete_message$"))
-    application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
-    application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(
     MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm)
