@@ -3435,7 +3435,7 @@ async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
             provider_token="",
             currency="XTR",
             prices=[LabeledPrice("Цена", 10)])
-        keyboard = [[InlineKeyboardButton("🚀 Купить за 10 • ⭐️", url=invoice_link), api_kwargs={"style": "success"}]]
+        keyboard = [[InlineKeyboardButton("🚀 Купить за 10 • ⭐️", url=invoice_link, api_kwargs={"style": "success"})]]
     await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
 
 #6.возвращает текущее время сервера
