@@ -3940,7 +3940,26 @@ async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAU
     price_text = "0 💎 (Бесплатно для Создателя 🎁)" if is_admin else f"{price} 💎"
     result_message += f"\n<b>Списано: {price_text}</b>"
     return result_message
-    
+
+
+async def _edit_or_send_rich(query, context, text_html: str, rows) -> None:
+    buttons_html = inline_rows_to_rich_html(rows)
+    rich_html = f"{text_html}{buttons_html}"
+    if query.message:
+        await edit_rich_message(
+            context.bot.token,
+            query.message.chat_id,
+            query.message.message_id,
+            rich_html,
+        )
+    else:
+        await send_rich_message(
+            context.bot.token,
+            query.from_user.id,
+            rich_html,
+        )
+
+
 @check_menu_owner
 async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -3948,12 +3967,15 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     data = query.data
     user = await asyncio.to_thread(get_moba_user, user_id)
     logger.info(f"Callback data received: {data} from user {user_id}")
+
     if data and data.startswith("admin_free_"):
         if user_id != ADMIN_ID:
             await query.answer("❌ Эта функция доступна только Создателю бота!", show_alert=True)
             return
 
+        await query.answer()
         payload = data.replace("admin_free_", "")
+        back_kb = [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]
 
         # 1. Бесплатные алмазы
         if payload.startswith("diamonds_"):
@@ -3961,14 +3983,13 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 amount = int(payload.split("_")[1])
                 user["diamonds"] += amount
                 await asyncio.to_thread(save_moba_user, user)
-                await query.edit_message_text(
+                text = (
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💎</b> за 0 ⭐️ (Привилегия Создателя).\n"
-                    f"Ваш баланс: <b>{user['diamonds']} 💎</b>",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),
-                    parse_mode=ParseMode.HTML
+                    f"Ваш баланс: <b>{user['diamonds']} 💎</b>"
                 )
-            except Exception as e:
+                await _edit_or_send_rich(query, context, text, back_kb)
+            except Exception:
                 await query.answer("Ошибка начисления", show_alert=True)
 
         # 2. Бесплатное БО
@@ -3977,14 +3998,13 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 amount = int(payload.split("_")[1])
                 user["coins"] += amount
                 await asyncio.to_thread(save_moba_user, user)
-                await query.edit_message_text(
+                text = (
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
-                    f"Ваш баланс: <b>{user['coins']} БО</b>",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),
-                    parse_mode=ParseMode.HTML
+                    f"Ваш баланс: <b>{user['coins']} БО</b>"
                 )
-            except Exception as e:
+                await _edit_or_send_rich(query, context, text, back_kb)
+            except Exception:
                 await query.answer("Ошибка начисления", show_alert=True)
 
         # 3. Бесплатный премиум
@@ -3992,37 +4012,26 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             current_time_utc = datetime.now(timezone.utc)
             if (
                 user.get("premium_until")
-                and user["premium_until"] > current_time_utc):
+                and user["premium_until"] > current_time_utc
+            ):
                 user["premium_until"] += timedelta(days=30)
             else:
                 user["premium_until"] = current_time_utc + timedelta(days=30)
             await asyncio.to_thread(save_moba_user, user)
-            success_text = ("🚀 <b>Premium активирован бесплатно!</b>\n\n"
-                            "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️.")
-            success_keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]])
-            try:
-                await query.edit_message_text(
-                    text=success_text,
-                    reply_markup=success_keyboard,
-                    parse_mode=ParseMode.HTML
-                )
-            except BadRequest as e:
-                if "Message is not modified" in str(e):
-                    logger.info(
-                        "Сообщение Premium уже было изменено для пользователя %s",
-                        user_id
-                    )
-                else:
-                    raise
+            success_text = (
+                "🚀 <b>Premium активирован бесплатно!</b>\n\n"
+                "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️."
+            )
+            await _edit_or_send_rich(query, context, success_text, back_kb)
         return
 
     # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
 
     # --- БЛОК ПОДТВЕРЖДЕНИЯ ПОКУПКИ НАБОРОВ ---
     if data and data.startswith("confirm_pack_"):
+        await query.answer()
         pack_type = data.split("_")[-1]
 
-        # Словарь названий и цен для красивого вывода
         pack_info = {
             "1": {"name": "Regular pack (1★)", "price": 1100},
             "2": {"name": "Rare pack (2★)", "price": 1300},
@@ -4045,30 +4054,19 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}"),
             InlineKeyboardButton("Отмена", callback_data="shop_packs"),
         ]]
-        buttons_html = inline_rows_to_rich_html(kb)
-        rich_html = f"{confirm_text}{buttons_html}"
-
-        if query.message:
-            await edit_rich_message(
-                context.bot.token,
-                query.message.chat_id,
-                query.message.message_id,
-                rich_html,
-            )
+        await _edit_or_send_rich(query, context, confirm_text, kb)
         return
 
     # --- КОНЕЦ БЛОКА ПОДТВЕРЖДЕНИЯ НАБОРОВ ---
-        # --- ОБРАБОТКА ФАКТИЧЕСКОЙ ПОКУПКИ НАБОРА ---
+
+    # --- ОБРАБОТКА ФАКТИЧЕСКОЙ ПОКУПКИ НАБОРА ---
     if data and data.startswith("do_buy_pack_"):
+        await query.answer()
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
 
         keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
-        await query.edit_message_text(
-            text=result_message,
-            reply_markup=InlineKeyboardMarkup(keyboard_on_success),
-            parse_mode=ParseMode.HTML
-        )
+        await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
     # --------------------------------------------
 
@@ -4077,6 +4075,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     await asyncio.to_thread(save_moba_user, user)  # Сохраняем обновленные лимиты
     await query.answer()
     item_type = None
+
     if data == "booster_item":
         item_type = "booster"
         booster_limit = SHOP_BOOSTER_DAILY_LIMIT
@@ -4089,14 +4088,11 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
         keyboard = [
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
         ]
-        await query.edit_message_text(
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML
-        )
+        await _edit_or_send_rich(query, context, text, keyboard)
         return
+
     if data == "luck_item":
         item_type = "luck"
         luck_limit = SHOP_LUCK_WEEKLY_LIMIT
@@ -4105,54 +4101,61 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         text = (
             f"<b>🍀 Удача [5000 бО ]</b>\n"
             f"<blockquote><b>MOBA.</b> Повышает шанс выпадения карты редкости epic и выше на 10 %  </blockquote>\n"
-            f"<b>Куплено на этой неделе {bought_luck_week}/{luck_limit}</b>")
+            f"<b>Куплено на этой неделе {bought_luck_week}/{luck_limit}</b>"
+        )
         keyboard = [
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]
-        await query.edit_message_text(
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML)
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
+        ]
+        await _edit_or_send_rich(query, context, text, keyboard)
         return
 
     if data == "protect_item":
         item_type = "protect"
         protect_limit = SHOP_PROTECT_WEEKLY_LIMIT
-        bought_protection_week = user.get("bought_protection_week", 0)  # Исправлено на bought_protection_week
+        bought_protection_week = user.get("bought_protection_week", 0)
 
         text = (
-            f"<b>🛡 Защита [5000 бО ]</b>\n"  # Исправлено на 🛡
-            f"<blockquote><b>MOBA.</b> При проигрыше вы не потеряете звезду!</blockquote>\n"  # Исправлено описание
-            f"<b>Куплено на этой неделе {bought_protection_week}/{protect_limit}</b>")
+            f"<b>🛡 Защита [5000 бО ]</b>\n"
+            f"<blockquote><b>MOBA.</b> При проигрыше вы не потеряете звезду!</blockquote>\n"
+            f"<b>Куплено на этой неделе {bought_protection_week}/{protect_limit}</b>"
+        )
         keyboard = [
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]
-        await query.edit_message_text(
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML)
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
+        ]
+        await _edit_or_send_rich(query, context, text, keyboard)
         return
 
-    if data == "coins_item":  # НОВЫЙ БЛОК ДЛЯ БО
+    if data == "coins_item":
         try:
             await buy_coins_menu(query, context, user)
         except BadRequest as e:
             logger.warning(f"Failed to edit coins_item menu for user {user_id}: {e}")
-            text = ("💰 <b>Покупка БО за Звезды Telegram</b>\n"
-                    f"<b>Время сервера: {datetime.now(timezone.utc).strftime('%H:%M:%S')}</b>\n\n"
-                    "Нажмите на кнопку ниже, чтобы перейти к оплате:\n")
+            text = (
+                "💰 <b>Покупка БО за Звезды Telegram</b>\n"
+                f"<b>Время сервера: {datetime.now(timezone.utc).strftime('%H:%M:%S')}</b>\n\n"
+                "Нажмите на кнопку ниже, чтобы перейти к оплате:\n"
+            )
             coins_pack_1_link = await context.bot.create_invoice_link(
                 title="100 БО", description="Игровые боевые очки", payload="coins_100",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 1)])
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 1)]
+            )
             coins_pack_2_link = await context.bot.create_invoice_link(
                 title="500 БО", description="Игровые боевые очки", payload="coins_500",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 4)])
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 4)]
+            )
             kb = [
                 [InlineKeyboardButton("100 БО (1 ⭐️)", url=coins_pack_1_link)],
                 [InlineKeyboardButton("500 БО (4 ⭐️)", url=coins_pack_2_link)],
-                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]
-            await context.bot.send_message(chat_id=user_id, text=text, reply_markup=InlineKeyboardMarkup(kb),
-                                           parse_mode=ParseMode.HTML)
+                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
+            ]
+            target_chat_id = query.message.chat_id if query.message else user_id
+            await send_rich_message(
+                context.bot.token,
+                target_chat_id,
+                f"{text}{inline_rows_to_rich_html(kb)}",
+            )
         return
 
     if data == "shop_packs":
@@ -4179,15 +4182,18 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                  InlineKeyboardButton("EPIC", callback_data="buy_pack_4")],
                 [InlineKeyboardButton("COLLECTIBLE", callback_data="buy_pack_5"),
                  InlineKeyboardButton("LIMITED", callback_data="buy_pack_ltd")],
-                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
+                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
             ]
-            await context.bot.send_message(chat_id=user_id, text=text, reply_markup=InlineKeyboardMarkup(kb),
-                                           parse_mode=ParseMode.HTML)
+            target_chat_id = query.message.chat_id if query.message else user_id
+            await send_rich_message(
+                context.bot.token,
+                target_chat_id,
+                f"{text}{inline_rows_to_rich_html(kb)}",
+            )
         return
 
     if data == "diamond_item":
         try:
-            # Вызов функции меню покупки алмазов
             await buy_diamonds_menu(query, context, user)
         except BadRequest as e:
             logger.warning(f"Failed to edit diamond_item menu for user {user_id}: {e}")
@@ -4198,25 +4204,31 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             )
             diamond_pack_1_link = await context.bot.create_invoice_link(
                 title="1000 Алмазов", description="Игровые алмазы", payload="diamonds_1000",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 5)])
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 5)]
+            )
             diamond_pack_2_link = await context.bot.create_invoice_link(
                 title="5000 Алмазов", description="Игровые алмазы", payload="diamonds_5000",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 20)])
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 20)]
+            )
             kb = [
                 [InlineKeyboardButton("1000 Алмазов (5 ⭐️)", url=diamond_pack_1_link)],
                 [InlineKeyboardButton("5000 Алмазов (20 ⭐️)", url=diamond_pack_2_link)],
-                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
+                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
             ]
-            await context.bot.send_message(chat_id=user_id, text=text, reply_markup=InlineKeyboardMarkup(kb),
-                                           parse_mode=ParseMode.HTML)
+            target_chat_id = query.message.chat_id if query.message else user_id
+            await send_rich_message(
+                context.bot.token,
+                target_chat_id,
+                f"{text}{inline_rows_to_rich_html(kb)}",
+            )
         return
 
     if data.startswith("confirm_buy_"):
-        item_type = data.split("_")[2]  # item_type здесь гарантированно определен из callback_data
+        item_type = data.split("_")[2]
         price = 0
         currency = ""
         name = ""
-        logger.info(f"DEBUG: Попытка покупки предмета: {item_type}") 
+        logger.info(f"DEBUG: Попытка покупки предмета: {item_type}")
         if item_type == "booster":
             price = 10
             currency = "БО"
@@ -4224,71 +4236,43 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         elif item_type == "protect":
             price = 15
             currency = "БО"
-            name = "Защиту 🛡️"
-        elif item_type == "diamond":  # Если алмазы можно купить за БО
+            name = "Защиту 🛡"
+        elif item_type == "diamond":
             price = 50
             currency = "БО"
             name = "Алмазы 💎"
-        return f"❌ Ошибка: предмет {item_type} не найден в списке магазина."
+        else:
+            await query.answer(f"❌ Ошибка: предмет {item_type} не найден в списке магазина.", show_alert=True)
+            return
+
         price_safe = html.escape(str(price))
         currency_safe = html.escape(currency)
         name_safe = html.escape(name)
-        confirm_text = (f"🛍️ Подтверждение покупки\n {name_safe} • Цена [💰{price_safe} {currency_safe}]")
-        keyboard = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
-                    [InlineKeyboardButton("< Назад",
-                                          callback_data=f"{item_type}_item")]]  # Возвращаем к деталям конкретного предмета
-        try:
-            await query.edit_message_text(confirm_text, reply_markup=InlineKeyboardMarkup(keyboard),
-                                          parse_mode=ParseMode.HTML)
-        except BadRequest as e:
-            logger.warning(f"Failed to edit confirm_buy message for user {user_id}: {e}")
-            await context.bot.send_message(chat_id=user_id, text=confirm_text,
-                                           reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+        confirm_text = f"🛍 Подтверждение покупки\n {name_safe} • Цена [💰{price_safe} {currency_safe}]"
+        keyboard = [
+            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
+            [InlineKeyboardButton("< Назад", callback_data=f"{item_type}_item")],
+        ]
+        await _edit_or_send_rich(query, context, confirm_text, keyboard)
         return
+
     if data.startswith("do_buy_"):
         item_type = data.split("_")[2]
         result_message = await handle_shop_purchase(query, user, item_type)
-        updated_user = await asyncio.to_thread(get_moba_user, user_id)
-        final_text = (
-            f"{result_message}\n"
-        )
+        final_text = f"{result_message}\n"
         keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
-        try:
-            await query.edit_message_text(
-                text=final_text,
-                reply_markup=InlineKeyboardMarkup(keyboard_on_success),
-                parse_mode=ParseMode.HTML
-            )
-        except BadRequest:
-            await context.bot.send_message(
-                chat_id=user_id,
-                text=final_text,
-                reply_markup=InlineKeyboardMarkup(keyboard_on_success),
-                parse_mode=ParseMode.HTML
-            )
+        await _edit_or_send_rich(query, context, final_text, keyboard_on_success)
         return
 
     if data == "back_to_shop":
         await shop(update, context)
         return
+
     if data.startswith("buy_pack_"):
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
-
         keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
-        try:
-            await query.edit_message_text(
-                text=result_message,
-                reply_markup=InlineKeyboardMarkup(keyboard_on_success),
-                parse_mode=ParseMode.HTML
-            )
-        except BadRequest:
-            await context.bot.send_message(
-                chat_id=user_id,
-                text=result_message,
-                reply_markup=InlineKeyboardMarkup(keyboard_on_success),
-                parse_mode=ParseMode.HTML
-            )
+        await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
 
     await query.answer("Неизвестное действие.", show_alert=True)
