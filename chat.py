@@ -3435,7 +3435,7 @@ async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
             provider_token="",
             currency="XTR",
             prices=[LabeledPrice("Цена", 10)])
-        keyboard = [[InlineKeyboardButton("🚀 Купить за 10 • ⭐️", url=invoice_link)]]
+        keyboard = [[InlineKeyboardButton("🚀 Купить за 10 • ⭐️", url=invoice_link), api_kwargs={"style": "success"}]]
     await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
 
 #6.возвращает текущее время сервера
@@ -4087,7 +4087,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             f"<b>Куплено сегодня {bought_booster_today}/{booster_limit}</b>"
         )
         keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
+            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
             [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
         ]
         await _edit_or_send_rich(query, context, text, keyboard)
@@ -4104,7 +4104,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             f"<b>Куплено на этой неделе {bought_luck_week}/{luck_limit}</b>"
         )
         keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
+            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
             [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
         ]
         await _edit_or_send_rich(query, context, text, keyboard)
@@ -4121,7 +4121,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             f"<b>Куплено на этой неделе {bought_protection_week}/{protect_limit}</b>"
         )
         keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
+            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
             [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
         ]
         await _edit_or_send_rich(query, context, text, keyboard)
@@ -4250,7 +4250,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         name_safe = html.escape(name)
         confirm_text = f"🛍 Подтверждение покупки\n {name_safe} • Цена [💰{price_safe} {currency_safe}]"
         keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
+            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}"), api_kwargs={"style": "success"}],
             [InlineKeyboardButton("< Назад", callback_data=f"{item_type}_item")],
         ]
         await _edit_or_send_rich(query, context, confirm_text, keyboard)
