@@ -4920,6 +4920,12 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
         payment.total_amount,
         payment.currency,
     )
+logger.info(
+        "Успешный Stars-платёж: user_id=%s payload=%s charge_id=%s",
+        user_id,
+        payload,
+        payment.telegram_payment_charge_id,
+    )
 
 
             
