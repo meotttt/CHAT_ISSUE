@@ -5891,18 +5891,18 @@ def init_db():
             );
         """)
 
-        cur.execute("""
-    CREATE TABLE IF NOT EXISTS star_payments (
-        charge_id TEXT PRIMARY KEY,
-        user_id BIGINT NOT NULL,
-        payload TEXT NOT NULL,
-        total_amount INTEGER NOT NULL,
-        currency TEXT NOT NULL,
-        refunded BOOLEAN NOT NULL DEFAULT FALSE,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        refunded_at TIMESTAMPTZ
-    )
-""")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS star_payments (
+                charge_id TEXT PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                payload TEXT NOT NULL,
+                total_amount INTEGER NOT NULL,
+                currency TEXT NOT NULL,
+                refunded BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                refunded_at TIMESTAMPTZ
+            )
+        """)
 
 
         
