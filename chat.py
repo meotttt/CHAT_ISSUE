@@ -109,6 +109,59 @@ def describe_rich_buttons(rich_message):
 
 MIN_SERVER_LEN = 2
 MAX_SERVER_LEN = 20
+def save_star_payment(user_id, charge_id, payload, total_amount, currency):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO star_payments
+                    (charge_id, user_id, payload, total_amount, currency)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (charge_id) DO NOTHING
+                """,
+                (charge_id, user_id, payload, total_amount, currency),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_star_payment(charge_id):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, payload, refunded
+                FROM star_payments
+                WHERE charge_id = %s
+                """,
+                (charge_id,),
+            )
+            row = cur.fetchone()
+            return row
+    finally:
+        conn.close()
+
+
+def mark_star_payment_refunded(charge_id):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE star_payments
+                SET refunded = TRUE, refunded_at = NOW()
+                WHERE charge_id = %s AND refunded = FALSE
+                """,
+                (charge_id,),
+            )
+            updated = cur.rowcount == 1
+        conn.commit()
+        return updated
+    finally:
+        conn.close()
 
 
 async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -194,6 +247,15 @@ async def set_server_confirm_callback(update: Update, context: ContextTypes.DEFA
 
     user["server"] = new_server
     await asyncio.to_thread(save_moba_user, user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
 
     safe_server = html.escape(new_server)
     await query.edit_message_text(
@@ -1536,6 +1598,73 @@ def save_season_snapshot(conn, season_number: int):
                 saved_at = NOW()
         """)
 
+async def refund_stars_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("⛔️ Команда доступна только администратору.")
+        return
+
+    if not context.args:
+        await update.effective_message.reply_text(
+            "Использование: /refundstars <telegram_payment_charge_id>"
+        )
+        return
+
+    charge_id = context.args[0]
+    payment_info = await asyncio.to_thread(get_star_payment, charge_id)
+
+    if not payment_info:
+        await update.effective_message.reply_text(
+            "Платёж не найден. Проверь charge ID: он должен быть сохранён ботом после успешной оплаты."
+        )
+        return
+
+    user_id, payload, refunded = payment_info
+
+    if refunded:
+        await update.effective_message.reply_text("Этот платёж уже возвращён.")
+        return
+
+    url = f"https://api.telegram.org/bot{context.bot.token}/refundStarPayment"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                url,
+                json={
+                    "user_id": user_id,
+                    "telegram_payment_charge_id": charge_id,
+                },
+            )
+            result = response.json()
+    except Exception as exc:
+        logger.error("Ошибка запроса возврата Stars: %s", type(exc).__name__)
+        await update.effective_message.reply_text("Не удалось связаться с Telegram. Платёж не помечен как возвращённый.")
+        return
+
+    if not result.get("ok"):
+        logger.error("Telegram отклонил возврат Stars: %s", result.get("description"))
+        await update.effective_message.reply_text(
+            f"Telegram не выполнил возврат: {result.get('description', 'неизвестная ошибка')}"
+        )
+        return
+
+    marked = await asyncio.to_thread(mark_star_payment_refunded, charge_id)
+    if not marked:
+        logger.error("Stars returned, but payment status was not updated: charge_id=%s", charge_id)
+        await update.effective_message.reply_text(
+            "Telegram подтвердил возврат, но не удалось обновить статус в базе. Не запускай возврат повторно; проверь запись вручную."
+        )
+        return
+
+    logger.info(
+        "Admin %s refunded Stars payment for user %s, payload=%s",
+        update.effective_user.id,
+        user_id,
+        payload,
+    )
+    await update.effective_message.reply_text(
+        f"✅ Возврат Stars выполнен.\nПользователь: {user_id}\nПлатёж: {charge_id}"
+    )
 
 async def check_season_reset(context=None):
     """Сохраняет завершённый сезон и запускает следующий."""
@@ -2030,6 +2159,15 @@ async def grant_premium_command(update: Update, context: ContextTypes.DEFAULT_TY
     # Записываем изменения в БД
     target_user["premium_until"] = premium_until
     await asyncio.to_thread(save_moba_user, target_user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
     # Отвечаем админу в чате
     target_nickname = html.escape(target_user.get('nickname', 'моблер'))
     await update.message.reply_text(
@@ -2191,6 +2329,15 @@ async def confirm_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if new_game_id:
         user["game_id"] = new_game_id
         await asyncio.to_thread(save_moba_user, user)
+        await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
         await query.edit_message_text(
             "👾 <b>Твой GAME ID обновлен! Проверь профиль</b>",
             parse_mode=ParseMode.HTML,
@@ -2800,6 +2947,15 @@ async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if MIN_NICK_LEN <= len(new_name) <= MAX_NICK_LEN:
         user["nickname"] = new_name
         await asyncio.to_thread(save_moba_user, user)
+        await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
 
         safe_name = html.escape(new_name)
         await message.reply_text(f"<b>👾 Ник изменен на {safe_name}</b>", parse_mode=ParseMode.HTML)
@@ -2905,6 +3061,15 @@ async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAUL
 
     user["nickname"] = new_name
     await asyncio.to_thread(save_moba_user, user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
 
     safe_name = html.escape(new_name)
     await query.edit_message_text(
@@ -2938,6 +3103,15 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user["pending_boosters"] -= 1
             user["last_mobba_time"] -= 7200  # Срезаем 2 часа
             await asyncio.to_thread(save_moba_user, user)
+            await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
             # Перепроверяем кулдаун после бустера
             if (now - user["last_mobba_time"]) < base_cooldown:
                 wait = int(base_cooldown - (now - user["last_mobba_time"]))
@@ -3017,6 +3191,15 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user["coins"] += gained_bo
 
     await asyncio.to_thread(save_moba_user, user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
     await asyncio.to_thread(add_card_to_inventory, user_id, {
         "card_id": card_id,
         "name": card_info["name"],
@@ -3811,6 +3994,16 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)
     await asyncio.to_thread(save_moba_user, user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
+    
 
     now = datetime.now(timezone.utc)
     logger.info(
@@ -3860,6 +4053,15 @@ async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAU
     if not is_admin:
         user["diamonds"] -= price
     await asyncio.to_thread(save_moba_user, user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
     gained_cards_info = []
     
     # Получаем инвентарь пользователя ОДИН РАЗ до цикла
@@ -3929,6 +4131,15 @@ async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAU
         if is_repeat:
             user["diamonds"] += card_stats["diamonds"]
             await asyncio.to_thread(save_moba_user, user)
+            await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
 
     result_message = f"<b>🧧 Набор приобретен!</b>\n\n"
     result_message += "Вы получили:\n"
@@ -3983,6 +4194,15 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 amount = int(payload.split("_")[1])
                 user["diamonds"] += amount
                 await asyncio.to_thread(save_moba_user, user)
+                await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
                 text = (
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💎</b> за 0 ⭐️ (Привилегия Создателя).\n"
@@ -4018,6 +4238,15 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             else:
                 user["premium_until"] = current_time_utc + timedelta(days=30)
             await asyncio.to_thread(save_moba_user, user)
+            await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
             success_text = (
                 "🚀 <b>Premium активирован бесплатно!</b>\n\n"
                 "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️."
@@ -4072,7 +4301,16 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)  # Обновляем лимиты магазина
-    await asyncio.to_thread(save_moba_user, user)  # Сохраняем обновленные лимиты
+    await asyncio.to_thread(save_moba_user, user)
+    await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+# Сохраняем обновленные лимиты
     await query.answer()
     item_type = None
 
@@ -4502,6 +4740,15 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_booster_today"] += 1
         user["pending_boosters"] = user.get("pending_boosters", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
+        await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
         return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>⚡️Бустер • [{user['pending_boosters']} шт] в сумке</blockquote><b>Списано : 💰 2500 БО</b>"
     elif item_type == "luck":
         price = 5000
@@ -4512,6 +4759,15 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_luck_week"] += 1
         user["luck_active"] = user.get("luck_active", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
+        await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
         return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🍀 Удача • [{user['luck_active']} шт] в сумке</blockquote><b>Списано : 💰 5000 БО</b>"
     elif item_type == "protect":
         price = 5000
@@ -4522,6 +4778,15 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_protection_week"] += 1
         user["protection_active"] = user.get("protection_active", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
+        await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
         return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🛡️Защита • [{user['protection_active']} шт ]  в сумке</blockquote><b>Списано : 💰 5000 БО</b>"
     return "❌ Ошибка: предмет не найден."
 
@@ -4633,6 +4898,7 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
     payment = update.message.successful_payment
     user_id = update.effective_user.id
     payload = payment.invoice_payload
+    charge_id = payment.telegram_payment_charge_id
 
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
@@ -4646,6 +4912,22 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
             amount = int(payload.split("_")[1])
             user["diamonds"] += amount
             await asyncio.to_thread(save_moba_user, user)
+            await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+    logger.info(
+        "Успешный Stars-платёж: user_id=%s payload=%s charge_id=%s",
+        user_id,
+        payload,
+        payment.telegram_payment_charge_id,
+    )
+
+            
             await update.message.reply_text(
                 f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💎</blockquote>\n"
                 f"Ваш текущий баланс: <b>{user['diamonds']} 💎</b>",
@@ -4663,6 +4945,15 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
             user["premium_until"] = current_time_utc + timedelta(days=30)
 
         await asyncio.to_thread(save_moba_user, user)
+        await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
         await update.message.reply_text("🚀 <b>Premium активирован на 30 дней!</b>", parse_mode=ParseMode.HTML)
 
     elif payload.startswith("coins_"): # <--- ИСПРАВЛЕНО: теперь проверяет, начинается ли payload с "coins_"
@@ -4670,6 +4961,15 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
             amount = int(payload.split("_")[1]) # Извлекаем количество БО из payload (например, "coins_1000" -> 1000)
             user["coins"] += amount
             await asyncio.to_thread(save_moba_user, user)
+            await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
             await update.message.reply_text(
                 f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💰 БО</blockquote>\n"
                 f"Ваш текущий баланс: <b>{user['coins']} 💰 БО</b>",
@@ -5631,6 +5931,21 @@ def init_db():
             );
         """)
 
+        cur.execute("""
+    CREATE TABLE IF NOT EXISTS star_payments (
+        charge_id TEXT PRIMARY KEY,
+        user_id BIGINT NOT NULL,
+        payload TEXT NOT NULL,
+        total_amount INTEGER NOT NULL,
+        currency TEXT NOT NULL,
+        refunded BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        refunded_at TIMESTAMPTZ
+    )
+""")
+
+
+        
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS pref_permissions (
                 chat_id BIGINT NOT NULL,
@@ -7008,6 +7323,16 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 amount = int(payload.split("_")[1])
                 user["diamonds"] += amount
                 await asyncio.to_thread(save_moba_user, user)
+                await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
+                
                 await query.edit_message_text(
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💎</b> за 0 ⭐️ (Привилегия Создателя).\n"
@@ -7024,6 +7349,15 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 amount = int(payload.split("_")[1])
                 user["coins"] += amount
                 await asyncio.to_thread(save_moba_user, user)
+                await asyncio.to_thread(
+        save_star_payment,
+        user_id,
+        charge_id,
+        payload,
+        payment.total_amount,
+        payment.currency,
+    )
+
                 await query.edit_message_text(
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
@@ -7466,6 +7800,7 @@ def main():
 
     application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message,),group=-1,)
 
+    application.add_handler(CommandHandler("refundstars", refund_stars_command))
 
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
