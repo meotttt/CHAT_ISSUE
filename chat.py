@@ -4312,12 +4312,8 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     if row:
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton(" 🛍 В МАГАЗИН", callback_data="back_to_shop")])
-await edit_rich_message(
-    context.bot.token,
-    query.message.chat_id,
-    query.message.message_id,
-    f"{text}{inline_rows_to_rich_html(keyboard)}",
-)
+    await edit_rich_message( context.bot.token, query.message.chat_id,
+    query.message.message_id, f"{text}{inline_rows_to_rich_html(keyboard)}", )
 
 def inline_rows_to_rich_html(rows) -> str:
     """Преобразует ряды inline-кнопок в ряды Rich-кнопок."""
@@ -4489,12 +4485,7 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     if row:
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")])
-await edit_rich_message(
-    context.bot.token,
-    query.message.chat_id,
-    query.message.message_id,
-    f"{text}{inline_rows_to_rich_html(keyboard)}",
-)
+    await edit_rich_message( context.bot.token,  query.message.chat_id, query.message.message_id, f"{text}{inline_rows_to_rich_html(keyboard)}", )
 
 async def start_payment_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
