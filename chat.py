@@ -3994,16 +3994,6 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)
     await asyncio.to_thread(save_moba_user, user)
-    await asyncio.to_thread(
-        save_star_payment,
-        user_id,
-        charge_id,
-        payload,
-        payment.total_amount,
-        payment.currency,
-    )
-
-    
 
     now = datetime.now(timezone.utc)
     logger.info(
@@ -4021,13 +4011,14 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if update.callback_query:
         query = update.callback_query
-        await edit_rich_message(
-            bot_token=context.bot.token,
-            chat_id=query.message.chat_id,
-            message_id=query.message.message_id,
-            html_content=rich_html,
-        )
-        NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
+        if query.message:
+            await edit_rich_message(
+                bot_token=context.bot.token,
+                chat_id=query.message.chat_id,
+                message_id=query.message.message_id,
+                html_content=rich_html,
+            )
+            NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
     else:
         chat_id = update.effective_chat.id
         sent = await send_rich_message(
@@ -4038,6 +4029,7 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         if sent and "message_id" in sent:
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+
 
 
 
