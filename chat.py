@@ -4018,18 +4018,17 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
     # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
 
-    # --- БЛОК ПОДТВЕРЖДЕНИЯ ПОКУПКИ НАБОРОВ ---
+
+
     if data and data.startswith("confirm_pack_"):
         pack_type = data.split("_")[-1]
-        
-        # Словарь названий и цен для красивого вывода
         pack_info = {
             "1": {"name": "Regular pack (1★)", "price": 1100},
             "2": {"name": "Rare pack (2★)", "price": 1300},
             "3": {"name": "Exclusive pack (3★)", "price": 1600},
             "4": {"name": "Epic pack (4★)", "price": 2100},
             "5": {"name": "Collectible pack (5★)", "price": 3000},
-            "ltd": {"name": "LIMITED pack (Эксклюзив)", "price": 5000}}
+            "ltd": {"name": "LIMITED pack (Эксклюзив)", "price": 5000},        }
         info = pack_info.get(pack_type, {"name": "Неизвестный набор", "price": 0})
         is_admin = (user_id == ADMIN_ID)
         price_display = "0 💎 (Бесплатно для Создателя 🎁)" if is_admin else f"{info['price']} 💎"
@@ -4037,12 +4036,32 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             f"<b>🛍 Подтверждение покупки набора</b>\n"
             f"<blockquote>• Набор: <b>{info['name']}</b></blockquote>\n"
             f"<blockquote>• Стоимость: <b>{price_display}</b></blockquote>\n"
-            f"<i>Карты будут мгновенно добавлены в ваш инвентарь!</i>")
-        
+            f"<i>Карты будут мгновенно добавлены в ваш инвентарь!</i>" )
         kb = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}"),
-             InlineKeyboardButton("Отмена", callback_data="shop_packs")]]
-        await query.edit_message_text(confirm_text, reply_markup=InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
+            InlineKeyboardButton("Отмена", callback_data="shop_packs"),]]
+        buttons_html = inline_rows_to_rich_html(kb)
+        rich_html = f"{confirm_text}{buttons_html}"
+
+        if query.message:
+            await edit_rich_message(
+                context.bot.token,
+                query.message.chat_id,
+                query.message.message_id,
+                rich_html,
+            )
         return
+
+
+
+
+
+
+
+
+
+
+
+    
     # --- КОНЕЦ БЛОКА ПОДТВЕРЖДЕНИЯ НАБОРОВ ---
         # --- ОБРАБОТКА ФАКТИЧЕСКОЙ ПОКУПКИ НАБОРА ---
     if data and data.startswith("do_buy_pack_"):
@@ -4077,12 +4096,18 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
             [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
         ]
-        await query.edit_message_text(
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML
-        )
+        buttons_html = inline_rows_to_rich_html(kb)
+        rich_html = f"{confirm_text}{buttons_html}"
+
+        if query.message:
+            await edit_rich_message(
+                context.bot.token,
+                query.message.chat_id,
+                query.message.message_id,
+                rich_html,
+            )
         return
+
     if data == "luck_item":
         item_type = "luck"
         luck_limit = SHOP_LUCK_WEEKLY_LIMIT
@@ -4095,11 +4120,18 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         keyboard = [
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
             [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]
-        await query.edit_message_text(
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML)
+        buttons_html = inline_rows_to_rich_html(kb)
+        rich_html = f"{confirm_text}{buttons_html}"
+
+        if query.message:
+            await edit_rich_message(
+                context.bot.token,
+                query.message.chat_id,
+                query.message.message_id,
+                rich_html,
+            )
         return
+
 
     if data == "protect_item":
         item_type = "protect"
@@ -4113,11 +4145,18 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         keyboard = [
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}")],
             [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]
-        await query.edit_message_text(
-            text=text,
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML)
+        buttons_html = inline_rows_to_rich_html(kb)
+        rich_html = f"{confirm_text}{buttons_html}"
+
+        if query.message:
+            await edit_rich_message(
+                context.bot.token,
+                query.message.chat_id,
+                query.message.message_id,
+                rich_html,
+            )
         return
+
 
     if data == "coins_item":  # НОВЫЙ БЛОК ДЛЯ БО
         try:
