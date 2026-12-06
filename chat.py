@@ -4893,17 +4893,64 @@ async def precheckout_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     # Всегда отвечаем True для Stars
     await query.answer(ok=True)
 
+STARS_LOG_CHAT_ID = 2123680656
+
+
+async def notify_admin_star_payment(
+    context: ContextTypes.DEFAULT_TYPE,
+    tg_user,
+    payment,
+    status_text: str,
+) -> None:
+    """Отправляет уведомление о покупке за Telegram Stars в указанный чат."""
+    if getattr(payment, "currency", None) != "XTR":
+        return
+
+    full_name = html.escape((tg_user.full_name if tg_user else None) or "Без имени")
+    username = f"@{html.escape(tg_user.username)}" if (tg_user and tg_user.username) else "нет"
+    tg_user_id = tg_user.id if tg_user else "неизвестен"
+    payload_safe = html.escape(str(payment.invoice_payload))
+    charge_id_safe = html.escape(str(payment.telegram_payment_charge_id))
+    status_safe = html.escape(status_text)
+
+    text = (
+        f"⭐️ <b>Покупка за Звёзды</b>\n"
+        f"• Статус: <b>{status_safe}</b>\n"
+        f"• Пользователь: {full_name} ({username})\n"
+        f"• ID: <code>{tg_user_id}</code>\n"
+        f"• Товар: <code>{payload_safe}</code>\n"
+        f"• Сумма: <b>{payment.total_amount} ⭐️</b>\n"
+        f"• ID платежа: <code>{charge_id_safe}</code>"
+    )
+
+    try:
+        await context.bot.send_message(
+            chat_id=STARS_LOG_CHAT_ID,
+            text=text,
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as e:
+        logger.error("Не удалось отправить уведомление о покупке Stars: %s", e)
 
 async def successful_payment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     payment = update.message.successful_payment
-    user_id = update.effective_user.id
+    tg_user = update.effective_user
+    user_id = tg_user.id
     payload = payment.invoice_payload
-    charge_id = payment.telegram_payment_charge_id
 
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         logger.error(f"Successful payment for unknown user {user_id}. Payload: {payload}")
-        await update.message.reply_text("❌ Произошла ошибка при начислении средств. Ваш профиль не найден. Пожалуйста, свяжитесь с администратором.")
+        await notify_admin_star_payment(
+            context,
+            tg_user,
+            payment,
+            "❌ Ошибка: профиль не найден (товар не выдан)",
+        )
+        await update.message.reply_text(
+            "❌ Произошла ошибка при начислении средств. Ваш профиль не найден. "
+            "Пожалуйста, свяжитесь с администратором."
+        )
         return
 
     # Обработка покупки алмазов (универсальная для любого количества)
@@ -4912,30 +4959,25 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
             amount = int(payload.split("_")[1])
             user["diamonds"] += amount
             await asyncio.to_thread(save_moba_user, user)
-            await asyncio.to_thread(
-        save_star_payment,
-        user_id,
-        charge_id,
-        payload,
-        payment.total_amount,
-        payment.currency,
-    )
-logger.info(
-        "Успешный Stars-платёж: user_id=%s payload=%s charge_id=%s",
-        user_id,
-        payload,
-        payment.telegram_payment_charge_id,
-    )
-
-
-            
+            await notify_admin_star_payment(
+                context,
+                tg_user,
+                payment,
+                f"✅ Начислено: {amount} 💎",
+            )
             await update.message.reply_text(
                 f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💎</blockquote>\n"
                 f"Ваш текущий баланс: <b>{user['diamonds']} 💎</b>",
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
             )
         except (IndexError, ValueError) as e:
             logger.error(f"Error parsing diamond amount from payload '{payload}': {e}", exc_info=True)
+            await notify_admin_star_payment(
+                context,
+                tg_user,
+                payment,
+                "❌ Ошибка начисления алмазов",
+            )
             await update.message.reply_text("❌ Ошибка при начислении алмазов. Пожалуйста, свяжитесь с администратором.")
 
     elif payload == "premium_30":
@@ -4946,41 +4988,47 @@ logger.info(
             user["premium_until"] = current_time_utc + timedelta(days=30)
 
         await asyncio.to_thread(save_moba_user, user)
-        await asyncio.to_thread(
-        save_star_payment,
-        user_id,
-        charge_id,
-        payload,
-        payment.total_amount,
-        payment.currency,
-    )
-
+        await notify_admin_star_payment(
+            context,
+            tg_user,
+            payment,
+            "✅ Активирован Premium на 30 дней",
+        )
         await update.message.reply_text("🚀 <b>Premium активирован на 30 дней!</b>", parse_mode=ParseMode.HTML)
 
-    elif payload.startswith("coins_"): # <--- ИСПРАВЛЕНО: теперь проверяет, начинается ли payload с "coins_"
+    elif payload.startswith("coins_"):
         try:
-            amount = int(payload.split("_")[1]) # Извлекаем количество БО из payload (например, "coins_1000" -> 1000)
+            amount = int(payload.split("_")[1])
             user["coins"] += amount
             await asyncio.to_thread(save_moba_user, user)
-            await asyncio.to_thread(
-        save_star_payment,
-        user_id,
-        charge_id,
-        payload,
-        payment.total_amount,
-        payment.currency,
-    )
-
+            await notify_admin_star_payment(
+                context,
+                tg_user,
+                payment,
+                f"✅ Начислено: {amount} 💰 БО",
+            )
             await update.message.reply_text(
                 f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💰 БО</blockquote>\n"
                 f"Ваш текущий баланс: <b>{user['coins']} 💰 БО</b>",
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
             )
         except (IndexError, ValueError) as e:
             logger.error(f"Error parsing coin amount from payload '{payload}': {e}", exc_info=True)
+            await notify_admin_star_payment(
+                context,
+                tg_user,
+                payment,
+                "❌ Ошибка начисления БО",
+            )
             await update.message.reply_text("❌ Ошибка при начислении БО. Пожалуйста, свяжитесь с администратором.")
     else:
         logger.warning(f"Unhandled successful payment payload: {payload} for user {user_id}")
+        await notify_admin_star_payment(
+            context,
+            tg_user,
+            payment,
+            "⚠️ Неизвестный товар (товар не выдан)",
+        )
         await update.message.reply_text(
             "✅ Оплата прошла успешно, но не удалось определить, что именно было куплено. "
             "Пожалуйста, свяжитесь с администратором, предоставив скриншот чека."
