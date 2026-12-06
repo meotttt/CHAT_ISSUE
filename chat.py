@@ -4250,7 +4250,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         name_safe = html.escape(name)
         confirm_text = f"🛍 Подтверждение покупки\n {name_safe} • Цена [💰{price_safe} {currency_safe}]"
         keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}"), api_kwargs={"style": "success"}],
+            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
             [InlineKeyboardButton("< Назад", callback_data=f"{item_type}_item")],
         ]
         await _edit_or_send_rich(query, context, confirm_text, keyboard)
