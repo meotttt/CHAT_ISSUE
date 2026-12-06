@@ -4818,9 +4818,9 @@ async def notify_admin_star_payment(
 
 async def successful_payment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     payment = update.message.successful_payment
-    tg_user = update.effective_user
-    user_id = tg_user.id
+    user_id = update.effective_user.id
     payload = payment.invoice_payload
+    charge_id = payment.telegram_payment_charge_id
 
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
