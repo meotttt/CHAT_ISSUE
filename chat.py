@@ -4452,8 +4452,7 @@ async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_
 async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     user_id = query.from_user.id
     is_admin = (user_id == ADMIN_ID)  # Проверка на админа
-    text = (
-        "<b>💎 Магазин алмазов </b>\n"
+    text = "<b>💎 Магазин алмазов </b>\n"
     packages = [
         (50, 10),
         (100, 18),
