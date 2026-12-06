@@ -2292,7 +2292,7 @@ def get_moba_leaderboard_paged(category: str, limit: int = 15, offset: int = 0, 
             params.append(chat_id)
 
         # Текстовое имя: никнейм из профиля или заглушка Игрок ID
-        nickname_expr = "COALESCE(NULLIF(NULLIF(u.nickname, ''), 'моблер'), CONCAT('Игрок ', u.user_id))"
+        nickname_expr = "COALESCE(NULLIF(NULLIF(u.nickname, ''), 'моблер'), CONCAT('моблер'))"
 
         if category == "points":
             # Фильтр: только игроки, у которых больше 0 очков
@@ -4421,13 +4421,7 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     return (
         f"<h3>🛍 Магазин</h3>"
         f"<blockquote><b>💰 БО • {coins}      💎 Алмазы • {diamonds}</b></blockquote>"
-        f"<p><b>Текущие лимиты:</b></p>"
-        f"<p><b>Обновится через • {_format_timedelta_short(time_to_daily)}</b><br>"
-        f"⚡️ Бустер {booster_count}/{booster_limit}</p>"
-        f"<p><b>Обновится через • {_format_timedelta_short(time_to_weekly)}</b><br>"
-        f"🍀 Удача {luck_count}/{luck_limit}<br>"
-        f"🛡 Защита {protect_count}/{protect_limit}</p>"
-        f"<blockquote>⌛️ Глобальное обновление в магазине по понедельникам!</blockquote>"
+        f"⌛️ Глобальное обновление в магазине по понедельникам!"
         f"<p><b>Время сервера: {time_str}</b></p>"
         f"{buttons_html}"
     )
