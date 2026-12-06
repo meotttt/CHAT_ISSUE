@@ -4419,8 +4419,8 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     buttons_html = inline_rows_to_rich_html(keyboard_rows)
 
     return (
-        f"<h3>🛍 Магазин</h3>"
-        f"<blockquote><b>💰 БО • {coins}      💎 Алмазы • {diamonds}</b></blockquote>"
+        f"<b>🛍 Магазин</b>"
+        f"<blockquote><b>💰 БО • {coins} 💎 Алмазы • {diamonds}</b></blockquote>"
         f"{buttons_html}"
     )
 
