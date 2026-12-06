@@ -4186,14 +4186,6 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 amount = int(payload.split("_")[1])
                 user["diamonds"] += amount
                 await asyncio.to_thread(save_moba_user, user)
-                await asyncio.to_thread(
-        save_star_payment,
-        user_id,
-        charge_id,
-        payload,
-        payment.total_amount,
-        payment.currency,
-    )
 
                 text = (
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
