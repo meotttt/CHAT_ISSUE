@@ -2783,7 +2783,7 @@ def get_user_inventory(user_id):
 
 
 MIN_NICK_LEN = 3
-MAX_NICK_LEN = 16
+MAX_NICK_LEN = 25
 async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Смена ника сразу через команду /name <ник>."""
     message = update.effective_message
@@ -2836,14 +2836,14 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
     # 3. Слишком короткий
     if len(new_name) < MIN_NICK_LEN:
         await message.reply_text(
-            f"<b>Ник слишком длинный. Минимум — {MIN_NICK_LEN} символа</b>"
+            f"<b>Ник слишком длинный. Минимум — {MIN_NICK_LEN} символа</b>", parse_mode="HTML"
         )
         return
 
     # 4. Слишком длинный
     if len(new_name) > MAX_NICK_LEN:
         await message.reply_text(
-            f"<b>Ник слишком длинный. Максимум — {MAX_NICK_LEN} символов</b>"
+            f"<b>Ник слишком длинный. Максимум — {MAX_NICK_LEN} символов</b>",parse_mode="HTML"
         )
         return
 
