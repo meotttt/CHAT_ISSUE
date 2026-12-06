@@ -125,7 +125,7 @@ async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_T
 
     if not (MIN_SERVER_LEN <= len(new_server) <= MAX_SERVER_LEN):
         await message.reply_text(
-            f"<b>🌐 Укажи свой сервер</b>\n"
+            f"<b>📍 Укажи свой сервер</b>\n"
             f"<blockquote>Длина от {MIN_SERVER_LEN} до {MAX_SERVER_LEN} символов\n"
             f"Пример: мой серв европа</blockquote>",
             parse_mode=ParseMode.HTML,
@@ -142,8 +142,8 @@ async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_T
 
     keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("✅ Добавить", callback_data=f"server_confirm_yes:{user_id}"),
-            InlineKeyboardButton("❌ Отмена", callback_data=f"server_confirm_no:{user_id}"),
+            InlineKeyboardButton("Добавить", callback_data=f"server_confirm_yes:{user_id}", api_kwargs={"style": "success"}),
+            InlineKeyboardButton("Отмена", callback_data=f"server_confirm_no:{user_id}"),
         ]
     ])
 
