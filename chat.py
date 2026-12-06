@@ -3727,7 +3727,7 @@ async def create_shop_keyboard(user, bot):
     user_id = user['user_id']
     is_admin = (user_id == ADMIN_ID)
     if is_admin:
-        premium_btn = InlineKeyboardButton("🚀 Premium (Бесплатно 🎁)", callback_data="admin_free_premium_30")
+        premium_btn = InlineKeyboardButton("🚀 Premium ", callback_data="admin_free_premium_30")
     else:
         premium_invoice_link = await bot.create_invoice_link(
             title="Премиум",
@@ -4296,7 +4296,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     row = []
     for count, stars in packages:
         if is_admin:
-            row.append(InlineKeyboardButton(f"{count} 💰 (Бесплатно 🎁)", callback_data=f"admin_free_coins_{count}"))
+            row.append(InlineKeyboardButton(f"{count} 💰 ", callback_data=f"admin_free_coins_{count}"))
         else:
             link = await context.bot.create_invoice_link(
                 title=f"{count} БО",
@@ -4454,9 +4454,6 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     is_admin = (user_id == ADMIN_ID)  # Проверка на админа
     text = (
         "<b>💎 Магазин алмазов </b>\n"
-        "<blockquote>Используются для покупок наборов карт!</blockquote>"
-        f"<b>Баланс: 💎 {user.get('diamonds', 0)} алмазов</b>\n")
-
     packages = [
         (50, 10),
         (100, 18),
@@ -4464,12 +4461,11 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
         (400, 68),
         (600, 100),
         (1000, 165)]
-
     keyboard = []
     row = []
     for count, stars in packages:
         if is_admin:
-            row.append(InlineKeyboardButton(f"{count} 💎 (Бесплатно 🎁)", callback_data=f"admin_free_diamonds_{count}"))
+            row.append(InlineKeyboardButton(f"{count} 💎 ", callback_data=f"admin_free_diamonds_{count}"))
         else:
             link = await context.bot.create_invoice_link(
                 title=f"{count} Алмазов",
