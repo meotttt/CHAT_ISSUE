@@ -4088,7 +4088,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
         keyboard = [
             [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop", api_kwargs={"style": "danger"})],
         ]
         await _edit_or_send_rich(query, context, text, keyboard)
         return
