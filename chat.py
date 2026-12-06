@@ -4424,6 +4424,8 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
         f"<table>"
         f"<tr><th>💰 БО •  {coins}</th><th>💎 Алмазы •  {diamonds}</th></tr>"
         f"</table>"
+        f" <b>Время сервера: {time_str} </b>\n"
+
         f"{buttons_html}"
     )
 
