@@ -1590,6 +1590,53 @@ def save_season_snapshot(conn, season_number: int):
                 final_rank = EXCLUDED.final_rank,
                 saved_at = NOW()
         """)
+async def register_star_payment_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text("⛔️ Команда доступна только администратору.")
+        return
+
+    if len(context.args) != 4:
+        await update.effective_message.reply_text(
+            "Формат:\n"
+            "/registerstar <user_id> <charge_id> <payload> <amount>\n"
+            "Пример: /registerstar 123456789 CHARGE_ID diamonds_50 10"
+        )
+        return
+
+    try:
+        user_id = int(context.args[0])
+        charge_id = context.args[1]
+        payload = context.args[2]
+        amount = int(context.args[3])
+    except ValueError:
+        await update.effective_message.reply_text(
+            "user_id и amount должны быть числами."
+        )
+        return
+
+    try:
+        await asyncio.to_thread(
+            save_star_payment,
+            user_id,
+            charge_id,
+            payload,
+            amount,
+            "XTR",
+        )
+    except Exception:
+        logger.exception("Не удалось вручную зарегистрировать Stars-платёж")
+        await update.effective_message.reply_text(
+            "Не удалось сохранить платёж. Проверь, что таблица star_payments создана."
+        )
+        return
+
+    await update.effective_message.reply_text(
+        "✅ Платёж записан. Теперь можно выполнить:\n"
+        f"/refundstars {charge_id}"
+    )
 
 async def refund_stars_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
@@ -7803,6 +7850,9 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
     application.add_handler(CallbackQueryHandler(handle_cards_favorites, pattern=r"^cards_favorites_\d+$"))
     application.add_handler(CallbackQueryHandler(toggle_favorite_callback, pattern=r"^fav_t:(moba|love):\d+$"))
+    application.add_handler(
+    CommandHandler("registerstar", register_star_payment_command)
+)
 
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(
