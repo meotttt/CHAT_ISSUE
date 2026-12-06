@@ -4051,7 +4051,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
 
         kb = [[
-            InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}"),
+            InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"}),
             InlineKeyboardButton("Отмена", callback_data="shop_packs"),
         ]]
         await _edit_or_send_rich(query, context, confirm_text, kb)
@@ -4314,27 +4314,30 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     keyboard.append([InlineKeyboardButton(" 🛍 В МАГАЗИН", callback_data="back_to_shop")])
     await safe_edit_message_text(query,text,InlineKeyboardMarkup(keyboard),)
 
-
 def inline_rows_to_rich_html(rows) -> str:
     """Преобразует ряды inline-кнопок в ряды Rich-кнопок."""
     parts = []
+    allowed_styles = {"success", "danger", "primary", "link"}
 
     for row in rows:
         buttons_html = []
 
         for btn in row:
             label = html.escape(btn.text, quote=True)
+            extra = getattr(btn, "api_kwargs", None) or {}
+            btn_style = extra.get("style")
+            style_attr = f' style="{btn_style}"' if btn_style in allowed_styles else ""
 
             if btn.callback_data:
                 data = html.escape(btn.callback_data, quote=True)
                 button_html = (
-                    f'<tg-button type="callback_data" data="{data}">'
+                    f'<tg-button type="callback_data" data="{data}"{style_attr}>'
                     f'{label}</tg-button>'
                 )
             elif btn.url:
                 url = html.escape(btn.url, quote=True)
                 button_html = (
-                    f'<tg-button type="url" url="{url}">'
+                    f'<tg-button type="url" url="{url}"{style_attr}>'
                     f'{label}</tg-button>'
                 )
             else:
