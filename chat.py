@@ -5311,7 +5311,7 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
                 html_content=rich_html,)
 
             if result is not None:
-                NOTEBOOK_MENU_OWNERSHIP[chat_id, query.message.message_id)] = user_id
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
     else:
         sent = await send_rich_message(
             bot_token=context.bot.token,
