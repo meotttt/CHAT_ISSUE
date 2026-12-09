@@ -6792,6 +6792,116 @@ def update_user_data(user_id, new_data: dict):
         if conn:
             conn.close()
 
+async def handle_cards_col_loveis(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Открывает блокнот Love is в текущем сообщении."""
+    query = update.callback_query
+    if not query or not query.message:
+        return
+
+    user_id = query.from_user.id
+    chat_id = query.message.chat_id
+    message_id = query.message.message_id
+
+    # Если владелец меню известен, не разрешаем другим менять его.
+    owner_id = NOTEBOOK_MENU_OWNERSHIP.get((chat_id, message_id))
+    if owner_id is not None and owner_id != user_id:
+        await query.answer("Это меню другого игрока.", show_alert=True)
+        return
+
+    # Фото нельзя заменить на Rich Message через editMessageText.
+    if query.message.photo:
+        await query.answer(
+            "Это меню отправлено как фото. Его нельзя заменить "
+            "на Rich-сообщение этим способом.",
+            show_alert=True,
+        )
+        return
+
+    username = (
+        query.from_user.username
+        or query.from_user.first_name
+        or str(user_id)
+    )
+
+    try:
+        user_data = await asyncio.to_thread(get_user_data, user_id, username)
+        if user_data is None:
+            await query.answer(
+                "Не удалось загрузить данные блокнота.",
+                show_alert=True,
+            )
+            return
+
+        total_owned_cards = len(user_data.get("cards") or {})
+        spins = html.escape(str(user_data.get("spins", 0)))
+        crystals = html.escape(str(user_data.get("crystals", 0)))
+
+        keyboard_rows = [
+            [
+                InlineKeyboardButton(
+                    f"❤️‍🔥 Мои вкладыши {total_owned_cards}/{NUM_PHOTOS}",
+                    callback_data="show_collection",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "🌙 Достижения",
+                    callback_data="show_achievements",
+                ),
+                InlineKeyboardButton(
+                    "🧧 Жетоны",
+                    callback_data="buy_spins",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "⬅️ К коллекциям",
+                    callback_data="moba_my_cards",
+                ),
+                InlineKeyboardButton(
+                    "< Назад в профиль",
+                    callback_data="back_to_moba_profile",
+                ),
+            ],
+        ]
+
+        rich_html = (
+            "<b>📙 КОЛЛЕКЦИЯ «❤️‍🔥 LOVE IS…»</b>"
+            "<table>"
+            f"<tr><th>🃏 Вкладыши</th><td>{total_owned_cards}</td></tr>"
+            f"<tr><th>🧧 Жетоны</th><td>{spins}</td></tr>"
+            f"<tr><th>🧩 Фрагменты</th><td>{crystals}</td></tr>"
+            "</table>"
+            f"{inline_rows_to_rich_html(keyboard_rows)}"
+        )
+
+        result = await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            message_id=message_id,
+            html_content=rich_html,
+        )
+
+        if result is not None:
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+            await query.answer()
+        else:
+            # Твоя edit_rich_message возвращает None и при ошибке,
+            # и если сообщение уже не изменилось.
+            await query.answer(
+                "Не удалось обновить сообщение или оно уже открыто.",
+                show_alert=True,
+            )
+
+    except Exception:
+        logger.exception("Не удалось открыть блокнот Love is")
+        await query.answer(
+            "Не удалось открыть блокнот. Попробуй ещё раз.",
+            show_alert=True,
+        )
 
 async def show_love_is_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -7743,7 +7853,9 @@ def main():
     application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
-    application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^cards_col_loveis$"))
+    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern="^cards_col_loveis$"))
+)
+
 
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
