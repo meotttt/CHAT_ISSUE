@@ -7854,7 +7854,6 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern="^cards_col_loveis$"))
-)
 
 
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
