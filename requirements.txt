@@ -1,5 +1,6 @@
 python-telegram-bot[job-queue]==21.6
-   
+Pillow>=10.0.0
+
 
 psycopg2-binary
 httpx
