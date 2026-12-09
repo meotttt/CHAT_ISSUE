@@ -264,8 +264,8 @@ def build_profile_card_image(
     )
 
     # 3. Никнейм
-    font_nick = _get_font(60, bold=True)
-    nick_clean = (nickname or "Игрок").strip()
+    font_nick = _get_font(72, bold=True)
+    nick_clean = (nickname or "Моблер").strip()
     nick_x = 410
 
     if len(nick_clean) > 13 and " " in nick_clean:
@@ -3579,7 +3579,8 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Генерируем картинку карточки
     # UID: берём игровой GAME ID, а если его нет — Telegram ID
-    display_uid = str(user.get("game_id") or user_id)
+    bot_uid = user.get("bot_user_id")
+    display_uid = str(bot_uid) if bot_uid is not None else "Не указан"
 
     # Игры и винрейт за всё время (аккуратно приводим к числам)
     try:
@@ -3591,11 +3592,20 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         winrate_val = float(all_time_winrate)
     except (TypeError, ValueError):
         winrate_val = 0.0
+    nickname = str(user.get("nickname") or "").strip()
+
+    if not nickname:
+        tg_user = update.effective_user
+        nickname = (
+            f"@{tg_user.username}"
+            if tg_user.username
+            else tg_user.first_name or str(tg_user.id)
+        )
 
     card_buffer = await asyncio.to_thread(
         build_profile_card_image,
         avatar_bytes=avatar_bytes,
-        nickname=user.get("nickname", "Игрок"),
+        nickname=nickname,
         uid_str=display_uid,
         all_time_games=games_val,
         all_time_winrate=winrate_val,
