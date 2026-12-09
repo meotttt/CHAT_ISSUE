@@ -5877,7 +5877,7 @@ async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_
             "<blockquote>Выберите коллекцию для просмотра</blockquote>"
         )
 
-        if total_pages > 1:
+        if total_pages > 2:
             text += f"<i>Страница {current_page + 1} из {total_pages}</i>"
 
     rich_html = text + inline_rows_to_rich_html(keyboard)
