@@ -5569,6 +5569,13 @@ def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
                f"<blockquote>Карта из твоей коллекции! Помнишь как выбил ее?</blockquote>")
     return caption
 
+async def moba_get_sorted_user_cards_list(user_id: int) -> List[dict]:
+    rows = get_user_inventory(user_id)  # возвращает list[dict] из БД
+    try:
+        sorted_rows = sorted(rows, key=lambda r: r.get('obtained_at') or r.get('id') or r.get('card_id'))
+    except Exception:
+        sorted_rows = rows[:]
+    return sorted_rows
 
 @check_menu_owner
 async def moba_show_cards_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
