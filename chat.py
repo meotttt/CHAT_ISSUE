@@ -4594,6 +4594,26 @@ async def edit_rich_message(
             logger.error("Ошибка editMessageText (rich_message): %s", data)
         return None
     return data.get("result")
+def _build_loveis_rich_html(
+    total_owned_cards: int,
+    num_photos: int,
+    spins: int,
+    crystals: int,
+    keyboard_rows: list[list[InlineKeyboardButton]],
+) -> str:
+    buttons_html = inline_rows_to_rich_html(keyboard_rows)
+
+    return (
+        f"<b>📙 Блокнот вкладышей love is</b>"
+        f"<table>"
+        f"<tr>"
+        f"<th>🃏 Вкладыши • {total_owned_cards}</th>"
+        f"<th>🧧 Жетоны • {spins}</th>"
+        f"<th>🧩 Фрагменты • {crystals}</th>"
+        f"</tr>"
+        f"</table>"
+        f"{buttons_html}"
+    )
 
 def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     booster_count = user.get('bought_booster_today', 0)
@@ -5312,7 +5332,7 @@ async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TY
 
 @check_menu_owner
 async def handle_cards_col_loveis(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Открывает меню коллекции Love is... из списка коллекций."""
+    """Открывает меню коллекции Love is... с кнопками внутри rich_message."""
     query = update.callback_query
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
@@ -5324,9 +5344,11 @@ async def handle_cards_col_loveis(update: Update, context: ContextTypes.DEFAULT_
 
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
     total_owned_cards = len((user_data or {}).get("cards", {}))
+    spins = (user_data or {}).get("spins", 0)
+    crystals = (user_data or {}).get("crystals", 0)
 
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"❤️‍🔥 Мои карты {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
+    keyboard_rows = [
+        [InlineKeyboardButton(f"❤️‍🔥 Мои вкладыши {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
         [
             InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
             InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
@@ -5335,60 +5357,30 @@ async def handle_cards_col_loveis(update: Update, context: ContextTypes.DEFAULT_
             InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards"),
             InlineKeyboardButton("< Назад в профиль", callback_data="back_to_moba_profile"),
         ],
-    ])
+    ]
 
-    message_text = (
-        f"─────── ⋆⋅☆⋅⋆ ───────\n"
-        f"<b>КОЛЛЕКЦИЯ «❤️‍🔥 LOVE IS…»</b>\n"
-        f"➖➖➖➖➖➖➖➖➖➖\n"
-        f"🃏 Карты: {total_owned_cards}\n"
-        f"🧧 Жетоны: {(user_data or {}).get('spins', 0)}\n"
-        f"🧩 Фрагменты: {(user_data or {}).get('crystals', 0)}\n"
-        f"─────── ⋆⋅☆⋅⋆ ───────\n"
+    rich_html = _build_loveis_rich_html(
+        total_owned_cards=total_owned_cards,
+        num_photos=NUM_PHOTOS,
+        spins=spins,
+        crystals=crystals,
+        keyboard_rows=keyboard_rows,
     )
 
-    msg = None
     try:
-        try:
-            await query.message.delete()
-        except Exception:
-            pass
-
-        with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo_file:
-            msg = await context.bot.send_photo(
-                chat_id=chat_id,
-                photo=photo_file,
-                caption=message_text,
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML,
-            )
-    except FileNotFoundError:
-        logger.error(f"COLLECTION_MENU_IMAGE_PATH не найден: {COLLECTION_MENU_IMAGE_PATH}", exc_info=True)
-        msg = await context.bot.send_message(
-            chat_id=chat_id,
-            text=message_text,
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
-        )
-    except Exception as e:
-        logger.warning(f"handle_cards_col_loveis: ошибка отправки фото: {e}", exc_info=True)
-        msg = await context.bot.send_message(
-            chat_id=chat_id,
-            text=message_text,
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
-        )
-
-    if msg:
-        NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
-
-async def moba_get_sorted_user_cards_list(user_id: int) -> List[dict]:
-    rows = get_user_inventory(user_id)  # возвращает list[dict] из БД
-    try:
-        sorted_rows = sorted(rows, key=lambda r: r.get('obtained_at') or r.get('id') or r.get('card_id'))
+        await query.message.delete()
     except Exception:
-        sorted_rows = rows[:]
-    return sorted_rows
+        pass
+
+    sent = await send_rich_message(
+        bot_token=context.bot.token,
+        chat_id=chat_id,
+        html_content=rich_html,
+    )
+
+    if sent and "message_id" in sent:
+        NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+
 
 
 def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
