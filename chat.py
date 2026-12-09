@@ -169,109 +169,190 @@ def _load_cyrillic_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont
     return ImageFont.load_default()
 
 
+
+
+
+import os
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
+
+
+def _get_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
+    """Загружает шрифт Montserrat / DejaVu с поддержкой кириллицы."""
+    candidates = [
+        "assets/font_bold.ttf" if bold else "assets/font.ttf",
+        "assets/font.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size=size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
 def build_profile_card_image(
     avatar_bytes: bytes | None,
     nickname: str,
-    season_label: str,
-    all_time_winrate: float,
+    uid_str: str,
     all_time_games: int,
+    all_time_winrate: float,
     cards_count: int,
 ) -> BytesIO:
-    """Рисует карточку профиля 900x420 с аватаркой, ником и 3 показателями."""
-    width, height = 900, 420
-    # Тёмно-синий градиентный фон в стиле MLBB
-    img = Image.new("RGBA", (width, height), (15, 22, 42, 255))
-    draw = ImageDraw.Draw(img)
+    """Генерирует карточку 1280x720 в стиле референса."""
+    width, height = 1280, 720
 
-    for y in range(height):
-        ratio = y / height
-        r = int(16 + 18 * ratio)
-        g = int(24 + 26 * ratio)
-        b = int(48 + 42 * ratio)
-        draw.line([(0, y), (width, y)], fill=(r, g, b, 255))
+    # 1. Загрузка фона
+    bg_path = "assets/profile_bg.jpg"
+    if os.path.exists(bg_path):
+        try:
+            base = Image.open(bg_path).convert("RGBA")
+            base = ImageOps.fit(base, (width, height), centering=(0.5, 0.5))
+            # Слегка затемняем фон, чтобы белый текст читался контрастно
+            darken = Image.new("RGBA", (width, height), (0, 0, 0, 75))
+            base = Image.alpha_composite(base, darken)
+        except Exception:
+            base = Image.new("RGBA", (width, height), (25, 20, 24, 255))
+    else:
+        # Запасной уютный тёмный градиент
+        base = Image.new("RGBA", (width, height), (28, 18, 24, 255))
+        draw_tmp = ImageDraw.Draw(base)
+        for y in range(height):
+            ratio = y / height
+            r = int(32 - 12 * ratio)
+            g = int(22 - 8 * ratio)
+            b = int(35 + 15 * ratio)
+            draw_tmp.line([(0, y), (width, y)], fill=(r, g, b, 255))
 
-    # Декоративная рамка карточки
-    draw.rounded_rectangle(
-        [(18, 18), (width - 18, height - 18)],
-        radius=26,
-        outline=(95, 145, 255, 140),
-        width=2,
-    )
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw_overlay = ImageDraw.Draw(overlay)
 
-    # --- Аватар ---
-    avatar_size = 136
-    avatar_x, avatar_y = 52, 46
+    # 2. Круглый аватар со свечением
+    av_d = 270  # диаметр аватара
+    av_x, av_y = 90, 75  # координаты центра: x ≈ 225, y ≈ 210
 
     if avatar_bytes:
         try:
-            av = Image.open(BytesIO(avatar_bytes)).convert("RGBA")
+            av_raw = Image.open(BytesIO(avatar_bytes)).convert("RGBA")
         except Exception:
-            av = Image.new("RGBA", (avatar_size, avatar_size), (45, 62, 105, 255))
+            av_raw = Image.new("RGBA", (av_d, av_d), (80, 70, 95, 255))
     else:
-        av = Image.new("RGBA", (avatar_size, avatar_size), (45, 62, 105, 255))
+        av_raw = Image.new("RGBA", (av_d, av_d), (80, 70, 95, 255))
 
-    av = ImageOps.fit(av, (avatar_size, avatar_size), centering=(0.5, 0.5))
-    mask = Image.new("L", (avatar_size, avatar_size), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, avatar_size, avatar_size), fill=255)
+    av_cropped = ImageOps.fit(av_raw, (av_d, av_d), centering=(0.5, 0.5))
+    mask = Image.new("L", (av_d, av_d), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, av_d, av_d), fill=255)
 
-    # Кольцо вокруг аватарки
-    draw.ellipse(
-        [(avatar_x - 4, avatar_y - 4), (avatar_x + avatar_size + 4, avatar_y + avatar_size + 4)],
-        outline=(255, 200, 95, 230),
+    # Внешнее мягкое свечение вокруг аватара
+    glow_box = [av_x - 14, av_y - 14, av_x + av_d + 14, av_y + av_d + 14]
+    draw_overlay.ellipse(glow_box, fill=(185, 175, 255, 65))
+
+    # Накладываем аватар
+    base.paste(av_cropped, (av_x, av_y), mask)
+
+    # Чёткая светлая обводка аватара
+    draw_overlay.ellipse(
+        [av_x, av_y, av_x + av_d, av_y + av_d],
+        outline=(255, 255, 255, 230),
         width=4,
     )
-    img.paste(av, (avatar_x, avatar_y), mask)
 
-    # --- Ник и сезон ---
-    font_nick = _load_cyrillic_font(38, bold=True)
-    font_sub = _load_cyrillic_font(22, bold=False)
-    font_val = _load_cyrillic_font(36, bold=True)
-    font_lbl = _load_cyrillic_font(20, bold=False)
+    # 3. Никнейм (крупный, жирный, перенос на 2 строки если длинный)
+    font_nick = _get_font(62, bold=True)
+    nick_clean = (nickname or "Игрок").strip()
 
-    clean_nick = (nickname or "Игрок")[:22]
-    draw.text((220, 62), clean_nick, font=font_nick, fill=(255, 255, 255, 255))
-    draw.text((220, 118), f"MOBILE LEGENDS  •  {season_label}", font=font_sub, fill=(165, 195, 255, 255))
+    # Если ник длинный, аккуратно разбиваем на 2 строки
+    nick_x = 450
+    if len(nick_clean) > 13 and " " in nick_clean:
+        parts = nick_clean.split(" ", 1)
+        nick_line1, nick_line2 = parts[0], parts[1]
+        draw_overlay.text((nick_x, 90), nick_line1, font=font_nick, fill=(255, 255, 255, 255))
+        draw_overlay.text((nick_x, 165), nick_line2, font=font_nick, fill=(255, 255, 255, 255))
+        badge_y = 265
+    else:
+        # Если короткий или в одно слово
+        if len(nick_clean) > 16:
+            nick_clean = nick_clean[:15] + "…"
+        draw_overlay.text((nick_x, 115), nick_clean, font=font_nick, fill=(255, 255, 255, 255))
+        badge_y = 220
 
-    # --- 3 плашки статистики внизу ---
-    stats = [
-        ("ВИНРЕЙТ (ВСЁ ВРЕМЯ)", f"{all_time_winrate:.1f}%", (110, 235, 175, 255)),
-        ("ВСЕГО ИГР", f"{all_time_games}", (130, 195, 255, 255)),
-        ("СОБРАНО КАРТ", f"{cards_count}", (255, 210, 115, 255)),
+    # 4. Пилюля UID (стеклянная плашка с обводкой)
+    font_uid = _get_font(34, bold=True)
+    uid_label = f"UID {uid_str}"
+
+    bbox = font_uid.getbbox(uid_label)
+    text_w = bbox[2] - bbox[0]
+    badge_w = text_w + 50
+    badge_h = 60
+
+    draw_overlay.rounded_rectangle(
+        [(nick_x, badge_y), (nick_x + badge_w, badge_y + badge_h)],
+        radius=30,
+        fill=(255, 255, 255, 45),
+        outline=(255, 255, 255, 120),
+        width=2,
+    )
+    draw_overlay.text(
+        (nick_x + 25, badge_y + 10),
+        uid_label,
+        font=font_uid,
+        fill=(255, 255, 255, 245),
+    )
+
+    # 5. Нижняя стеклянная панель статистики
+    card_x1, card_y1 = 60, 425
+    card_x2, card_y2 = width - 60, 650
+
+    draw_overlay.rounded_rectangle(
+        [(card_x1, card_y1), (card_x2, card_y2)],
+        radius=36,
+        fill=(255, 255, 255, 42),
+        outline=(255, 255, 255, 80),
+        width=2,
+    )
+
+    # Разделительные вертикальные линии (2 штуки)
+    col_width = (card_x2 - card_x1) / 3
+    div1_x = card_x1 + col_width
+    div2_x = card_x1 + col_width * 2
+    line_y1, line_y2 = card_y1 + 35, card_y2 - 35
+
+    draw_overlay.line([(div1_x, line_y1), (div1_x, line_y2)], fill=(255, 255, 255, 95), width=2)
+    draw_overlay.line([(div2_x, line_y1), (div2_x, line_y2)], fill=(255, 255, 255, 95), width=2)
+
+    # 6. Значения и подписи (игры, winrate, карты)
+    font_val = _get_font(78, bold=True)
+    font_lbl = _get_font(38, bold=True)
+
+    columns = [
+        (str(all_time_games), "игры", card_x1, div1_x),
+        (f"{int(all_time_winrate)}", "winrate", div1_x, div2_x),
+        (str(cards_count), "карты", div2_x, card_x2),
     ]
 
-    box_y1, box_y2 = 225, 368
-    box_w = 252
-    gap = 24
-    start_x = 48
+    for val_txt, lbl_txt, c_left, c_right in columns:
+        c_center = (c_left + c_right) / 2
 
-    for idx, (label, value, accent) in enumerate(stats):
-        x1 = start_x + idx * (box_w + gap)
-        x2 = x1 + box_w
-        draw.rounded_rectangle(
-            [(x1, box_y1), (x2, box_y2)],
-            radius=18,
-            fill=(26, 37, 68, 235),
-            outline=(80, 115, 195, 120),
-            width=2,
-        )
-        draw.text((x1 + 22, box_y1 + 26), value, font=font_val, fill=accent)
-        draw.text((x1 + 22, box_y1 + 88), label, font=font_lbl, fill=(195, 208, 235, 255))
+        # Центрируем цифру
+        v_bbox = font_val.getbbox(val_txt)
+        v_w = v_bbox[2] - v_bbox[0]
+        draw_overlay.text((c_center - v_w / 2, card_y1 + 25), val_txt, font=font_val, fill=(255, 255, 255, 255))
 
-    out = BytesIO()
-    img.convert("RGB").save(out, format="JPEG", quality=92)
-    out.seek(0)
-    return out
+        # Центрируем подпись
+        l_bbox = font_lbl.getbbox(lbl_txt)
+        l_w = l_bbox[2] - l_bbox[0]
+        draw_overlay.text((c_center - l_w / 2, card_y1 + 125), lbl_txt, font=font_lbl, fill=(255, 255, 255, 220))
 
+    # Склеиваем слои
+    final_img = Image.alpha_composite(base, overlay).convert("RGB")
 
-
-
-
-
-
-
-
-
-
+    output = BytesIO()
+    final_img.save(output, format="JPEG", quality=95)
+    output.seek(0)
+    return output
 
 
 
@@ -3503,7 +3584,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     card_buffer = await asyncio.to_thread(
         build_profile_card_image,
         avatar_bytes,
-        user.get("nickname", ""),
+        user.get("nickname", "лох"),
         current_season_display_id,
         all_time_winrate,
         all_time_games,
