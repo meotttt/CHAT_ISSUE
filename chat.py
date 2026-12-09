@@ -5950,6 +5950,77 @@ def get_db_connection():
         except Error as e:
             logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
             raise
+def swap_my_bot_user_id():
+    """Разовая миграция: назначает Создателю bot_user_id = 1 (с рокировкой, если занят)."""
+    target_admin_tg_id = 2123680656
+    desired_id = 1
+    my_fallback_old_id = 30
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            # 1. Узнаем текущий bot_user_id админа
+            cur.execute(
+                "SELECT bot_user_id FROM moba_users WHERE user_id = %s;",
+                (target_admin_tg_id,)
+            )
+            row = cur.fetchone()
+            if not row:
+                logger.warning("swap_my_bot_user_id: Профиль создателя не найден в moba_users.")
+                return
+
+            current_admin_bot_id = row[0]
+            if current_admin_bot_id == desired_id:
+                logger.info("swap_my_bot_user_id: У создателя уже установлен bot_user_id = 1.")
+                return
+
+            # Если у админа в базе было пусто или другое число, берем его или fallback 30
+            old_id_to_give = current_admin_bot_id if current_admin_bot_id is not None else my_fallback_old_id
+
+            # 2. Проверяем, кто сейчас занимает bot_user_id = 1
+            cur.execute(
+                "SELECT user_id FROM moba_users WHERE bot_user_id = %s;",
+                (desired_id,)
+            )
+            occupant = cur.fetchone()
+
+            if occupant:
+                occupant_tg_id = occupant[0]
+                if occupant_tg_id != target_admin_tg_id:
+                    logger.info(
+                        "swap_my_bot_user_id: ID 1 занят пользователем %s. Выполняем обмен на %s.",
+                        occupant_tg_id, old_id_to_give
+                    )
+                    # Временный сдвиг во избежание UNIQUE конфликта
+                    cur.execute(
+                        "UPDATE moba_users SET bot_user_id = -999 WHERE user_id = %s;",
+                        (occupant_tg_id,)
+                    )
+                    # Ставим админу 1
+                    cur.execute(
+                        "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;",
+                        (desired_id, target_admin_tg_id)
+                    )
+                    # Отдаем освобожденный ID предыдущему владельцу
+                    cur.execute(
+                        "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;",
+                        (old_id_to_give, occupant_tg_id)
+                    )
+            else:
+                # Номер 1 свободен — просто забираем его
+                logger.info("swap_my_bot_user_id: ID 1 свободен. Назначаем создателю.")
+                cur.execute(
+                    "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;",
+                    (desired_id, target_admin_tg_id)
+                )
+
+        conn.commit()
+        logger.info("swap_my_bot_user_id: Успешно применен bot_user_id = 1 для создателя.")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"swap_my_bot_user_id: Ошибка при смене bot_user_id: {e}", exc_info=True)
+    finally:
+        conn.close()
 
 def init_db():
     conn = None
@@ -6293,6 +6364,8 @@ def init_db():
         """)
 
         conn.commit()
+        swap_my_bot_user_id()
+
         logger.info("База данных успешно проинициализирована без дубликатов.")
 
     except Exception as e:
