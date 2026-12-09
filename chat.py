@@ -5501,10 +5501,14 @@ async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_T
         NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
 @check_menu_owner
 async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Открывает меню карт Mobile Legends из списка коллекций."""
+    """Открывает меню карт Mobile Legends из списка коллекций с Rich-кнопками."""
     query = update.callback_query
+    if not query or not query.message:
+        return
+
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
+    message_id = query.message.message_id
 
     await query.answer()
     if is_recent_callback(user_id, query.data or "cards_col_moba"):
@@ -5515,30 +5519,41 @@ async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TY
 
     if total_cards_count == 0:
         msg_text = (
-            "🃏 У тебя нет карт Mobile Legends\n"
+            "🃏 <b>У тебя нет карт Mobile Legends</b>\n"
             "<blockquote>Получи карту командой «моба»</blockquote>"
         )
-        keyboard = InlineKeyboardMarkup([
+        keyboard_rows = [
             [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")]
-        ])
+        ]
     else:
         msg_text = (
             f"⚔️ <b>Mobile Legends</b>\n"
             f"<blockquote>Всего {total_cards_count}/269 карт</blockquote>"
         )
-        keyboard = InlineKeyboardMarkup([
+        keyboard_rows = [
             [InlineKeyboardButton("❤️‍🔥 Коллекции", callback_data="moba_show_collections")],
             [InlineKeyboardButton("🪬 LIMITED", callback_data="moba_show_cards_rarity_LIMITED_0")],
             [InlineKeyboardButton("🃏 Все карты", callback_data="moba_show_cards_all_0")],
-            [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")],
-        ])
+            [InlineKeyboardButton("< Назад", callback_data="moba_my_cards")],
+        ]
 
-    await query.edit_message_text(
-        text=msg_text,
-        reply_markup=keyboard,
-        parse_mode=ParseMode.HTML,
+    rich_html = f"{msg_text}{inline_rows_to_rich_html(keyboard_rows)}"
+
+    result = await edit_rich_message(
+        bot_token=context.bot.token,
+        chat_id=chat_id,
+        message_id=message_id,
+        html_content=rich_html,
     )
-    NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
+
+    if result is not None:
+        NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+    else:
+        logger.warning(
+            "handle_cards_col_moba: не удалось обновить Rich Message для чата %s сообщения %s",
+            chat_id,
+            message_id,
+        )
 
 def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
     name = card_row.get('card_name') or CARDS.get(card_row.get('card_id'), {}).get('name', 'Карта')
