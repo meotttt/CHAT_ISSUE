@@ -5689,130 +5689,208 @@ async def moba_show_cards_all(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if not query or not query.message:
+        return
+
     await query.answer()
+
     user_id = query.from_user.id
-    current_page = 0
+    chat_id = query.message.chat_id
+    message_id = query.message.message_id
+
     if query.data == "ignore_me":
-        logger.info("handle_moba_collections: 'ignore_me' callback received, answering query and returning.")
         return
+
     cb_base = (query.data or "moba_my_cards").rsplit("_", 1)[0]
-    if is_recent_callback(query.from_user.id, cb_base):
+    if is_recent_callback(user_id, cb_base):
         return
+
+    current_page = 0
+
     if query.data and query.data.startswith("moba_collections_page_"):
         try:
-            current_page = int(query.data.split('_')[-1])
+            current_page = int(query.data.split("_")[-1])
         except ValueError:
             current_page = 0
 
     rows = await asyncio.to_thread(get_user_inventory, user_id)
+
     if not rows:
-        try:
-            await query.edit_message_text("<b>🃏 У тебя нет карт</b>\n"
-                                          "<blockquote>Получи карту командой «моба»</blockquote>",
-                                          parse_mode=ParseMode.HTML)
-        except Exception as e:
-            logger.error(f"Ошибка при edit_message_text в handle_moba_collections (нет карт): {e}")
-            await context.bot.send_message(chat_id=query.message.chat_id,
-                                           text="<b>🃏 У тебя нет карт</b>\n<blockquote>Получи карту командой «моба»</blockquote>",
-                                           parse_mode=ParseMode.HTML)
+        text = (
+            "<b>🃏 У тебя нет карт</b>"
+            "<blockquote>Получи карту командой «моба»</blockquote>"
+        )
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    "< Назад к картам",
+                    callback_data="moba_my_cards",
+                )
+            ]
+        ]
+
+        rich_html = text + inline_rows_to_rich_html(keyboard)
+
+        result = await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            message_id=message_id,
+            html_content=rich_html,
+        )
+
+        if result is not None:
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+
         return
 
-    excluded_names = {"", " ", "z", "common", "обычная", "none", "common card", "regular card"}
+    excluded_names = {
+        "",
+        " ",
+        "z",
+        "common",
+        "обычная",
+        "none",
+        "common card",
+        "regular card",
+    }
 
     collections_data = {}
+
     for r in rows:
-        col = r.get('collection')
+        col = r.get("collection")
         if not col:
             continue
 
         col_stripped = col.strip()
         col_lower = col_stripped.lower()
 
-        # Игнорируем технические заглушки
+        # Игнорируем технические заглушки.
         if not col_stripped or col_lower in excluded_names:
             continue
 
-        # Подсчитываем, сколько реальных карт этой коллекции зарегистрировано в игре
-        total_in_col = sum(1 for cid, cdata in CARDS.items() if (cdata.get('collection') or "").strip() == col_stripped)
+        total_in_col = sum(
+            1
+            for cid, cdata in CARDS.items()
+            if (cdata.get("collection") or "").strip() == col_stripped
+        )
 
-        # Если в игре нет такой коллекции (0 карт), то это не коллекционная карта, игнорируем её в этом меню
+        # Если такой коллекции нет в каталоге, пропускаем её.
         if total_in_col == 0:
             continue
 
-        collections_data.setdefault(col_stripped, set()).add(r.get('card_id'))
+        collections_data.setdefault(col_stripped, set()).add(r.get("card_id"))
 
-    sorted_collection_names = sorted(list(collections_data.keys()))
+    sorted_collection_names = sorted(collections_data.keys())
 
     if not sorted_collection_names:
         text = (
-            "<b>❤️‍🔥 Ваши коллекции</b>\n\n"
-            "<blockquote>У вас пока нет карт, принадлежащих к тематическим коллекциям.\n\n"
-            "Все имеющиеся у вас обычные карты можно посмотреть в разделе <b>«Все карты»</b>!</blockquote>"
+            "<b>❤️‍🔥 Ваши коллекции</b>"
+            "<blockquote>"
+            "У вас пока нет карт, принадлежащих к тематическим коллекциям.\n\n"
+            "Все имеющиеся у вас обычные карты можно посмотреть "
+            "в разделе <b>«Все карты»</b>!"
+            "</blockquote>"
         )
-        keyboard = [[InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards")]]
-        try:
-            await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
-        except Exception:
-            try:
-                await query.message.delete()
-            except Exception:
-                pass
-            await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=text,
-                reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode=ParseMode.HTML
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    "< Назад к картам",
+                    callback_data="moba_my_cards",
+                )
+            ]
+        ]
+    else:
+        total_collections = len(sorted_collection_names)
+        total_pages = (
+            total_collections + COLLECTIONS_PER_PAGE - 1
+        ) // COLLECTIONS_PER_PAGE
+
+        # Не выходим за границы списка страниц.
+        current_page = max(0, min(current_page, total_pages - 1))
+
+        start_index = current_page * COLLECTIONS_PER_PAGE
+        end_index = min(
+            start_index + COLLECTIONS_PER_PAGE,
+            total_collections,
+        )
+        collections_on_page = sorted_collection_names[start_index:end_index]
+
+        keyboard = []
+
+        for col_name in collections_on_page:
+            ids = collections_data[col_name]
+            total_in_col = sum(
+                1
+                for cid, cdata in CARDS.items()
+                if (cdata.get("collection") or "").strip() == col_name
             )
-        return
+            owned_unique = len(ids)
+            btn_text = f"{col_name} ({owned_unique}/{total_in_col})"
+            short_token = COLLECTION_SHORT_MAP.get(col_name, col_name)
+            callback_data_for_button = f"moba_view_col_{short_token}_0"
 
-    total_collections = len(sorted_collection_names)
-    total_pages = (total_collections + COLLECTIONS_PER_PAGE - 1) // COLLECTIONS_PER_PAGE
-    start_index = current_page * COLLECTIONS_PER_PAGE
-    end_index = min(start_index + COLLECTIONS_PER_PAGE, total_collections)
-    collections_on_page = sorted_collection_names[start_index:end_index]
+            keyboard.append([
+                InlineKeyboardButton(
+                    btn_text,
+                    callback_data=callback_data_for_button,
+                )
+            ])
 
-    keyboard = []
-    for col_name in collections_on_page:
-        ids = collections_data[col_name]
-        total_in_col = sum(1 for cid, cdata in CARDS.items() if (cdata.get('collection') or "").strip() == col_name)
-        owned_unique = len(ids)
-        btn_text = f"{col_name} ({owned_unique}/{total_in_col})"
-        short_token = COLLECTION_SHORT_MAP.get(col_name, col_name)
-        callback_data_for_button = f"moba_view_col_{short_token}_0"
-        keyboard.append([InlineKeyboardButton(btn_text, callback_data=callback_data_for_button)])
+        pagination_buttons = []
 
-    pagination_buttons = []
-    if current_page > 0:
-        pagination_buttons.append(
-            InlineKeyboardButton("< Назад", callback_data=f"moba_collections_page_{current_page - 1}"))
-    if total_pages > 1:
-        pagination_buttons.append(
-            InlineKeyboardButton(f"{current_page + 1}/{total_pages}", callback_data="ignore_me"))
-    if current_page < total_pages - 1:
-        pagination_buttons.append(
-            InlineKeyboardButton("Вперед >", callback_data=f"moba_collections_page_{current_page + 1}"))
+        if current_page > 0:
+            pagination_buttons.append(
+                InlineKeyboardButton(
+                    "< Назад",
+                    callback_data=f"moba_collections_page_{current_page - 1}",
+                )
+            )
 
-    if pagination_buttons:
-        keyboard.append(pagination_buttons)
+        if total_pages > 1:
+            pagination_buttons.append(
+                InlineKeyboardButton(
+                    f"{current_page + 1}/{total_pages}",
+                    callback_data="ignore_me",
+                )
+            )
 
-    keyboard.append([InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards")])
-    text = "❤️‍🔥 <b>Ваши коллекции</b>\n<blockquote>Выберите коллекцию для просмотра</blockquote>"
-    if total_pages > 1:
-        text += f"\n<i>Страница {current_page + 1} из {total_pages}</i>"
+        if current_page < total_pages - 1:
+            pagination_buttons.append(
+                InlineKeyboardButton(
+                    "Вперед >",
+                    callback_data=f"moba_collections_page_{current_page + 1}",
+                )
+            )
 
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    try:
-        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-    except Exception:
-        try:
-            await query.message.delete()
-        except:
-            pass
-        await context.bot.send_message(
-            chat_id=query.message.chat_id,
-            text=text,
-            reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML)
+        if pagination_buttons:
+            keyboard.append(pagination_buttons)
+
+        keyboard.append([
+            InlineKeyboardButton(
+                "< Назад к картам",
+                callback_data="moba_my_cards",
+            )
+        ])
+
+        text = (
+            "❤️‍🔥 <b>Ваши коллекции</b>"
+            "<blockquote>Выберите коллекцию для просмотра</blockquote>"
+        )
+
+        if total_pages > 1:
+            text += f"<i>Страница {current_page + 1} из {total_pages}</i>"
+
+    rich_html = text + inline_rows_to_rich_html(keyboard)
+
+    result = await edit_rich_message(
+        bot_token=context.bot.token,
+        chat_id=chat_id,
+        message_id=message_id,
+        html_content=rich_html,
+    )
+
+    if result is not None:
+        NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
 
 
 async def moba_view_collection_cards(update: Update, context: ContextTypes.DEFAULT_TYPE):
