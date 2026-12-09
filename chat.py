@@ -3541,7 +3541,6 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     display_server = html.escape(str(user.get('server'))) if user.get('server') else "Не указан"
 
     text = (
-        f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n"
         f" <b>📍 SERVER •</b> <i>{display_server}</i>\n\n"
         f"<b> <i>{current_season_display_id}</i></b>\n"
