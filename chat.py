@@ -340,7 +340,7 @@ def build_profile_card_image(
         v_bbox = val_font.getbbox(val_str)
         v_w = v_bbox[2] - v_bbox[0]
         # Центрируем значение
-        y_offset = c_y1 + 25 + (76 - font_size) // 2
+        y_offset = c_y1 + 40 + (76 - font_size) // 2
         draw.text((center_x - v_w / 2, y_offset), val_str, font=val_font, fill=(255, 255, 255, 255))
 
         # Центрируем подпись
