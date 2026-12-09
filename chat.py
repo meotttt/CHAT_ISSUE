@@ -5289,7 +5289,7 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
         )
 
     keyboard_layout.append([
-        InlineKeyboardButton("⬅️ Назад в профиль", callback_data="back_to_moba_profile")
+        InlineKeyboardButton("4534253ц Назад в профиль", callback_data="back_to_moba_profile")
     ])
     keyboard = InlineKeyboardMarkup(keyboard_layout)
 
