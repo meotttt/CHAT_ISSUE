@@ -48,23 +48,58 @@ async def send_rich_message(
 ) -> dict | None:
     """Отправляет Rich Message через Telegram Bot API (режим html)."""
     url = f"https://api.telegram.org/bot{bot_token}/sendRichMessage"
+
     payload: dict = {
         "chat_id": chat_id,
         "rich_message": {
             "html": html_content,
         },
     }
+
     if reply_to_message_id is not None:
-        payload["reply_parameters"] = {"message_id": reply_to_message_id}
+        payload["reply_parameters"] = {
+            "message_id": reply_to_message_id,
+        }
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(url, json=payload)
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json=payload)
 
-    data = resp.json()
-    if not data.get("ok"):
-        logger.error("Ошибка sendRichMessage: %s", data)
+        data = resp.json()
+
+    except httpx.ConnectTimeout:
+        logger.warning(
+            "sendRichMessage: таймаут соединения с Telegram, chat_id=%s",
+            chat_id,
+        )
         return None
+
+    except httpx.RequestError as exc:
+        # Не выводим URL запроса: в нём содержится токен бота.
+        logger.warning(
+            "sendRichMessage: сетевая ошибка %s, chat_id=%s",
+            type(exc).__name__,
+            chat_id,
+        )
+        return None
+
+    except ValueError:
+        logger.error(
+            "sendRichMessage: Telegram вернул ответ не в формате JSON, chat_id=%s",
+            chat_id,
+        )
+        return None
+
+    if not data.get("ok"):
+        logger.error(
+            "Ошибка sendRichMessage: код=%s, описание=%s",
+            data.get("error_code"),
+            data.get("description"),
+        )
+        return None
+
     return data.get("result")
+
 
 
 
@@ -5020,38 +5055,98 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @check_menu_owner
 async def handle_bag(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    try:
-        await query.answer()
-    except:
-        pass
+    if not query or not query.message:
+        return
+
+    await query.answer()
 
     user_id = query.from_user.id
+    chat_id = query.message.chat_id
+    message_id = query.message.message_id
+
     user = await asyncio.to_thread(get_moba_user, user_id)
 
-    boosters = user.get('pending_boosters', 0)
-    lucks = user.get('luck_active', 0)
-    protects = user.get('protection_active', 0)
+    if user is None:
+        logger.error("handle_bag: не удалось загрузить пользователя %s", user_id)
+        return
+
+    boosters = user.get("pending_boosters", 0) or 0
+    lucks = user.get("luck_active", 0) or 0
+    protects = user.get("protection_active", 0) or 0
 
     items = []
-    if boosters > 0: items.append(f"<blockquote>⚡️ Бустер: [ {boosters} шт ]</blockquote>")
-    if lucks > 0: items.append(f"<blockquote>🍀 Удача: [ {lucks} шт ]</blockquote>")
-    if protects > 0: items.append(f"<blockquote>🛡 Защита: [ {protects} шт ]</blockquote>")
+
+    if boosters > 0:
+        items.append(
+            f"<blockquote>⚡️ Бустер: [ {boosters} шт ]</blockquote>"
+        )
+
+    if lucks > 0:
+        items.append(
+            f"<blockquote>🍀 Удача: [ {lucks} шт ]</blockquote>"
+        )
+
+    if protects > 0:
+        items.append(
+            f"<blockquote>🛡 Защита: [ {protects} шт ]</blockquote>"
+        )
 
     if not items:
-        msg_text = "<b>👝 Сумка</b>\n<blockquote>Ваша сумка пока пуста</blockquote>\n<b>🛍  Магазин /shop</b>"
+        msg_text = (
+            "<b>👝 Сумка</b>"
+            "<blockquote>Ваша сумка пока пуста</blockquote>"
+        )
     else:
-        msg_text = "<b>👝 Сумка</b>\n" + "\n".join(items) + "\n<b>🛍  Магазин /shop</b>"
+        msg_text = "<b>👝 Сумка</b>" + "".join(items)
 
-    keyboard = [[InlineKeyboardButton("< Назад", callback_data="back_to_moba_profile")]]
-    reply_markup = InlineKeyboardMarkup(keyboard)
+    keyboard_rows = [
+        [
+            InlineKeyboardButton(
+                "< Назад",
+                callback_data="back_to_moba_profile",
+            ),
+            InlineKeyboardButton(
+                "🛍 Магазин",
+                callback_data="back_to_shop",
+            ),
+        ]
+    ]
+
+    rich_html = msg_text + inline_rows_to_rich_html(keyboard_rows)
 
     if query.message.photo:
-        if not await safe_delete_message(query, context):
-            return
-        msg = await context.bot.send_message(chat_id=query.message.chat_id, text=msg_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-        NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
+        # Из обычного фото нельзя сделать Rich-сообщение через
+        # editMessageText. Сначала отправляем новое сообщение.
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            html_content=rich_html,
+        )
+
+        if sent and sent.get("message_id"):
+            NOTEBOOK_MENU_OWNERSHIP[
+                (chat_id, sent["message_id"])
+            ] = user_id
+
+            # Удаляем старое фото только после успешной отправки сумки.
+            try:
+                await query.message.delete()
+            except Exception:
+                logger.exception(
+                    "handle_bag: не удалось удалить старое сообщение с фото"
+                )
     else:
-        await safe_edit_message_text(query, msg_text, reply_markup)
+        # Текстовое или Rich-сообщение обновляем на месте.
+        result = await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            message_id=message_id,
+            html_content=rich_html,
+        )
+
+        if result is not None and result is not False:
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+
 
 
 async def precheckout_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5877,7 +5972,7 @@ async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_
             "<blockquote>Выберите коллекцию для просмотра</blockquote>"
         )
 
-        if total_pages > 2:
+        if total_pages > 1:
             text += f"<i>Страница {current_page + 1} из {total_pages}</i>"
 
     rich_html = text + inline_rows_to_rich_html(keyboard)
@@ -7244,32 +7339,10 @@ async def handle_cards_col_loveis(
         crystals = html.escape(str(user_data.get("crystals", 0)))
 
         keyboard_rows = [
-            [
-                InlineKeyboardButton(
-                    f"❤️‍🔥 Мои вкладыши {total_owned_cards}/{NUM_PHOTOS}",
-                    callback_data="show_collection",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "🌙 Достижения",
-                    callback_data="show_achievements",
-                ),
-                InlineKeyboardButton(
-                    "🧧 Жетоны",
-                    callback_data="buy_spins",
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    "⬅️ К коллекциям",
-                    callback_data="moba_my_cards",
-                ),
-                InlineKeyboardButton(
-                    "< Назад в профиль",
-                    callback_data="back_to_moba_profile",
-                ),
-            ],
+            [InlineKeyboardButton( f"❤️‍🔥 Мои вкладыши {total_owned_cards}/{NUM_PHOTOS}",callback_data="show_collection",)],
+            [InlineKeyboardButton("🌙 Достижения",callback_data="show_achievements",),
+                InlineKeyboardButton("🧧 Жетоны",callback_data="buy_spins",),],
+            [InlineKeyboardButton("⬅️ К коллекциям",callback_data="moba_my_cards",)],
         ]
 
         rich_html = (
