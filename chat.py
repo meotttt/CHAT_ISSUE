@@ -28,6 +28,9 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import CommandHandler, ContextTypes
 from psycopg2.extras import DictCursor
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
 # Ограничение параллельных отправок рассылки
 BROADCAST_CONCURRENCY = 3
 
@@ -143,6 +146,136 @@ def get_star_payment(charge_id):
             return row
     finally:
         conn.close()
+
+
+
+
+
+
+
+
+
+
+def _load_cyrillic_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    """Ищет шрифт с поддержкой кириллицы (в проекте или в системе Linux)."""
+    candidates = [
+        "assets/font_bold.ttf" if bold else "assets/font.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size=size)
+    return ImageFont.load_default()
+
+
+def build_profile_card_image(
+    avatar_bytes: bytes | None,
+    nickname: str,
+    season_label: str,
+    all_time_winrate: float,
+    all_time_games: int,
+    cards_count: int,
+) -> BytesIO:
+    """Рисует карточку профиля 900x420 с аватаркой, ником и 3 показателями."""
+    width, height = 900, 420
+    # Тёмно-синий градиентный фон в стиле MLBB
+    img = Image.new("RGBA", (width, height), (15, 22, 42, 255))
+    draw = ImageDraw.Draw(img)
+
+    for y in range(height):
+        ratio = y / height
+        r = int(16 + 18 * ratio)
+        g = int(24 + 26 * ratio)
+        b = int(48 + 42 * ratio)
+        draw.line([(0, y), (width, y)], fill=(r, g, b, 255))
+
+    # Декоративная рамка карточки
+    draw.rounded_rectangle(
+        [(18, 18), (width - 18, height - 18)],
+        radius=26,
+        outline=(95, 145, 255, 140),
+        width=2,
+    )
+
+    # --- Аватар ---
+    avatar_size = 136
+    avatar_x, avatar_y = 52, 46
+
+    if avatar_bytes:
+        try:
+            av = Image.open(BytesIO(avatar_bytes)).convert("RGBA")
+        except Exception:
+            av = Image.new("RGBA", (avatar_size, avatar_size), (45, 62, 105, 255))
+    else:
+        av = Image.new("RGBA", (avatar_size, avatar_size), (45, 62, 105, 255))
+
+    av = ImageOps.fit(av, (avatar_size, avatar_size), centering=(0.5, 0.5))
+    mask = Image.new("L", (avatar_size, avatar_size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, avatar_size, avatar_size), fill=255)
+
+    # Кольцо вокруг аватарки
+    draw.ellipse(
+        [(avatar_x - 4, avatar_y - 4), (avatar_x + avatar_size + 4, avatar_y + avatar_size + 4)],
+        outline=(255, 200, 95, 230),
+        width=4,
+    )
+    img.paste(av, (avatar_x, avatar_y), mask)
+
+    # --- Ник и сезон ---
+    font_nick = _load_cyrillic_font(38, bold=True)
+    font_sub = _load_cyrillic_font(22, bold=False)
+    font_val = _load_cyrillic_font(36, bold=True)
+    font_lbl = _load_cyrillic_font(20, bold=False)
+
+    clean_nick = (nickname or "Игрок")[:22]
+    draw.text((220, 62), clean_nick, font=font_nick, fill=(255, 255, 255, 255))
+    draw.text((220, 118), f"MOBILE LEGENDS  •  {season_label}", font=font_sub, fill=(165, 195, 255, 255))
+
+    # --- 3 плашки статистики внизу ---
+    stats = [
+        ("ВИНРЕЙТ (ВСЁ ВРЕМЯ)", f"{all_time_winrate:.1f}%", (110, 235, 175, 255)),
+        ("ВСЕГО ИГР", f"{all_time_games}", (130, 195, 255, 255)),
+        ("СОБРАНО КАРТ", f"{cards_count}", (255, 210, 115, 255)),
+    ]
+
+    box_y1, box_y2 = 225, 368
+    box_w = 252
+    gap = 24
+    start_x = 48
+
+    for idx, (label, value, accent) in enumerate(stats):
+        x1 = start_x + idx * (box_w + gap)
+        x2 = x1 + box_w
+        draw.rounded_rectangle(
+            [(x1, box_y1), (x2, box_y2)],
+            radius=18,
+            fill=(26, 37, 68, 235),
+            outline=(80, 115, 195, 120),
+            width=2,
+        )
+        draw.text((x1 + 22, box_y1 + 26), value, font=font_val, fill=accent)
+        draw.text((x1 + 22, box_y1 + 88), label, font=font_lbl, fill=(195, 208, 235, 255))
+
+    out = BytesIO()
+    img.convert("RGB").save(out, format="JPEG", quality=92)
+    out.seek(0)
+    return out
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 def mark_star_payment_refunded(charge_id):
@@ -3274,6 +3407,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif update.callback_query:
             await update.callback_query.answer("Произошла ошибка загрузки профиля.")
         return
+
     conn = get_db_connection()
     try:
         cursor = conn.cursor(cursor_factory=DictCursor)
@@ -3295,8 +3429,6 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             current_season_display_id = raw_display or "Не определен"
 
-
-    now = datetime.now(timezone.utc)
     now = datetime.now(timezone.utc)
     premium_until = user.get("premium_until")
     if premium_until and premium_until.tzinfo is None:
@@ -3315,7 +3447,18 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     season_wins = user.get("season_reg_success", 0)
     season_winrate = (season_wins / season_games * 100) if season_games > 0 else 0.0
 
-    total_card_count = len(user.get('cards', []))
+    # Данные за всё время (проверь названия колонок в get_moba_user, если они называются иначе)
+    all_time_games = user.get("reg_total") or user.get("total_games") or season_games
+    all_time_wins = user.get("reg_success") or user.get("total_wins") or season_wins
+    all_time_winrate = (all_time_wins / all_time_games * 100) if all_time_games > 0 else 0.0
+
+    # Количество собранных карт (из moba-профиля или из get_user_data)
+    total_card_count = len(user.get('cards') or {})
+    if total_card_count == 0:
+        username = update.effective_user.username or update.effective_user.first_name or str(user_id)
+        cards_user_data = await asyncio.to_thread(get_user_data, user_id, username)
+        total_card_count = len((cards_user_data or {}).get("cards") or {})
+
     display_id = user.get('game_id') if user.get('game_id') else "Не добавлен"
     display_server = html.escape(str(user.get('server'))) if user.get('server') else "Не указан"
 
@@ -3326,7 +3469,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"<b> <i>{current_season_display_id}</i></b>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
         f"<b>🎮 Игр в сезоне •</b> <i>{season_games}</i>\n"
-        f"<b>🎗️ Win rate •</b> <i>{season_winrate:.1f}%</i>\n"
+        f"<b>🎗 Win rate •</b> <i>{season_winrate:.1f}%</i>\n"
         f"<b>⚜️ Макс ранг •</b> <i>{max_rank}</i>\n\n"
         f"<b>✨ Очки •</b> <i>{user['points']}</i>\n"
         f"<b>💰 БО • </b><i>{user['coins']}</i>\n"
@@ -3341,67 +3484,75 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
-    # Получаем аватарку пользователя
-    photos = await update.effective_user.get_profile_photos(limit=1)
-    photo_to_send = photos.photos[0][0].file_id if photos.photos else (
-        DEFAULT_PROFILE_IMAGE if os.path.exists(DEFAULT_PROFILE_IMAGE) else None)
+    # Скачиваем аватарку пользователя в память
+    avatar_bytes = None
+    try:
+        photos = await update.effective_user.get_profile_photos(limit=1)
+        if photos.photos:
+            tg_file = await context.bot.get_file(photos.photos[0][-1].file_id)
+            buf = BytesIO()
+            await tg_file.download_to_memory(out=buf)
+            avatar_bytes = buf.getvalue()
+        elif DEFAULT_PROFILE_IMAGE and os.path.exists(DEFAULT_PROFILE_IMAGE):
+            with open(DEFAULT_PROFILE_IMAGE, "rb") as f:
+                avatar_bytes = f.read()
+    except Exception as av_err:
+        logger.warning(f"Не удалось получить аватарку для карточки профиля: {av_err}")
+
+    # Генерируем картинку карточки
+    card_buffer = await asyncio.to_thread(
+        build_profile_card_image,
+        avatar_bytes,
+        user.get("nickname", ""),
+        current_season_display_id,
+        all_time_winrate,
+        all_time_games,
+        total_card_count,
+    )
 
     # Кликнули на кнопку (CallbackQuery)
     if update.callback_query:
         query = update.callback_query
         try:
             await query.answer()
-        except:
+        except Exception:
             pass
 
-        # КЕЙС 1: В текущем сообщении есть фото — редактируем его медиа-часть
         if query.message.photo:
             try:
-                if photo_to_send:
-                    media = InputMediaPhoto(
-                        media=photo_to_send if not (isinstance(photo_to_send, str) and os.path.exists(photo_to_send)) else open(photo_to_send, 'rb'),
-                        caption=text,
-                        parse_mode=ParseMode.HTML
-                    )
-                    await query.edit_message_media(media=media, reply_markup=reply_markup)
-                else:
-                    if not await safe_delete_message(query, context):
-                        return
-                    msg = await context.bot.send_message(chat_id=query.message.chat_id, text=text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-                    NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
+                media = InputMediaPhoto(
+                    media=card_buffer,
+                    caption=text,
+                    parse_mode=ParseMode.HTML,
+                )
+                await query.edit_message_media(media=media, reply_markup=reply_markup)
             except BadRequest as e:
                 if "Message is not modified" not in str(e):
                     if not await safe_delete_message(query, context):
-                        return                    
+                        return
+                    card_buffer.seek(0)
                     msg = await context.bot.send_photo(
                         chat_id=query.message.chat_id,
-                        photo=photo_to_send if not (isinstance(photo_to_send, str) and os.path.exists(photo_to_send)) else open(photo_to_send, 'rb'),
+                        photo=card_buffer,
                         caption=text,
                         reply_markup=reply_markup,
-                        parse_mode=ParseMode.HTML
+                        parse_mode=ParseMode.HTML,
                     )
                     NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
-        
-        # КЕЙС 2: В текущем сообщении НЕТ фото (мы вернулись из текстового меню «Сумка»)
         else:
-            if photo_to_send:
-                # Удаляем текстовое сообщение и отправляем новое красивое сообщение с ФОТО
-                if not await safe_delete_message(query, context):
-                    return
-                try:
-                    msg = await context.bot.send_photo(
-                        chat_id=query.message.chat_id,
-                        photo=photo_to_send if not (isinstance(photo_to_send, str) and os.path.exists(photo_to_send)) else open(photo_to_send, 'rb'),
-                        caption=text,
-                        reply_markup=reply_markup,
-                        parse_mode=ParseMode.HTML
-                    )
-                    NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
-                except Exception as e:
-                    logger.error(f"Ошибка восстановления фото при возврате: {e}")
-                    await safe_edit_message_text(query, text, reply_markup)
-            else:
-                # Если аватарки нет вообще, просто меняем текст
+            if not await safe_delete_message(query, context):
+                return
+            try:
+                msg = await context.bot.send_photo(
+                    chat_id=query.message.chat_id,
+                    photo=card_buffer,
+                    caption=text,
+                    reply_markup=reply_markup,
+                    parse_mode=ParseMode.HTML,
+                )
+                NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
+            except Exception as e:
+                logger.error(f"Ошибка восстановления фото при возврате: {e}")
                 await safe_edit_message_text(query, text, reply_markup)
 
         NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
@@ -3409,39 +3560,21 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Написали команду /account текстом
     else:
         try:
-            if photo_to_send:
-                if isinstance(photo_to_send, str) and os.path.exists(photo_to_send):
-                    with open(photo_to_send, 'rb') as photo_file:
-                        msg = await context.bot.send_photo(
-                            chat_id=update.effective_chat.id,
-                            photo=photo_file,
-                            caption=text,
-                            reply_markup=reply_markup,
-                            parse_mode=ParseMode.HTML
-                        )
-                else:
-                    msg = await context.bot.send_photo(
-                        chat_id=update.effective_chat.id,
-                        photo=photo_to_send,
-                        caption=text,
-                        reply_markup=reply_markup,
-                        parse_mode=ParseMode.HTML
-                    )
-            else:
-                msg = await context.bot.send_message(
-                    chat_id=update.effective_chat.id,
-                    text=text,
-                    reply_markup=reply_markup,
-                    parse_mode=ParseMode.HTML
-                )
+            msg = await context.bot.send_photo(
+                chat_id=update.effective_chat.id,
+                photo=card_buffer,
+                caption=text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+            )
             NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
         except Exception as e:
-            logger.error(f"Ошибка при отправке текстового профиля: {e}")
+            logger.error(f"Ошибка при отправке профиля: {e}")
             msg = await context.bot.send_message(
                 chat_id=update.effective_chat.id,
                 text=text,
                 reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
             )
             NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
             
