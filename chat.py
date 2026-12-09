@@ -5100,8 +5100,8 @@ async def handle_bag(update: Update, context: ContextTypes.DEFAULT_TYPE):
         msg_text = "<b>👝 Сумка</b>" + "".join(items)
 
     keyboard_rows = [
-        [InlineKeyboardButton("< Назад",callback_data="back_to_moba_profile", )],
-         [InlineKeyboardButton("🛍 Магазин",callback_data="back_to_shop",),]]
+        [InlineKeyboardButton("🛍 Магазин",callback_data="back_to_shop",)],
+        [InlineKeyboardButton("< Назад",callback_data="back_to_moba_profile", )]]
 
     rich_html = msg_text + inline_rows_to_rich_html(keyboard_rows)
 
