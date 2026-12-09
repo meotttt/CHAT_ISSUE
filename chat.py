@@ -4594,26 +4594,6 @@ async def edit_rich_message(
             logger.error("Ошибка editMessageText (rich_message): %s", data)
         return None
     return data.get("result")
-def _build_loveis_rich_html(
-    total_owned_cards: int,
-    num_photos: int,
-    spins: int,
-    crystals: int,
-    keyboard_rows: list[list[InlineKeyboardButton]],
-) -> str:
-    buttons_html = inline_rows_to_rich_html(keyboard_rows)
-
-    return (
-        f"<b>📙 Блокнот вкладышей love is</b>"
-        f"<table>"
-        f"<tr>"
-        f"<th>🃏 Вкладыши • {total_owned_cards}</th>"
-        f"<th>🧧 Жетоны • {spins}</th>"
-        f"<th>🧩 Фрагменты • {crystals}</th>"
-        f"</tr>"
-        f"</table>"
-        f"{buttons_html}"
-    )
 
 def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     booster_count = user.get('bought_booster_today', 0)
@@ -5328,60 +5308,6 @@ async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TY
         parse_mode=ParseMode.HTML,
     )
     NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
-
-
-@check_menu_owner
-async def handle_cards_col_loveis(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Открывает меню коллекции Love is... с кнопками внутри rich_message."""
-    query = update.callback_query
-    user_id = update.effective_user.id
-    chat_id = update.effective_chat.id
-    username = update.effective_user.username or update.effective_user.first_name or str(user_id)
-
-    await query.answer()
-    if is_recent_callback(user_id, query.data or "cards_col_loveis"):
-        return
-
-    user_data = await asyncio.to_thread(get_user_data, user_id, username)
-    total_owned_cards = len((user_data or {}).get("cards", {}))
-    spins = (user_data or {}).get("spins", 0)
-    crystals = (user_data or {}).get("crystals", 0)
-
-    keyboard_rows = [
-        [InlineKeyboardButton(f"❤️‍🔥 Мои вкладыши {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
-        [
-            InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
-            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
-        ],
-        [
-            InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards"),
-            InlineKeyboardButton("< Назад в профиль", callback_data="back_to_moba_profile"),
-        ],
-    ]
-
-    rich_html = _build_loveis_rich_html(
-        total_owned_cards=total_owned_cards,
-        num_photos=NUM_PHOTOS,
-        spins=spins,
-        crystals=crystals,
-        keyboard_rows=keyboard_rows,
-    )
-
-    try:
-        await query.message.delete()
-    except Exception:
-        pass
-
-    sent = await send_rich_message(
-        bot_token=context.bot.token,
-        chat_id=chat_id,
-        html_content=rich_html,
-    )
-
-    if sent and "message_id" in sent:
-        NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
-
-
 
 def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
     name = card_row.get('card_name') or CARDS.get(card_row.get('card_id'), {}).get('name', 'Карта')
@@ -6870,27 +6796,31 @@ def update_user_data(user_id, new_data: dict):
 async def show_love_is_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
-    message_id = update.effective_message.message_id
 
     is_command = bool(update.message)
     query = update.callback_query
 
     if query:
         await query.answer()
+        if is_recent_callback(user_id, query.data or "cards_col_loveis"):
+            return
 
     username = update.effective_user.username or update.effective_user.first_name or str(user_id)
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
-    total_owned_cards = len(user_data.get("cards", {}))
-    # first_card_iso = user_data.get("first_card_date") # Эта переменная не используется
+    total_owned_cards = len((user_data or {}).get("cards", {}))
 
     keyboard = [
         [InlineKeyboardButton(f"❤️‍🔥 Мои карты {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
-        [InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
-         InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins")],
-        [InlineKeyboardButton("< Назад в профиль", callback_data="back_to_moba_profile")]
-        # Добавим кнопку назад для удобства
+        [
+            InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
+            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
+        ],
+        [
+            InlineKeyboardButton("Все коллекции", callback_data="moba_my_cards")
+        ],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
+
 
     message_text = (
         f"─────── ⋆⋅☆⋅⋆ ───────\n"
@@ -7813,7 +7743,7 @@ def main():
     application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
-    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern="^cards_col_loveis$"))
+    application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^cards_col_loveis$"))
 
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
