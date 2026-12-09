@@ -5248,7 +5248,10 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
     query = update.callback_query
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
-    username = update.effective_user.username or update.effective_user.first_name or str(user_id)
+    username = (
+        update.effective_user.username
+        or update.effective_user.first_name
+        or str(user_id))
 
     if query:
         await query.answer()
@@ -5263,66 +5266,59 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
     moba_count = len(moba_cards)
     love_count = len(love_cards)
 
-    # «Избранное» всегда идёт самой первой строкой
-    keyboard_layout = [
-        [InlineKeyboardButton(f"❤️ Избранное ({fav_count})", callback_data="cards_favorites_0")]
-    ]
+    keyboard_layout = [[InlineKeyboardButton(
+                f"❤️ Избранное ({fav_count})",
+                callback_data="cards_favorites_0",
+                api_kwargs={"style": "danger"},)]]
 
     if moba_count > 0:
-        keyboard_layout.append([
-            InlineKeyboardButton(f"⚔️ Mobile Legends ({moba_count}/269)", callback_data="cards_col_moba")
-        ])
+        keyboard_layout.append([InlineKeyboardButton(f"⚔️ Mobile Legends ({moba_count}/269)",
+                callback_data="cards_col_moba",)])
+
     if love_count > 0:
-        keyboard_layout.append([
-            InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis")
-        ])
+        keyboard_layout.append([InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})",
+                callback_data="cards_col_loveis", ) ])
 
     if moba_count == 0 and love_count == 0:
-        msg_text = (
-            "🃏 <b>У тебя пока нет карт</b>\n"
-            "<blockquote>Получи карту командой «моба» или «лав иска»</blockquote>"
-        )
+        msg_text = ("🃏 <b>У тебя пока нет карт</b>"
+            "<blockquote>Получи карту командой «моба» или «лав иска»</blockquote>"        )
     else:
-        msg_text = (
-            "🗂 <b>Ваши коллекции</b>\n"
-            "<blockquote>Выберите коллекцию, чтобы посмотреть карты</blockquote>"
-        )
-
-    keyboard_layout.append([
-        InlineKeyboardButton("4534253ц Назад в профиль", callback_data="back_to_moba_profile")
-    ])
-    keyboard = InlineKeyboardMarkup(keyboard_layout)
-
-    msg = None
+        msg_text = ("🗂 <b>Ваши коллекции</b>"
+            "<blockquote>Выберите коллекцию, чтобы посмотреть карты</blockquote>"        )
+    rich_html = msg_text + inline_rows_to_rich_html(keyboard_layout)
     if query:
-        if query.message.photo:
-            try:
-                await query.message.delete()
-            except Exception:
-                pass
-            msg = await context.bot.send_message(
-                chat_id=chat_id,
-                text=msg_text,
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await query.edit_message_text(
-                text=msg_text,
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML,
-            )
-            msg = query.message
-    else:
-        msg = await context.bot.send_message(
-            chat_id=chat_id,
-            text=msg_text,
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
-        )
+        if not query.message:
+            logger.warning("handle_moba_my_cards: сообщение кнопки недоступно")
+            return
 
-    if msg:
-        NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
+        if query.message.photo:
+            sent = await send_rich_message(
+                bot_token=context.bot.token,
+                chat_id=chat_id,
+                html_content=rich_html,)
+
+            if sent and sent.get("message_id"):
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+                try:
+                    await query.message.delete()
+                except Exception:
+                    logger.exception("Не удалось удалить старое сообщение с фото")
+        else:
+            result = await edit_rich_message(
+                bot_token=context.bot.token,
+                chat_id=chat_id,
+                message_id=query.message.message_id,
+                html_content=rich_html,)
+
+            if result is not None:
+                NOTEBOOK_MENU_OWNERSHIP[chat_id, query.message.message_id)] = user_id
+    else:
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            html_content=rich_html,)
+        if sent and sent.get("message_id"):
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
 
 @check_menu_owner
 async def toggle_favorite_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
