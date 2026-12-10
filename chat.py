@@ -19,7 +19,7 @@ from telegram.constants import ChatAction, ParseMode
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict, OrderedDict
 from typing import Optional, Tuple, List, Dict
-from telegram.helpers import mention_html2
+from telegram.helpers import mention_html
 from psycopg2.extras import DictCursor
 from telegram.error import BadRequest
 from functools import wraps, partial
