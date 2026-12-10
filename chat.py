@@ -7969,23 +7969,96 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
             except Exception as new_send_e:
                 logger.error(f"Failed to send new photo: {new_send_e}")
 
-    elif data == "buy_spins":
-        user_data = await asyncio.to_thread(get_user_data, current_user_id, current_user_username)
-        keyboard = [
-            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩] ",
-                                  callback_data="exchange_crystals_for_spin")],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_main_collection")], ]
-        reply_markup = InlineKeyboardMarkup(keyboard)
-        message_text_for_buy_spins = (
-            f"<b>🧧 Обмен на жетоны</b>\n"
-            f"<blockquote>В наличии {user_data['crystals']} 🧩 фрагмента</blockquote>",parse_mode=ParseMode.HTML )
-        try:
-            await query.edit_message_media(
-                media=InputMediaPhoto(media=open(NOTEBOOK_MENU_IMAGE_PATH, "rb"),
-                                      caption=message_text_for_buy_spins),
-                reply_markup=reply_markup)
-        except Exception as e:
-            logger.warning(f"Failed to buy_spins: {e}")
+       elif data == "buy_spins":
+        user_data = await asyncio.to_thread(
+            get_user_data,
+            current_user_id,
+            current_user_username,
+        )
+
+        if not user_data:
+            await query.answer(
+                "Не удалось загрузить данные профиля.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer()
+
+        crystals = user_data.get("crystals", 0) or 0
+        spins = user_data.get("spins", 0) or 0
+
+        message_text = (
+            "<b>🧧 Обмен на жетоны</b>"
+            f"<blockquote>В наличии: {crystals} 🧩 фрагментов\n"
+            f"Ваши жетоны: {spins} 🧧</blockquote>"
+        )
+
+        keyboard_rows = [
+            [
+                InlineKeyboardButton(
+                    f"🧧 1 жетон [{SPIN_COST} 🧩]",
+                    callback_data="exchange_crystals_for_spin",
+                ),
+                InlineKeyboardButton(
+                    f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",
+                    callback_data="exchange_crystals_for_5_spins",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "< Назад",
+                    callback_data="back_to_main_collection",
+                )
+            ],
+        ]
+
+        rich_html = message_text + inline_rows_to_rich_html(keyboard_rows)
+        chat_id = query.message.chat_id
+        message_id = query.message.message_id
+
+        if query.message.photo:
+            # Обычное фото нельзя заменить Rich-сообщением через
+            # editMessageText, поэтому сначала отправляем новое меню.
+            try:
+                sent = await send_rich_message(
+                    bot_token=context.bot.token,
+                    chat_id=chat_id,
+                    html_content=rich_html,
+                )
+            except Exception:
+                logger.exception("Не удалось отправить меню обмена жетонов")
+                return
+
+            if sent and sent.get("message_id"):
+                NOTEBOOK_MENU_OWNERSHIP[
+                    (chat_id, sent["message_id"])
+                ] = current_user_id
+
+                try:
+                    await query.message.delete()
+                except Exception:
+                    logger.exception(
+                        "Не удалось удалить старое сообщение меню жетонов"
+                    )
+        else:
+            # Текстовое или Rich-сообщение редактируем на месте.
+            try:
+                result = await edit_rich_message(
+                    bot_token=context.bot.token,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    html_content=rich_html,
+                )
+            except Exception:
+                logger.exception("Не удалось обновить меню обмена жетонов")
+                return
+
+            if result is not None and result is not False:
+                NOTEBOOK_MENU_OWNERSHIP[
+                    (chat_id, message_id)
+                ] = current_user_id
+
 
     elif data in ("exchange_crystals_for_spin", "exchange_crystals_for_5_spins"):
         user_data = await asyncio.to_thread(
