@@ -574,10 +574,11 @@ def build_loveis_card_image(
         )
 
     columns = [
-        (f"{cards_count}/{total_cards}", "карты", c_x1, div1_x),
-        (str(spins), "жетоны", div1_x, div2_x),
-        (str(crystals), "фрагменты", div2_x, c_x2),
+        (f"🔖 {cards_count}/{total_cards}", "карты", c_x1, div1_x),
+        (f"🧧 {spins}", "жетоны", div1_x, div2_x),
+        (f"🧩 {crystals}", "фрагменты", div2_x, c_x2),
     ]
+
 
     label_font = _get_font(36, bold=True)
 
