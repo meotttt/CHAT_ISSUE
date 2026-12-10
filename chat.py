@@ -7969,7 +7969,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
             except Exception as new_send_e:
                 logger.error(f"Failed to send new photo: {new_send_e}")
 
-       elif data == "buy_spins":
+    elif data == "buy_spins":
         user_data = await asyncio.to_thread(
             get_user_data,
             current_user_id,
