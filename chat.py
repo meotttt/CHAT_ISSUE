@@ -1116,13 +1116,13 @@ SHOP_PROTECT_WEEKLY_LIMIT = 5  # недельный лимит защиты (в 
 LAV_ISKA_REGEX = re.compile(r"^(лав иска)$", re.IGNORECASE)
 MY_COLLECTION_REGEX = re.compile(r"^(блокнот)$", re.IGNORECASE)
 
-ACHIEVEMENTS = [{"id": "ach_10", "name": "1. «Новичок»\nСобрал 10 уникальных карточек", "threshold": 10,
+ACHIEVEMENTS = [{"id": "ach_10", "name": "1. «Новичок в любви»\nСобрал 10 уникальных карточек", "threshold": 10,
                  "reward": {"type": "spins", "amount": 5}},
-                {"id": "ach_25", "name": "2. «Любитель»\nСобрал 25 уникальных карточек", "threshold": 25,
+                {"id": "ach_25", "name": "2. «Знающший о любви»\nСобрал 25 уникальных карточек", "threshold": 25,
                  "reward": {"type": "spins", "amount": 5}},
-                {"id": "ach_50", "name": "3. «Мастер»\nСобрал 50 уникальных карточек", "threshold": 50,
+                {"id": "ach_50", "name": "3. «Мастер в любви»\nСобрал 50 уникальных карточек", "threshold": 50,
                  "reward": {"type": "spins", "amount": 10}},
-                {"id": "ach_all", "name": "4. «Гуру»\nСобрал 74 уникальных карточек", "threshold": NUM_PHOTOS,
+                {"id": "ach_all", "name": "4. «Гуру в любви»\nСобрал 74 уникальных карточек", "threshold": NUM_PHOTOS,
                  "reward": {"type": "crystals", "amount": 1000}}, ]
 
 DIAMONDS_REWARD_BASE = {
