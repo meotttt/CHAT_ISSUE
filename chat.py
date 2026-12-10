@@ -19,7 +19,7 @@ from telegram.constants import ChatAction, ParseMode
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict, OrderedDict
 from typing import Optional, Tuple, List, Dict
-from telegram.helpers import mention_html
+from telegram.helpers import mention_html2
 from psycopg2.extras import DictCursor
 from telegram.error import BadRequest
 from functools import wraps, partial
@@ -7972,13 +7972,13 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
     elif data == "buy_spins":
         user_data = await asyncio.to_thread(get_user_data, current_user_id, current_user_username)
         keyboard = [
-            [InlineKeyboardButton(f"Обменять {SPIN_COST} 🧩 на жетон",
+            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩] ",
                                   callback_data="exchange_crystals_for_spin")],
-            [InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")], ]
+            [InlineKeyboardButton("< Назад", callback_data="back_to_main_collection")], ]
         reply_markup = InlineKeyboardMarkup(keyboard)
         message_text_for_buy_spins = (
-            f"🧧 Стоимость: {SPIN_COST} 🧩\n\n"
-            f"У вас  {user_data['crystals']} 🧩 фрагментов.")
+            f"<b>🧧 Обмен на жетоны</b>\n"
+            f"<blockquote>В наличии {user_data['crystals']} 🧩 фрагмента</blockquote>")
         try:
             await query.edit_message_media(
                 media=InputMediaPhoto(media=open(NOTEBOOK_MENU_IMAGE_PATH, "rb"),
@@ -7987,30 +7987,88 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         except Exception as e:
             logger.warning(f"Failed to buy_spins: {e}")
 
-    elif data == "exchange_crystals_for_spin":
-        user_data = await asyncio.to_thread(get_user_data, current_user_id, current_user_username)
-        if user_data["crystals"] >= SPIN_COST:
-            user_data["crystals"] -= SPIN_COST
-            user_data["spins"] += 1
-            await asyncio.to_thread(update_user_data, current_user_id, user_data)
+    elif data in ("exchange_crystals_for_spin", "exchange_crystals_for_5_spins"):
+        user_data = await asyncio.to_thread(
+            get_user_data, current_user_id, current_user_username
+        )
 
-            keyboard = [
-                [InlineKeyboardButton(f"Обменять {SPIN_COST} 🧩 на жетон",
-                                      callback_data="exchange_crystals_for_spin")],
-                [InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")],]
-            reply_markup = InlineKeyboardMarkup(keyboard)
-            message_text_success = (
-                f"🧧 Вы успешно купили жетон! Теперь у вас {user_data['spins']} жетонов и {user_data['crystals']} фрагментов!"
+        if not user_data:
+            await query.answer("Не удалось загрузить данные профиля.", show_alert=True)
+            return
+
+        spins_to_buy = 5 if data == "exchange_crystals_for_5_spins" else 1
+        total_cost = SPIN_COST * spins_to_buy
+        current_crystals = user_data.get("crystals", 0)
+
+        # 1. Если фрагментов не хватает — показываем всплывающее окно и НЕ меняем сообщение
+        if current_crystals < total_cost:
+            await query.answer(
+                f"❌ Недостаточно фрагментов!\n"
+                f"Нужно: {total_cost} 🧩 (у вас: {current_crystals} 🧩)",
+                show_alert=True,
             )
-            try:
-                await query.edit_message_media(
-                    media=InputMediaPhoto(media=open(NOTEBOOK_MENU_IMAGE_PATH, "rb"), caption=message_text_success),
-                    reply_markup=reply_markup
+            return
+
+        # 2. Если всего хватает — списываем фрагменты и начисляем жетоны
+        user_data["crystals"] -= total_cost
+        user_data["spins"] = user_data.get("spins", 0) + spins_to_buy
+        await asyncio.to_thread(update_user_data, current_user_id, user_data)
+
+        # 3. Кнопки покупки 1, 5 жетонов и кнопка Назад
+        cost_5 = SPIN_COST * 5
+        keyboard_rows = [
+            [
+                InlineKeyboardButton(
+                    f"🧧 1 жетон [{SPIN_COST} 🧩]",
+                    callback_data="exchange_crystals_for_spin",
+                ),
+                InlineKeyboardButton(
+                    f"🧧 5 жетонов [{cost_5} 🧩]",
+                    callback_data="exchange_crystals_for_5_spins",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "< Назад",
+                    callback_data="back_to_main_collection",
                 )
-            except Exception as e:
-                logger.error(f"Exchange success error: {e}")
+            ],
+        ]
+
+        spins_word = "жетон" if spins_to_buy == 1 else "жетонов"
+        message_text_success = (
+            f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b>\n"
+            f"<blockquote>Теперь у вас {user_data['spins']} жетонов и {user_data['crystals']} фрагментов!</blockquote>"
+        )
+
+        rich_html = message_text_success + inline_rows_to_rich_html(keyboard_rows)
+        chat_id = query.message.chat_id
+        message_id = query.message.message_id
+
+        # 4. Обновление сообщения (Rich-кнопки внутри пузыря)
+        if query.message.photo:
+            sent = await send_rich_message(
+                bot_token=context.bot.token,
+                chat_id=chat_id,
+                html_content=rich_html,
+            )
+            if sent and sent.get("message_id"):
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = current_user_id
+                try:
+                    await query.message.delete()
+                except Exception:
+                    pass
         else:
-            await query.answer("Недостаточно фрагментов для покупки жетона!", show_alert=True)
+            result = await edit_rich_message(
+                bot_token=context.bot.token,
+                chat_id=chat_id,
+                message_id=message_id,
+                html_content=rich_html,
+            )
+            if result is not None and result is not False:
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = current_user_id
+
+        await query.answer(f"✅ Куплено жетонов: {spins_to_buy}!", show_alert=False)
 
     elif data == 'send_papa':
         try:
