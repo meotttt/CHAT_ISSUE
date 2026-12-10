@@ -7978,7 +7978,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         reply_markup = InlineKeyboardMarkup(keyboard)
         message_text_for_buy_spins = (
             f"<b>🧧 Обмен на жетоны</b>\n"
-            f"<blockquote>В наличии {user_data['crystals']} 🧩 фрагмента</blockquote>")
+            f"<blockquote>В наличии {user_data['crystals']} 🧩 фрагмента</blockquote>",parse_mode=ParseMode.HTML )
         try:
             await query.edit_message_media(
                 media=InputMediaPhoto(media=open(NOTEBOOK_MENU_IMAGE_PATH, "rb"),
