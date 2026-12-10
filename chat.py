@@ -389,7 +389,229 @@ def build_profile_card_image(
     out.seek(0)
     return out
 
+def build_loveis_card_image(
+    avatar_bytes: bytes | None,
+    nickname: str,
+    uid_str: str,
+    title: str,
+    cards_count: int,
+    total_cards: int,
+    spins: int,
+    crystals: int,
+) -> BytesIO:
+    """Создаёт карточку блокнота Love is размером 1280×720."""
+    width, height = 1280, 720
 
+    # Фон находится в папке assets рядом с chat.py.
+    bg_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "assets",
+        "loveis_bg.jpg",
+    )
+
+    try:
+        with Image.open(bg_path) as background:
+            base = ImageOps.fit(
+                background.convert("RGBA"),
+                (width, height),
+                centering=(0.5, 0.5),
+            )
+
+        # Немного затемняем фон, чтобы текст был заметнее.
+        darken = Image.new("RGBA", (width, height), (0, 0, 0, 70))
+        base = Image.alpha_composite(base, darken)
+
+    except FileNotFoundError:
+        # Временный фон, пока ты не загрузила картинку.
+        base = Image.new("RGBA", (width, height), (48, 22, 45, 255))
+
+    except Exception:
+        logger.exception("Не удалось загрузить фон Love is: %s", bg_path)
+        base = Image.new("RGBA", (width, height), (48, 22, 45, 255))
+
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    # Подбираем размер текста, чтобы он помещался по ширине.
+    def fit_text(text, max_width, start_size, min_size=18):
+        text = str(text)
+
+        for size in range(start_size, min_size - 1, -2):
+            font = _get_font(size, bold=True)
+            if draw.textlength(text, font=font) <= max_width:
+                return text, font
+
+        font = _get_font(min_size, bold=True)
+
+        while text and draw.textlength(text + "…", font=font) > max_width:
+            text = text[:-1]
+
+        return (text + "…" if text else "…"), font
+
+    def centered_text(text, center_x, y, font, fill):
+        text_width = draw.textlength(text, font=font)
+        draw.text(
+            (center_x - text_width / 2, y),
+            text,
+            font=font,
+            fill=fill,
+        )
+
+    # Аватар.
+    av_d = 260
+    av_x, av_y = 90, 80
+
+    if avatar_bytes:
+        try:
+            with Image.open(BytesIO(avatar_bytes)) as avatar_image:
+                avatar = avatar_image.convert("RGBA")
+        except Exception:
+            avatar = Image.new("RGBA", (av_d, av_d), (90, 55, 80, 255))
+    else:
+        avatar = Image.new("RGBA", (av_d, av_d), (90, 55, 80, 255))
+
+    avatar = ImageOps.fit(avatar, (av_d, av_d))
+
+    mask = Image.new("L", (av_d, av_d), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, av_d - 1, av_d - 1), fill=255)
+
+    base.paste(avatar, (av_x, av_y), mask)
+
+    # Розовые кольца и светлая обводка.
+    for offset, alpha in [(16, 30), (10, 50), (5, 80)]:
+        draw.ellipse(
+            [
+                av_x - offset,
+                av_y - offset,
+                av_x + av_d + offset,
+                av_y + av_d + offset,
+            ],
+            outline=(255, 160, 225, alpha),
+            width=3,
+        )
+
+    draw.ellipse(
+        [av_x, av_y, av_x + av_d, av_y + av_d],
+        outline=(255, 230, 250, 245),
+        width=4,
+    )
+
+    # Ник справа от аватара.
+    nick_x = 410
+    nick_text, nick_font = fit_text(
+        (nickname or "Игрок").strip(),
+        max_width=790,
+        start_size=72,
+        min_size=30,
+    )
+    draw.text(
+        (nick_x, 115),
+        nick_text,
+        font=nick_font,
+        fill=(255, 255, 255, 255),
+    )
+
+    # Плашка UID.
+    uid_text, uid_font = fit_text(
+        f"UID {uid_str}",
+        max_width=700,
+        start_size=32,
+        min_size=20,
+    )
+    uid_width = draw.textlength(uid_text, font=uid_font)
+    badge_y = 215
+
+    draw.rounded_rectangle(
+        [nick_x, badge_y, nick_x + uid_width + 48, badge_y + 56],
+        radius=28,
+        fill=(255, 210, 245, 45),
+        outline=(255, 200, 240, 150),
+        width=2,
+    )
+    draw.text(
+        (nick_x + 24, badge_y + 10),
+        uid_text,
+        font=uid_font,
+        fill=(255, 255, 255, 245),
+    )
+
+    # Звание под аватаркой.
+    title_text, title_font = fit_text(
+        title or "Без звания",
+        max_width=360,
+        start_size=30,
+        min_size=18,
+    )
+    centered_text(
+        title_text,
+        av_x + av_d / 2,
+        355,
+        title_font,
+        (255, 205, 235, 255),
+    )
+
+    # Нижняя плашка.
+    c_x1, c_y1 = 60, 420
+    c_x2, c_y2 = width - 60, 650
+
+    draw.rounded_rectangle(
+        [c_x1, c_y1, c_x2, c_y2],
+        radius=36,
+        fill=(255, 220, 245, 42),
+        outline=(255, 205, 240, 100),
+        width=2,
+    )
+
+    col_width = (c_x2 - c_x1) / 3
+    div1_x = c_x1 + col_width
+    div2_x = c_x1 + col_width * 2
+
+    for x in (div1_x, div2_x):
+        draw.line(
+            [(x, c_y1 + 35), (x, c_y2 - 35)],
+            fill=(255, 230, 250, 120),
+            width=2,
+        )
+
+    columns = [
+        (f"{cards_count}/{total_cards}", "карты", c_x1, div1_x),
+        (str(spins), "жетоны", div1_x, div2_x),
+        (str(crystals), "фрагменты", div2_x, c_x2),
+    ]
+
+    label_font = _get_font(36, bold=True)
+
+    for value, label, left_x, right_x in columns:
+        center_x = (left_x + right_x) / 2
+
+        value_text, value_font = fit_text(
+            value,
+            max_width=col_width - 35,
+            start_size=72,
+            min_size=24,
+        )
+
+        centered_text(
+            value_text,
+            center_x,
+            c_y1 + 40,
+            value_font,
+            (255, 255, 255, 255),
+        )
+        centered_text(
+            label,
+            center_x,
+            c_y1 + 130,
+            label_font,
+            (255, 245, 252, 235),
+        )
+
+    final_image = Image.alpha_composite(base, overlay).convert("RGB")
+
+    output = BytesIO()
+    final_image.save(output, format="JPEG", quality=95)
+    output.seek(0)
+    return output
 
 def mark_star_payment_refunded(charge_id):
     conn = get_db_connection()
@@ -7371,204 +7593,294 @@ async def handle_cards_col_loveis(
             show_alert=True,
         )
 
-async def show_love_is_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    chat_id = update.effective_chat.id
+async def _open_love_is_menu(update_or_query, context):
+    """Открывает блокнот с персональной карточкой Love is."""
 
-    is_command = bool(update.message)
-    query = update.callback_query
+    # Поддерживаем оба варианта вызова:
+    # show_love_is_menu(update, context)
+    # edit_to_love_is_menu(query, context)
+    if isinstance(update_or_query, Update):
+        update = update_or_query
+        query = update.callback_query
+        tg_user = update.effective_user
+        chat = update.effective_chat
+        command_message = update.message
+    else:
+        update = None
+        query = update_or_query
+        tg_user = query.from_user
+        chat = query.message.chat if query.message else None
+        command_message = None
+
+    if not tg_user or not chat:
+        logger.warning("_open_love_is_menu: не найден пользователь или чат")
+        return
+
+    user_id = tg_user.id
+    chat_id = chat.id
+    username = tg_user.username or tg_user.first_name or str(user_id)
 
     if query:
-        await query.answer()
-        if is_recent_callback(user_id, query.data or "cards_col_loveis"):
+        if not query.message:
             return
 
-    username = update.effective_user.username or update.effective_user.first_name or str(user_id)
-    user_data = await asyncio.to_thread(get_user_data, user_id, username)
-    total_owned_cards = len((user_data or {}).get("cards", {}))
+        # Проверяем владельца, если он известен.
+        old_key = (chat_id, query.message.message_id)
+        owner_id = NOTEBOOK_MENU_OWNERSHIP.get(old_key)
 
-    keyboard = [
-        [InlineKeyboardButton(f"❤️‍🔥 Мои карты {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
-        [
-            InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
-            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
-        ],
-        [
-            InlineKeyboardButton("Все коллекции", callback_data="moba_my_cards")
-        ],
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
+        if owner_id is not None and owner_id != user_id:
+            await query.answer(
+                "Это меню другого игрока.",
+                show_alert=True,
+            )
+            return
 
-
-    message_text = (
-        f"─────── ⋆⋅☆⋅⋆ ───────\n"
-        f"<b>КОЛЛЕКЦИЯ «❤️‍🔥 LOVE IS…»</b>\n"  # Сделаем заголовок жирным
-        f"➖➖➖➖➖➖➖➖➖➖\n"
-        f"🃏 Карты: {total_owned_cards}\n"
-        f"🧧 Жетоны: {user_data.get('spins', 0)}\n"
-        f"🧩 Фрагменты: {user_data.get('crystals', 0)}\n"
-        f"─────── ⋆⋅☆⋅⋆ ───────\n"
-    )
+        try:
+            await query.answer()
+        except BadRequest:
+            # Например, если на callback уже ответил другой обработчик.
+            logger.warning("_open_love_is_menu: не удалось ответить на callback")
 
     try:
-        if is_command or not query.message.photo:  # Проверяем, есть ли уже фото в сообщении для редактирования
-            await context.bot.send_photo(
+        # Данные блокнота и профиля Mobile Legends.
+        love_user = await asyncio.to_thread(
+            get_user_data,
+            user_id,
+            username,
+        )
+        moba_user = await asyncio.to_thread(get_moba_user, user_id)
+
+        if love_user is None:
+            logger.error(
+                "_open_love_is_menu: не удалось загрузить данные Love is для %s",
+                user_id,
+            )
+            await context.bot.send_message(
                 chat_id=chat_id,
-                photo=open(COLLECTION_MENU_IMAGE_PATH, "rb"),
+                text="Не удалось загрузить блокнот. Попробуй ещё раз.",
+            )
+            return
+
+        moba_user = moba_user or {}
+
+        cards_count = len(love_user.get("cards") or {})
+        spins = love_user.get("spins", 0) or 0
+        crystals = love_user.get("crystals", 0) or 0
+
+        # Игровой ник; если его нет — имя пользователя Telegram.
+        nickname = str(moba_user.get("nickname") or "").strip()
+        if not nickname:
+            nickname = (
+                f"@{tg_user.username}"
+                if tg_user.username
+                else tg_user.first_name or str(user_id)
+            )
+
+        # Внутренний ID бота, а не Telegram ID.
+        bot_uid = moba_user.get("bot_user_id")
+        if bot_uid is not None and str(bot_uid).strip():
+            uid_str = str(bot_uid).strip().zfill(4)
+        else:
+            uid_str = "Не указан"
+
+        # Выбираем достижение с самым высоким порогом
+        # среди уже полученных пользователем.
+        achieved_ids = set(love_user.get("achievements") or [])
+        received = [
+            achievement
+            for achievement in ACHIEVEMENTS
+            if achievement["id"] in achieved_ids
+        ]
+
+        title = "Без звания"
+
+        if received:
+            best = max(
+                received,
+                key=lambda achievement: achievement.get("threshold", 0),
+            )
+
+            # Из строки вроде:
+            # 3. «Мастер в любви»\nСобрал 50 уникальных карточек
+            # берём только текст между кавычками.
+            name = best.get("name", "")
+            match = re.search(r"«([^»]+)»", name)
+
+            if match:
+                title = match.group(1)
+            elif name:
+                title = name.split("\n", 1)[0]
+
+        # Получаем аватарку Telegram.
+        avatar_bytes = None
+
+        try:
+            photos = await tg_user.get_profile_photos(limit=1)
+
+            if photos.photos:
+                file_id = photos.photos[0][-1].file_id
+                tg_file = await context.bot.get_file(file_id)
+
+                avatar_buffer = BytesIO()
+                await tg_file.download_to_memory(out=avatar_buffer)
+                avatar_bytes = avatar_buffer.getvalue()
+
+        except Exception:
+            logger.exception(
+                "_open_love_is_menu: не удалось загрузить аватар пользователя %s",
+                user_id,
+            )
+
+        # Если Telegram-фото нет, пробуем заглушку профиля.
+        if not avatar_bytes:
+            default_image = globals().get("DEFAULT_PROFILE_IMAGE")
+            if default_image and os.path.isfile(default_image):
+                try:
+                    with open(default_image, "rb") as image_file:
+                        avatar_bytes = image_file.read()
+                except OSError:
+                    logger.exception(
+                        "_open_love_is_menu: не удалось прочитать заглушку аватара"
+                    )
+
+        # Генерируем изображение в отдельном потоке.
+        card_buffer = await asyncio.to_thread(
+            build_loveis_card_image,
+            avatar_bytes=avatar_bytes,
+            nickname=nickname,
+            uid_str=uid_str,
+            title=title,
+            cards_count=cards_count,
+            total_cards=NUM_PHOTOS,
+            spins=spins,
+            crystals=crystals,
+        )
+        card_buffer.name = "loveis_card.jpg"
+
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    f"❤️‍🔥 Мои карты {cards_count}/{NUM_PHOTOS}",
+                    callback_data="show_collection",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "🌙 Достижения",
+                    callback_data="show_achievements",
+                ),
+                InlineKeyboardButton(
+                    "🧧 Жетоны",
+                    callback_data="buy_spins",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "Все коллекции",
+                    callback_data="moba_my_cards",
+                )
+            ],
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+
+        message_text = (
+            "─────── ⋆⋅☆⋅⋆ ───────\n"
+            "<b>КОЛЛЕКЦИЯ «❤️‍🔥 LOVE IS…»</b>\n"
+            "➖➖➖➖➖➖➖➖➖➖\n"
+            f"🃏 Карты: {cards_count}\n"
+            f"🧧 Жетоны: {spins}\n"
+            f"🧩 Фрагменты: {crystals}\n"
+            "─────── ⋆⋅☆⋅⋆ ───────"
+        )
+
+        try:
+            # Если открыто обычное фото — меняем его на карточку.
+            if query and query.message.photo:
+                try:
+                    await query.edit_message_media(
+                        media=InputMediaPhoto(
+                            media=card_buffer,
+                            caption=message_text,
+                            parse_mode=ParseMode.HTML,
+                        ),
+                        reply_markup=reply_markup,
+                    )
+
+                    NOTEBOOK_MENU_OWNERSHIP[
+                        (chat_id, query.message.message_id)
+                    ] = user_id
+                    return
+
+                except BadRequest as exc:
+                    if "message is not modified" in str(exc).lower():
+                        return
+
+                    logger.warning(
+                        "_open_love_is_menu: не удалось заменить фото: %s",
+                        exc,
+                    )
+                    card_buffer.seek(0)
+
+            # Для команды или перехода из текста/Rich отправляем фото.
+            # Старое меню удаляем только после успешной отправки.
+            msg = await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=card_buffer,
                 caption=message_text,
                 reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
             )
-            if is_command and update.effective_message.text == "блокнот":  # Проверяем, что это была именно команда "блокнот"
+
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
+
+            if query:
                 try:
-                    await update.effective_message.delete()
-                except Exception as del_e:
-                    logger.warning(f"Не удалось удалить команду 'блокнот': {del_e}")
-        else:
-            await query.edit_message_media(
-                media=InputMediaPhoto(media=open(COLLECTION_MENU_IMAGE_PATH, "rb"), caption=message_text,
-                                      parse_mode=ParseMode.HTML),
-                reply_markup=reply_markup
-            )
-    except BadRequest as e:
-        logger.warning(
-            f"show_love_is_menu: edit/send photo failed (likely no photo in original msg or new msg attempt): {e}. Sending text.",
-            exc_info=True)
-        if is_command:  # Если это команда, отправляем новое текстовое сообщение
-            await context.bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup,
-                                           parse_mode=ParseMode.HTML)
-            if update.effective_message.text == "блокнот":
-                try:
-                    await update.effective_message.delete()  # Удаляем команду, если она была
+                    await query.message.delete()
+                    NOTEBOOK_MENU_OWNERSHIP.pop(
+                        (chat_id, query.message.message_id),
+                        None,
+                    )
                 except Exception:
-                    pass
-        else:  # Если это кнопка, пытаемся отредактировать сообщение текстом
-            try:
-                await query.edit_message_text(text=message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-            except Exception as e_text:
-                logger.warning(f"show_love_is_menu: edit_message_text fallback failed: {e_text}. Sending new text msg.",
-                               exc_info=True)
-                await context.bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup,
-                                               parse_mode=ParseMode.HTML)
-    except FileNotFoundError as fnf:
-        logger.error(f"show_love_is_menu: COLLECTION_MENU_IMAGE_PATH не найден: {fnf}", exc_info=True)
-        # Отправляем текстовую версию, если изображение не найдено
-        if is_command:
-            await context.bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup,
-                                           parse_mode=ParseMode.HTML)
-            if update.effective_message.text == "блокнот":
+                    logger.warning(
+                        "_open_love_is_menu: не удалось удалить старое меню"
+                    )
+
+            elif command_message and command_message.text == "блокнот":
                 try:
-                    await update.effective_message.delete()
+                    await command_message.delete()
                 except Exception:
-                    pass
-        else:
-            try:
-                await query.edit_message_text(text=message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-            except Exception:
-                await context.bot.send_message(chat_id=chat_id, text=message_text, reply_markup=reply_markup,
-                                               parse_mode=ParseMode.HTML)
-    except Exception as unexpected:
-        logger.exception(f"show_love_is_menu: непредвиденная ошибка: {unexpected}")
-        # Аварийное уведомление
+                    logger.warning(
+                        "_open_love_is_menu: не удалось удалить команду блокнот"
+                    )
+
+        finally:
+            card_buffer.close()
+
+    except Exception:
+        logger.exception(
+            "_open_love_is_menu: не удалось открыть блокнот для %s",
+            user_id,
+        )
+
         try:
-            await context.bot.send_message(chat_id=chat_id,
-                                           text="Произошла ошибка при отображении коллекции. Попробуйте ещё раз.",
-                                           parse_mode=ParseMode.HTML)
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text="Не удалось открыть блокнот. Попробуй ещё раз.",
+            )
         except Exception:
-            logger.exception("show_love_is_menu: не удалось отправить сообщение об ошибке.")
+            logger.exception(
+                "_open_love_is_menu: не удалось отправить сообщение об ошибке"
+            )
 
 
-logger = logging.getLogger(__name__)
+async def show_love_is_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Открывает блокнот по команде или кнопке."""
+    await _open_love_is_menu(update, context)
 
 
 async def edit_to_love_is_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    if not query:
-        # На всякий случай: если вызвали не как callback (маловероятно)
-        return
-    await query.answer()
-
-    user_id = query.from_user.id
-    username = query.from_user.username or query.from_user.first_name or str(user_id)
-
-    # Получаем данные пользователя из БД (blocking) в отдельном потоке
-    user_data = await asyncio.to_thread(get_user_data, user_id, username)
-    total_owned_cards = len(user_data.get("cards", {}))
-    # first_card_iso = user_data.get("first_card_date") # Эта переменная здесь не используется
-
-    # Кнопки меню
-    keyboard = [
-        [InlineKeyboardButton(f"❤️‍🔥 Мои карты {total_owned_cards}/{NUM_PHOTOS}", callback_data="show_collection")],
-        [InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
-         InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins")]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-
-    message_text = (
-        f"─────── ⋆⋅☆⋅⋆ ───────\n"
-        f"КОЛЛЕКЦИЯ «❤️‍🔥 LOVE IS…»\n"
-        f"➖➖➖➖➖➖➖➖➖➖\n"
-        f"🃏 Карты: {total_owned_cards}\n"
-        f"🧧 Жетоны: {user_data.get('spins', 0)}\n"
-        f"🧩 Фрагменты: {user_data.get('crystals', 0)}\n"
-        f"─────── ⋆⋅☆⋅⋆ ───────\n"
-    )
-
-    try:
-        with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo_file:
-            await query.edit_message_media(
-                media=InputMediaPhoto(media=photo_file, caption=message_text, parse_mode=ParseMode.HTML),
-                reply_markup=reply_markup
-            )
-    except FileNotFoundError:
-        logger.error(f"COLLECTION_MENU_IMAGE_PATH не найден: {COLLECTION_MENU_IMAGE_PATH}", exc_info=True)
-        # Отправляем текстовую версию, если фото не найдено
-        try:
-            await query.edit_message_text(text=message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
-        except BadRequest:
-            # Если не удалось отредактировать сообщение (например, старое сообщение удалено),
-            # пытаемся отправить новое.
-            await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=message_text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML
-            )
-        except Exception as send_e:
-            logger.exception(f"edit_to_love_is_menu: не удалось отправить текстовое сообщение: {send_e}")
-    except BadRequest as e:
-        logger.warning(
-            f"edit_to_love_is_menu: edit_message_media failed (BadRequest): {e}. Falling back to send_photo/send_message.",
-            exc_info=True)
-        # Если редактирование не удалось (например, сообщение не ваше, или тип медиа не позволяет),
-        # пытаемся отправить новое фото или текстовое сообщение.
-        try:
-            with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo_file:
-                await context.bot.send_photo(
-                    chat_id=query.message.chat_id,
-                    photo=photo_file,
-                    caption=message_text,
-                    reply_markup=reply_markup,
-                    parse_mode=ParseMode.HTML
-                )
-        except FileNotFoundError:
-            logger.error(f"COLLECTION_MENU_IMAGE_PATH не найден для fallback: {COLLECTION_MENU_IMAGE_PATH}",
-                         exc_info=True)
-            await context.bot.send_message(chat_id=query.message.chat_id, text=message_text, reply_markup=reply_markup,
-                                           parse_mode=ParseMode.HTML)
-        except Exception as send_e:
-            logger.exception(f"edit_to_love_is_menu: не удалось отправить fallback фото или сообщение: {send_e}")
-    except Exception as unexpected:
-        logger.exception(f"edit_to_love_is_menu: непредвиденная ошибка: {unexpected}")
-        try:
-            await context.bot.send_message(chat_id=query.message.chat_id,
-                                           text="Произошла ошибка при возврате в меню коллекции. Попробуйте ещё раз.")
-        except Exception:
-            logger.exception("edit_to_love_is_menu: не удалось отправить сообщение об ошибке.")
-
-
-logger = logging.getLogger(__name__)
-
+    """Возвращает игрока в блокнот."""
+    await _open_love_is_menu(update, context)
 
 async def send_collection_card(query: Update.callback_query, user_data, card_id):
     user_id = query.from_user.id
