@@ -4214,14 +4214,11 @@ def get_moba_user_rank(user_id, field, chat_id=None):
         except Exception:
             pass
 MOBA_TOP_PAGE_SIZE = 20
-_TG_DISPLAY_NAME_CACHE: dict[int, tuple[float, str]] = {}
-_TG_NAME_CACHE_TTL = 3600
+_TG_NAME_CACHE: dict[int, str] = {}
 
 
-
-
-def get_moba_leaderboard_count(category: str, chat_id: Optional[int] = None) -> int:
-    """Возвращает общее количество активных игроков для точного подсчета страниц."""
+def _get_moba_total_count(category: str, chat_id: Optional[int] = None) -> int:
+    """Возвращает общее количество активных игроков для подсчёта страниц."""
     conn = None
     try:
         conn = get_db_connection()
@@ -4240,8 +4237,11 @@ def get_moba_leaderboard_count(category: str, chat_id: Optional[int] = None) -> 
             cond = "WHERE u.points > 0" if chat_id is None else f"{where_clause} AND u.points > 0"
             sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
         elif category == "cards":
-            cond = f"{where_clause}" if chat_id is not None else ""
-            sql = f"SELECT COUNT(DISTINCT u.user_id) FROM moba_users u INNER JOIN moba_inventory i ON u.user_id = i.user_id {join_clause} {cond}"
+            cond = where_clause if chat_id is not None else ""
+            sql = (
+                f"SELECT COUNT(DISTINCT u.user_id) FROM moba_users u "
+                f"INNER JOIN moba_inventory i ON u.user_id = i.user_id {join_clause} {cond}"
+            )
         elif category == "stars_season":
             cond = "WHERE u.stars > 0" if chat_id is None else f"{where_clause} AND u.stars > 0"
             sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
@@ -4262,49 +4262,16 @@ def get_moba_leaderboard_count(category: str, chat_id: Optional[int] = None) -> 
             conn.close()
 
 
-async def _resolve_tg_display_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> str:
-    """Получает отображаемый ник/имя Telegram-профиля (first_name / full_name)."""
-    now_ts = time.time()
-    cached = _TG_DISPLAY_NAME_CACHE.get(uid)
-    if cached and (now_ts - cached[0]) < 3600:
-        return cached[1]
-
-    name = ""
-    try:
-        chat_obj = await context.bot.get_chat(uid)
-        # Приоритет: имя в Telegram (first_name), а не юзернейм (@...)
-        if getattr(chat_obj, "first_name", None):
-            name = chat_obj.first_name.strip()
-            if getattr(chat_obj, "last_name", None):
-                name = f"{name} {chat_obj.last_name.strip()}"
-        elif getattr(chat_obj, "full_name", None):
-            name = chat_obj.full_name.strip()
-        elif getattr(chat_obj, "username", None):
-            name = chat_obj.username.strip()
-    except Exception:
-        name = ""
-
-    if name:
-        _TG_DISPLAY_NAME_CACHE[uid] = (now_ts, name)
-    return name
-
-
-
-
-_TG_NAME_CACHE: dict[int, str] = {}
-
-
 def _get_name_from_db_sync(uid: int) -> str:
-    """Ищет имя/юзернейм пользователя во всех существующих таблицах базы."""
+    """Ищет имя или юзернейм пользователя в таблицах базы."""
     conn = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            # 1. Проверяем таблицу gospel_users (там всегда кэшируются first_name и username)
             try:
                 cur.execute(
                     "SELECT first_name, username FROM gospel_users WHERE user_id = %s",
-                    (uid,)
+                    (uid,),
                 )
                 row = cur.fetchone()
                 if row:
@@ -4315,11 +4282,10 @@ def _get_name_from_db_sync(uid: int) -> str:
             except Exception:
                 pass
 
-            # 2. Проверяем колонку telegram_username в moba_users
             try:
                 cur.execute(
                     "SELECT telegram_username FROM moba_users WHERE user_id = %s",
-                    (uid,)
+                    (uid,),
                 )
                 row = cur.fetchone()
                 if row and row[0] and str(row[0]).strip():
@@ -4327,18 +4293,16 @@ def _get_name_from_db_sync(uid: int) -> str:
             except Exception:
                 pass
 
-            # 3. Проверяем broadcast_chats
             try:
                 cur.execute(
                     "SELECT title FROM broadcast_chats WHERE chat_id = %s",
-                    (uid,)
+                    (uid,),
                 )
                 row = cur.fetchone()
                 if row and row[0] and str(row[0]).strip():
                     return str(row[0]).strip()
             except Exception:
                 pass
-
     except Exception:
         pass
     finally:
@@ -4347,18 +4311,19 @@ def _get_name_from_db_sync(uid: int) -> str:
     return ""
 
 
-async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> str:
-    """Получает отображаемое имя: из кэша -> из БД -> из Telegram -> кликабельный тег."""
+async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[int]) -> str:
+    """Получает отображаемое имя: кэш -> БД -> Telegram API -> кликабельная ссылка."""
+    if not uid:
+        return "Игрок"
+
     if uid in _TG_NAME_CACHE:
         return _TG_NAME_CACHE[uid]
 
-    # 1. Пробуем достать из базы данных
     db_name = await asyncio.to_thread(_get_name_from_db_sync, uid)
     if db_name:
         _TG_NAME_CACHE[uid] = db_name
         return db_name
 
-    # 2. Пробуем спросить у Telegram Bot API
     try:
         chat = await context.bot.get_chat(uid)
         name = chat.first_name or ""
@@ -4372,7 +4337,6 @@ async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> st
     except Exception:
         pass
 
-    # 3. Если Telegram скрыл профиль — делаем красивую кликабельную ссылку с именем "Игрок"
     fallback = f'<a href="tg://user?id={uid}">Игрок</a>'
     _TG_NAME_CACHE[uid] = fallback
     return fallback
@@ -4381,8 +4345,8 @@ async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> st
 async def _build_moba_leaderboard_message(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int | None,
-    view: str,          # 'season', 'all', 'cards'
-    scope: str,         # 'chat' или 'global'
+    view: str,
+    scope: str,
     page: int = 1,
     current_user_id: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
@@ -4430,7 +4394,6 @@ async def _build_moba_leaderboard_message(
         if user_rank:
             message_text += f"\n\n<i>— Вы на {user_rank} месте</i>"
     else:
-        # Подтягиваем имена параллельно
         tg_name_tasks = []
         for r in leaderboard_data:
             uid = r.get("user_id")
@@ -4438,7 +4401,7 @@ async def _build_moba_leaderboard_message(
             if not raw_nick or raw_nick.lower() == "моблер":
                 tg_name_tasks.append(_get_telegram_name(context, uid))
             else:
-                tg_name_tasks.append(asyncio.sleep(0, result=html.escape(raw_nick)))
+                tg_name_tasks.append(asyncio.sleep(0, result=raw_nick))
 
         resolved_names = await asyncio.gather(*tg_name_tasks)
 
@@ -4447,7 +4410,6 @@ async def _build_moba_leaderboard_message(
         for idx, r in enumerate(leaderboard_data):
             rank = start_rank + idx
             nick = resolved_names[idx]
-            # Если имя не содержит ссылку a href, экранируем его
             if not nick.startswith("<a href="):
                 nick = html.escape(nick)
 
@@ -4458,7 +4420,11 @@ async def _build_moba_leaderboard_message(
             if view in ("season", "all"):
                 rank_res = get_rank_info(val)
                 rank_name = rank_res[0] if isinstance(rank_res, (tuple, list)) else str(rank_res)
-                star_info = f" [{rank_res[1]}]" if isinstance(rank_res, (tuple, list)) and len(rank_res) > 1 and rank_res[1] else ""
+                star_info = (
+                    f" [{rank_res[1]}]"
+                    if isinstance(rank_res, (tuple, list)) and len(rank_res) > 1 and rank_res[1]
+                    else ""
+                )
                 score_str = f"{rank_name}{star_info}"
             else:
                 score_str = f"<b>{val}</b> шт."
@@ -4468,7 +4434,6 @@ async def _build_moba_leaderboard_message(
         if user_rank:
             message_text += f"\n<i>— Вы на {user_rank} месте</i>"
 
-    # --- Кнопки переключения режимов ---
     keyboard_buttons = []
     mode_row = []
 
@@ -4488,7 +4453,6 @@ async def _build_moba_leaderboard_message(
     if mode_row:
         keyboard_buttons.append(mode_row)
 
-    # --- Пагинация (показываем ТОЛЬКО если страниц больше 1) ---
     if total_pages > 1:
         nav_row = []
         if page > 1:
@@ -4529,7 +4493,7 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
             elif token.startswith("p:"):
                 page = int(token.split(":", 1)[1])
     except Exception as parse_err:
-        logger.warning(f"Ошибка парсинга callback топа ({data}): {parse_err}")
+        logger.warning("Ошибка парсинга callback топа (%s): %s", data, parse_err)
 
     target_chat_id = None
     if scope == "chat" and query.message and query.message.chat:
@@ -4549,7 +4513,7 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
         await query.edit_message_text(text=msg_text, reply_markup=markup, parse_mode=ParseMode.HTML)
     except BadRequest as e:
         if "Message is not modified" not in str(e):
-            logger.warning(f"mobatop_callback_handler edit error: {e}")
+            logger.warning("mobatop_callback_handler edit error: %s", e)
 
 async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Глобальный рейтинг всех игроков («моба топ вся» и /top)."""
