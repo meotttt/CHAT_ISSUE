@@ -8105,22 +8105,42 @@ async def show_love_is_menu(update_or_query, context: ContextTypes.DEFAULT_TYPE)
     )
 
 
-async def edit_to_love_is_menu(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE):
-    """Возврат назад в главное меню блокнота Love is."""
-    await query.answer()
+async def edit_to_love_is_menu(
+    update_or_query,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Возвращает пользователя в меню блокнота Love is."""
+    if isinstance(update_or_query, Update):
+        query = update_or_query.callback_query
+    else:
+        query = update_or_query
+
+    if not query or not query.message or not query.from_user:
+        logger.warning("edit_to_love_is_menu: не удалось получить callback или сообщение")
+        return
+
     user_id = query.from_user.id
-    username = query.from_user.username or query.from_user.first_name or str(user_id)
     chat_id = query.message.chat_id
-    thread_id = getattr(query.message, "message_thread_id", None)
+    message_id = query.message.message_id
+
+    owner_id = NOTEBOOK_MENU_OWNERSHIP.get((chat_id, message_id))
+    if owner_id is not None and owner_id != user_id:
+        await query.answer("Это меню другого игрока.", show_alert=True)
+        return
+
+    await query.answer()
+
+    username = query.from_user.username or query.from_user.first_name or str(user_id)
 
     await _open_love_is_menu(
         user_id=user_id,
         username=username,
         context=context,
         chat_id=chat_id,
-        message_thread_id=thread_id,
+        message_thread_id=query.message.message_thread_id,
         query=query,
     )
+
 
 
 async def send_collection_card(query: Update.callback_query, user_data, card_id):
