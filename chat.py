@@ -3128,28 +3128,34 @@ async def send_moba_chat_leaderboard(update: Update, context: ContextTypes.DEFAU
                                            parse_mode=ParseMode.HTML)
     else:
         await update.message.reply_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
-
+async def handle_moba_top_display(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    scope: str = "chat",
+    page: int = 1,
+):
+    """Заглушка-мост для старых вызовов handle_moba_top_display."""
+    if scope == "global":
+        await moba_top_global_command(update, context)
+    else:
+        await moba_top_chat_command(update, context)
 
 async def handle_moba_top_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text:
+    """Обрабатывает текстовые команды топа: «моба топ вся» и «моба топ»."""
+    message = update.effective_message
+    if not message or not message.text:
         return
 
-    if update.effective_chat.type == 'private':
-        await update.message.reply_text(
-            "⛩️ Эта команда доступна только в группах. Пожалуйста, используйте её в чате с игроками!",
-            parse_mode=ParseMode.HTML
-        )
+    text_lower = message.text.strip().lower()
+
+    # 1. Глобальный рейтинг всех игроков
+    if "вся" in text_lower or text_lower in ("/top", "/top@elytramlbot"):
+        await moba_top_global_command(update, context)
         return
 
-    txt = update.message.text.lower().strip()
+    # 2. Локальный рейтинг участников чата
+    await moba_top_chat_command(update, context)
 
-    if txt in ("моба топ вся", "моба топвся"):
-        await handle_moba_top_display(update, context, scope='global', page=1)
-        return
-
-    if txt == "моба топ":
-        await handle_moba_top_display(update, context, scope='chat', page=1)
-        return
 
 
 async def moba_top_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
