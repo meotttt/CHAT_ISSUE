@@ -45,49 +45,72 @@ DEBOUNCE_SECONDS = 2
 load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Срабатывает, когда бота добавляют в группу или супергруппу."""
     result = update.my_chat_member
     if not result:
         return
 
-    was_member = result.old_chat_member.status in ("member", "administrator")
-    is_member = result.new_chat_member.status in ("member", "administrator")
-
-    # Срабатывает только при действительном добавлении бота
-    if was_member or not is_member:
-        return
-
     chat = result.chat
+    old_status = result.old_chat_member.status
+    new_status = result.new_chat_member.status
+
+    logger.info(
+        "Изменился статус бота: chat_id=%s, old=%s, new=%s",
+        chat.id,
+        old_status,
+        new_status,
+    )
+
     if chat.type not in ("group", "supergroup"):
         return
 
-    chat_title = html.escape(chat.title) if chat.title else ""
+    if old_status not in ("left", "kicked"):
+        return
 
-    welcome_text = (
+    if new_status not in ("member", "administrator"):
+        return
+
+    chat_title = html.escape(chat.title or "чат")
+    target_url = CHANNEL_INVITE_LINK or "https://t.me/issuemlbb"
+    safe_url = html.escape(target_url, quote=True)
+
+    welcome_html = (
         f"Привет, {chat_title} 👋\n"
-        f"спасибо что добавили меня в чатик! \n"
-        f"</blockquote>Начни играть уже сейчас с команд\n"
-        f"«моба»\n"
-        f"«регнуть»"
+        "Спасибо, что добавили меня в чатик!\n\n"
+        "<blockquote>Начни играть уже сейчас с команд:\n"
+        "«моба»\n"
+        "«регнуть»</blockquote>"
+        "<tg-button-row>"
+        f'<tg-button type="url" url="{safe_url}">'
+        "📢 Канал новостей"
+        "</tg-button>"
+        "</tg-button-row>"
     )
 
-    # Укажи нужный URL (например, канал бота или инвайт-ссылку)
-    target_url = CHANNEL_INVITE_LINK or "https://t.me/issuemlbb"
-
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📢 Канал новостей", url=target_url)]
-    ])
-
     try:
-        await context.bot.send_message(
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
             chat_id=chat.id,
-            text=welcome_text,
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
+            html_content=welcome_html,
         )
-        logger.info("Приветственное сообщение отправлено в чат '%s' (%s)", chat.title, chat.id)
-    except Exception as e:
-        logger.error("Не удалось отправить приветственное сообщение в чат %s: %s", chat.id, e)
+
+        if sent:
+            logger.info(
+                "Приветствие отправлено: chat_id=%s, message_id=%s",
+                chat.id,
+                sent.get("message_id"),
+            )
+        else:
+            logger.warning(
+                "Не удалось отправить Rich-приветствие: chat_id=%s",
+                chat.id,
+            )
+    except Exception as exc:
+        logger.error(
+            "Ошибка отправки приветствия: chat_id=%s, тип ошибки=%s",
+            chat.id,
+            type(exc).__name__,
+        )
+
 
 async def send_rich_message(
     bot_token: str,
