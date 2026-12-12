@@ -8598,29 +8598,20 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         crystals = user_data.get("crystals", 0) or 0
         spins = user_data.get("spins", 0) or 0
 
-        message_text = (
+        rich_html = (
             "<b>🧧 Обмен на жетоны</b><br>"
-            f"<blockquote>В наличии: {crystals} 🧩 фрагментов<br>"
-            f"Ваши жетоны: {spins} 🧧</blockquote>"
-        )
+
+            "<table>"
+            f"<tr><th>🧧 Жетоны</th><td>{spins}</td></tr>"
+            f"<tr><th>🧩 Фрагменты</th><td>{crystals}</td></tr>"
+            "</table>"
+                        f"{buttons_html}"
+    )
 
         keyboard_rows = [
-            [
-                InlineKeyboardButton(
-                    f"🧧 1 жетон [{SPIN_COST} 🧩]",
-                    callback_data="exchange_crystals_for_spin",
-                ),
-                InlineKeyboardButton(
-                    f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",
-                    callback_data="exchange_crystals_for_5_spins",
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    "< Назад",
-                    callback_data="back_to_main_collection",
-                )
-            ],
+            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩]",callback_data="exchange_crystals_for_spin",)], 
+            [InlineKeyboardButton(f"🧧 5 жетонов [{cost_5} 🧩]",callback_data="exchange_crystals_for_5_spins",)],
+            [InlineKeyboardButton("< Назад",callback_data="back_to_main_collection",)],
         ]
 
         rich_html = message_text + inline_rows_to_rich_html(keyboard_rows)
