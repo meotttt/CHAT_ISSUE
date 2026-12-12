@@ -4342,6 +4342,34 @@ async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[i
     _TG_NAME_CACHE[uid] = fallback
     return fallback
 
+MOBA_TOP_COOLDOWN_SECONDS = 60
+_MOBA_TOP_COOLDOWN_TS: dict[int, float] = {}
+
+
+async def _check_moba_top_cooldown(update: Update) -> bool:
+    """Разрешает вызов топа не чаще одного раза в минуту на пользователя."""
+    user = update.effective_user
+    msg = update.effective_message
+    if not user or not msg:
+        return False
+
+    now = time.time()
+    last_ts = _MOBA_TOP_COOLDOWN_TS.get(user.id, 0.0)
+    elapsed = now - last_ts
+
+    if elapsed < MOBA_TOP_COOLDOWN_SECONDS:
+        wait = max(1, int(MOBA_TOP_COOLDOWN_SECONDS - elapsed))
+        await msg.reply_text(
+            f"⏳ Топ можно вызывать раз в минуту.\n"
+            f"Подождите ещё <b>{wait} сек.</b>",
+            parse_mode=ParseMode.HTML,
+        )
+        return False
+
+    _MOBA_TOP_COOLDOWN_TS[user.id] = now
+    return True
+
+
 async def _build_moba_leaderboard_message(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int | None,
@@ -4349,9 +4377,12 @@ async def _build_moba_leaderboard_message(
     scope: str,
     page: int = 1,
     current_user_id: int | None = None,
+    owner_id: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
     """Строит текст и инлайн-клавиатуру топа MOBA (по 20 человек на страницу)."""
     filter_chat = chat_id if scope == "chat" else None
+    menu_owner_id = owner_id if owner_id is not None else current_user_id
+    owner_suffix = f"_u:{menu_owner_id}" if menu_owner_id else ""
 
     metric_map = {
         "season": "stars_season",
@@ -4381,9 +4412,9 @@ async def _build_moba_leaderboard_message(
         )
 
     view_titles = {
-        "season": "👾 MOBA.GAMES Текущий сезон",
-        "all": "👾 MOBA.GAMES За все время",
-        "cards": "🃏 MOBA.CARDS",
+        "season": "👾 Топ регнувших (текущий сезон):",
+        "all": "🪐 Топ моблеров (за всё время):",
+        "cards": "🃏 Топ моблеров (по картам):",
     }
     scope_title = "Рейтинг чата" if scope == "chat" else "Глобальный рейтинг"
     title = f"🏆 <b>MOBA • {scope_title}</b>\n{view_titles.get(view, '')}"
@@ -4442,15 +4473,15 @@ async def _build_moba_leaderboard_message(
 
     if view != "season":
         mode_row.append(
-            InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1")
+            InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1{owner_suffix}")
         )
     if view != "all":
         mode_row.append(
-            InlineKeyboardButton("🪐 За всё время", callback_data=f"mobatop_v:all_s:{scope}_p:1")
+            InlineKeyboardButton("🪐 За всё время", callback_data=f"mobatop_v:all_s:{scope}_p:1{owner_suffix}")
         )
     if view != "cards":
         mode_row.append(
-            InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1")
+            InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1{owner_suffix}")
         )
 
     if mode_row:
@@ -4460,14 +4491,14 @@ async def _build_moba_leaderboard_message(
         nav_row = []
         if page > 1:
             nav_row.append(
-                InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}")
+                InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}{owner_suffix}")
             )
         nav_row.append(
-            InlineKeyboardButton(f"{page}/{total_pages}", callback_data="mobatop_ignore")
+            InlineKeyboardButton(f"{page}/{total_pages}", callback_data=f"mobatop_ignore{owner_suffix}")
         )
         if page < total_pages:
             nav_row.append(
-                InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}")
+                InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}{owner_suffix}")
             )
         keyboard_buttons.append(nav_row)
 
@@ -4476,17 +4507,15 @@ async def _build_moba_leaderboard_message(
 
 async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    if not query:
+    if not query or not query.from_user:
         return
 
-    await query.answer()
     data = query.data or ""
-    if data == "mobatop_ignore":
-        return
-
+    owner_id = None
     view = "season"
     scope = "global"
     page = 1
+
     try:
         for token in data.replace("mobatop_", "").split("_"):
             if token.startswith("v:"):
@@ -4495,8 +4524,22 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
                 scope = token.split(":", 1)[1]
             elif token.startswith("p:"):
                 page = int(token.split(":", 1)[1])
+            elif token.startswith("u:"):
+                owner_id = int(token.split(":", 1)[1])
     except Exception as parse_err:
         logger.warning("Ошибка парсинга callback топа (%s): %s", data, parse_err)
+
+    if owner_id is None and query.message:
+        owner_id = NOTEBOOK_MENU_OWNERSHIP.get((query.message.chat_id, query.message.message_id))
+
+    if owner_id is not None and query.from_user.id != owner_id:
+        await query.answer("⛔️ Эти кнопки может нажимать только тот, кто вызвал топ!", show_alert=True)
+        return
+
+    await query.answer()
+
+    if data.startswith("mobatop_ignore"):
+        return
 
     target_chat_id = None
     if scope == "chat" and query.message and query.message.chat:
@@ -4510,17 +4553,26 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
         scope=scope,
         page=page,
         current_user_id=query.from_user.id,
+        owner_id=owner_id or query.from_user.id,
     )
 
     try:
         await query.edit_message_text(text=msg_text, reply_markup=markup, parse_mode=ParseMode.HTML)
+        if query.message:
+            NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = owner_id or query.from_user.id
     except BadRequest as e:
         if "Message is not modified" not in str(e):
             logger.warning("mobatop_callback_handler edit error: %s", e)
 
+
+
 async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Глобальный рейтинг всех игроков («моба топ вся» и /top)."""
     user_id = update.effective_user.id
+    if not update.callback_query:
+        if not await _check_moba_top_cooldown(update):
+            return
+
     msg_text, markup = await _build_moba_leaderboard_message(
         context=context,
         chat_id=None,
@@ -4528,6 +4580,7 @@ async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_
         scope="global",
         page=1,
         current_user_id=user_id,
+        owner_id=user_id,
     )
     if update.callback_query:
         await update.callback_query.answer()
@@ -4536,12 +4589,15 @@ async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
         )
+        if update.callback_query.message:
+            NOTEBOOK_MENU_OWNERSHIP[(update.callback_query.message.chat_id, update.callback_query.message.message_id)] = user_id
     else:
-        await update.effective_message.reply_text(
+        sent = await update.effective_message.reply_text(
             text=msg_text,
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
         )
+        NOTEBOOK_MENU_OWNERSHIP[(sent.chat_id, sent.message_id)] = user_id
 
 
 async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4562,6 +4618,10 @@ async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TY
             await update.effective_message.reply_text(text=text, parse_mode=ParseMode.HTML)
         return
 
+    if not update.callback_query:
+        if not await _check_moba_top_cooldown(update):
+            return
+
     msg_text, markup = await _build_moba_leaderboard_message(
         context=context,
         chat_id=chat.id,
@@ -4569,6 +4629,7 @@ async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TY
         scope="chat",
         page=1,
         current_user_id=user_id,
+        owner_id=user_id,
     )
     if update.callback_query:
         await update.callback_query.answer()
@@ -4577,12 +4638,15 @@ async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TY
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
         )
+        if update.callback_query.message:
+            NOTEBOOK_MENU_OWNERSHIP[(update.callback_query.message.chat_id, update.callback_query.message.message_id)] = user_id
     else:
-        await update.effective_message.reply_text(
+        sent = await update.effective_message.reply_text(
             text=msg_text,
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
         )
+        NOTEBOOK_MENU_OWNERSHIP[(sent.chat_id, sent.message_id)] = user_id
 
 
 async def handle_moba_top_display(
