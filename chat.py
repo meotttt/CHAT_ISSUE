@@ -4220,7 +4220,46 @@ _TG_NAME_CACHE_TTL = 3600
 
 
 
+def get_moba_leaderboard_count(category: str, chat_id: Optional[int] = None) -> int:
+    """Возвращает общее количество активных игроков для точного подсчета страниц."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
 
+        join_clause = ""
+        where_clause = ""
+        params = []
+
+        if chat_id is not None:
+            join_clause = "JOIN moba_chat_activity mca ON u.user_id = mca.user_id"
+            where_clause = "WHERE mca.chat_id = %s"
+            params.append(chat_id)
+
+        if category == "points":
+            cond = "WHERE u.points > 0" if chat_id is None else f"{where_clause} AND u.points > 0"
+            sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
+        elif category == "cards":
+            cond = f"{where_clause}" if chat_id is not None else ""
+            sql = f"SELECT COUNT(DISTINCT u.user_id) FROM moba_users u INNER JOIN moba_inventory i ON u.user_id = i.user_id {join_clause} {cond}"
+        elif category == "stars_season":
+            cond = "WHERE u.stars > 0" if chat_id is None else f"{where_clause} AND u.stars > 0"
+            sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
+        elif category == "stars_all":
+            cond = "WHERE u.stars_all_time > 0" if chat_id is None else f"{where_clause} AND u.stars_all_time > 0"
+            sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
+        else:
+            return 0
+
+        cursor.execute(sql, tuple(params))
+        res = cursor.fetchone()
+        return res[0] if res else 0
+    except Exception as e:
+        logger.error("Ошибка подсчёта игроков топа (%s): %s", category, e)
+        return 0
+    finally:
+        if conn:
+            conn.close()
 
 
 async def _resolve_tg_display_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> str:
