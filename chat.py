@@ -70,7 +70,7 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     chat_title = html.escape(chat.title or "чат")
-    target_url = CHANNEL_INVITE_LINK or "https://teletype.in/@meonimaw/GkdyUoGjT_d"
+    target_url = CHANNEL_INVITE_LINK or "https://teletype.in/@meonimaw/ELYTRARUC"
     safe_url = html.escape(target_url, quote=True)
 
     welcome_html = (
