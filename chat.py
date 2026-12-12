@@ -8599,8 +8599,8 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         spins = user_data.get("spins", 0) or 0
 
         message_text = (
-            "<b>🧧 Обмен на жетоны</b>"
-            f"<blockquote>В наличии: {crystals} 🧩 фрагментов\n"
+            "<b>🧧 Обмен на жетоны</b><br>"
+            f"<blockquote>В наличии: {crystals} 🧩 фрагментов<br>"
             f"Ваши жетоны: {spins} 🧧</blockquote>"
         )
 
@@ -8704,11 +8704,10 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 InlineKeyboardButton(
                     f"🧧 1 жетон [{SPIN_COST} 🧩]",
                     callback_data="exchange_crystals_for_spin",
-                ),
-                InlineKeyboardButton(
+                ),]. [InlineKeyboardButton(
                     f"🧧 5 жетонов [{cost_5} 🧩]",
                     callback_data="exchange_crystals_for_5_spins",
-                ),
+                ),]
             ],
             [
                 InlineKeyboardButton(
@@ -8720,9 +8719,10 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
 
         spins_word = "жетон" if spins_to_buy == 1 else "жетонов"
         message_text_success = (
-            f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b>\n"
+            f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b><br>"
             f"<blockquote>Теперь у вас {user_data['spins']} жетонов и {user_data['crystals']} фрагментов!</blockquote>"
         )
+
 
         rich_html = message_text_success + inline_rows_to_rich_html(keyboard_rows)
         chat_id = query.message.chat_id
