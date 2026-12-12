@@ -2,6 +2,12 @@ import io, asyncio
 import json
 import logging
 import os
+from telegram.ext import (
+    Application, ApplicationBuilder, CallbackContext, CommandHandler,
+    ContextTypes, filters, MessageHandler, CallbackQueryHandler,
+    PreCheckoutQueryHandler, ChatMemberHandler
+)
+
 import random
 from psycopg2 import Error
 from time import monotonic
@@ -38,7 +44,50 @@ _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
 load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
+async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Срабатывает, когда бота добавляют в группу или супергруппу."""
+    result = update.my_chat_member
+    if not result:
+        return
 
+    was_member = result.old_chat_member.status in ("member", "administrator")
+    is_member = result.new_chat_member.status in ("member", "administrator")
+
+    # Срабатывает только при действительном добавлении бота
+    if was_member or not is_member:
+        return
+
+    chat = result.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+
+    chat_title = html.escape(chat.title) if chat.title else ""
+
+    welcome_text = (
+        f"Привет, {chat_title} 👋\n"
+        f"спасибо что добавили меня в чатик! \n"
+        f"</blockquote>Начни играть уже сейчас с команд\n"
+        f"«моба»\n"
+        f"«регнуть»"
+    )
+
+    # Укажи нужный URL (например, канал бота или инвайт-ссылку)
+    target_url = CHANNEL_INVITE_LINK or "https://t.me/issuemlbb"
+
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Канал новостей", url=target_url)]
+    ])
+
+    try:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text=welcome_text,
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+        logger.info("Приветственное сообщение отправлено в чат '%s' (%s)", chat.title, chat.id)
+    except Exception as e:
+        logger.error("Не удалось отправить приветственное сообщение в чат %s: %s", chat.id, e)
 
 async def send_rich_message(
     bot_token: str,
@@ -3452,7 +3501,7 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
     # 3. Слишком короткий
     if len(new_name) < MIN_NICK_LEN:
         await message.reply_text(
-            f"<b>Ник слишком длинный. Минимум — {MIN_NICK_LEN} символа</b>", parse_mode="HTML"
+            f"<b>Ник слишком короткий. Минимум — {MIN_NICK_LEN} символа</b>", parse_mode="HTML"
         )
         return
 
