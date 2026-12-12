@@ -117,15 +117,14 @@ async def send_rich_message(
     chat_id: int | str,
     html_content: str,
     reply_to_message_id: int | None = None,
+    message_thread_id: int | None = None,
 ) -> dict | None:
-    """Отправляет Rich Message через Telegram Bot API (режим html)."""
+    """Отправляет Rich-сообщение, при необходимости — в тему форума."""
     url = f"https://api.telegram.org/bot{bot_token}/sendRichMessage"
 
-    payload: dict = {
+    payload = {
         "chat_id": chat_id,
-        "rich_message": {
-            "html": html_content,
-        },
+        "rich_message": {"html": html_content},
     }
 
     if reply_to_message_id is not None:
@@ -133,21 +132,16 @@ async def send_rich_message(
             "message_id": reply_to_message_id,
         }
 
+    if message_thread_id is not None:
+        payload["message_thread_id"] = message_thread_id
+
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=payload)
+            response = await client.post(url, json=payload)
 
-        data = resp.json()
-
-    except httpx.ConnectTimeout:
-        logger.warning(
-            "sendRichMessage: таймаут соединения с Telegram, chat_id=%s",
-            chat_id,
-        )
-        return None
+        data = response.json()
 
     except httpx.RequestError as exc:
-        # Не выводим URL запроса: в нём содержится токен бота.
         logger.warning(
             "sendRichMessage: сетевая ошибка %s, chat_id=%s",
             type(exc).__name__,
@@ -157,25 +151,21 @@ async def send_rich_message(
 
     except ValueError:
         logger.error(
-            "sendRichMessage: Telegram вернул ответ не в формате JSON, chat_id=%s",
+            "sendRichMessage: Telegram вернул некорректный JSON, chat_id=%s",
             chat_id,
         )
         return None
 
     if not data.get("ok"):
         logger.error(
-            "Ошибка sendRichMessage: код=%s, описание=%s",
+            "Ошибка sendRichMessage: код=%s, описание=%s, chat_id=%s",
             data.get("error_code"),
             data.get("description"),
+            chat_id,
         )
         return None
 
     return data.get("result")
-
-
-
-
-
 
 
 def describe_rich_buttons(rich_message):
