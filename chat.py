@@ -4352,6 +4352,9 @@ async def _check_moba_top_cooldown(update: Update) -> bool:
     msg = update.effective_message
     if not user or not msg:
         return False
+    if user.id == ADMIN_ID:
+        return True
+
 
     now = time.time()
     last_ts = _MOBA_TOP_COOLDOWN_TS.get(user.id, 0.0)
