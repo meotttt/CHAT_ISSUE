@@ -7733,7 +7733,7 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
-        caption_suffix_actual = f" 👀 Это повторная карточка!\n\nВы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов!\"
+        caption_suffix_actual = f" 👀 Это повторная карточка!\n\nВы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов!"
 
     photo_path = PHOTO_DETAILS[chosen_card_id]["path"]
     caption = PHOTO_DETAILS[chosen_card_id]["caption"] + caption_suffix_actual
@@ -7877,11 +7877,6 @@ async def handle_cards_col_loveis(
         )
 
 async def _open_love_is_menu(update_or_query, context):
-    """Открывает блокнот с персональной карточкой Love is."""
-
-    # Поддерживаем оба варианта вызова:
-    # show_love_is_menu(update, context)
-    # edit_to_love_is_menu(query, context)
     if isinstance(update_or_query, Update):
         update = update_or_query
         query = update.callback_query
