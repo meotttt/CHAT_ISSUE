@@ -4342,8 +4342,6 @@ async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[i
     _TG_NAME_CACHE[uid] = fallback
     return fallback
 
-
-
 async def _build_moba_leaderboard_message(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int | None,
@@ -4392,9 +4390,9 @@ async def _build_moba_leaderboard_message(
     message_text = f"{title}\n\n"
 
     if not leaderboard_data:
-        message_text += "<i>Пока нет активных пользователей.</i>"
+        message_text += "<blockquote><i>Пока нет активных пользователей.</i></blockquote>"
         if user_rank:
-            message_text += f"\n\n<i>— Вы на {user_rank} месте</i>"
+            message_text += f"\n<i>— Вы на {user_rank} месте</i>"
     else:
         tg_name_tasks = []
         for r in leaderboard_data:
@@ -4409,6 +4407,7 @@ async def _build_moba_leaderboard_message(
 
         now = datetime.now(timezone.utc)
         start_rank = offset + 1
+        lines = []
         for idx, r in enumerate(leaderboard_data):
             rank = start_rank + idx
             nick = resolved_names[idx]
@@ -4431,7 +4430,9 @@ async def _build_moba_leaderboard_message(
             else:
                 score_str = f"<b>{val}</b> шт."
 
-            message_text += f"<code>{rank}.</code> {nick}{prem_icon} — {score_str}\n"
+            lines.append(f"<code>{rank}.</code> {nick}{prem_icon} — {score_str}")
+
+        message_text += f"<blockquote>{chr(10).join(lines)}</blockquote>"
 
         if user_rank:
             message_text += f"\n<i>— Вы на {user_rank} месте</i>"
