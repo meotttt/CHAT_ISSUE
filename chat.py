@@ -1100,24 +1100,6 @@ async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT
     )
 
 
-# Регистрация в main(), после создания application и остальных CommandHandler:
-# ensure_broadcast_tables() можно вызвать один раз при старте, например через asyncio.to_thread.
-# application.add_handler(CommandHandler("sendd", send_broadcast_command))
-# application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
-#
-# Чтобы сохранять личные чаты и группы, добавьте в существующий unified_text_message_handler
-# после проверки, что message и message.from_user существуют:
-# await asyncio.to_thread(
-#     remember_broadcast_chat,
-#     message.chat_id,
-#     message.chat.type,
-#     message.chat.title or message.chat.username or message.chat.first_name,
-# )
-#
-# Также добавьте в main() до run_polling():
-# asyncio.run(asyncio.to_thread(ensure_broadcast_tables))  # НЕ использовать внутри работающего event loop.
-# Вместо этого предпочтительно добавить async post_init в ApplicationBuilder или вызвать
-# ensure_broadcast_tables() синхронно до application.run_polling().
 async def stop_broadcast_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -8317,9 +8299,23 @@ async def gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    message: Optional[Message] = None
+async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)     
+    message = update.effective_message
+    if not message or not message.text:
+        return
+
+    user = update.effective_user
     chat = update.effective_chat
+
+    # Логируем каждый входящий текст для диагностики групповых тем
+    logger.info(
+        "Входящее сообщение: text='%s' | user_id=%s | chat_id=%s | chat_type=%s | thread_id=%s",
+        message.text,
+        user.id if user else None,
+        chat.id if chat else None,
+        chat.type if chat else None,
+        getattr(message, "message_thread_id", None),
+    )
     if chat:
         await asyncio.to_thread(
             remember_broadcast_chat,
