@@ -4291,6 +4291,93 @@ async def _resolve_tg_display_name(context: ContextTypes.DEFAULT_TYPE, uid: int)
 
 
 
+_TG_NAME_CACHE: dict[int, str] = {}
+
+
+def _get_name_from_db_sync(uid: int) -> str:
+    """Ищет имя/юзернейм пользователя во всех существующих таблицах базы."""
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            # 1. Проверяем таблицу gospel_users (там всегда кэшируются first_name и username)
+            try:
+                cur.execute(
+                    "SELECT first_name, username FROM gospel_users WHERE user_id = %s",
+                    (uid,)
+                )
+                row = cur.fetchone()
+                if row:
+                    if row[0] and str(row[0]).strip():
+                        return str(row[0]).strip()
+                    if row[1] and str(row[1]).strip():
+                        return str(row[1]).strip().lstrip("@")
+            except Exception:
+                pass
+
+            # 2. Проверяем колонку telegram_username в moba_users
+            try:
+                cur.execute(
+                    "SELECT telegram_username FROM moba_users WHERE user_id = %s",
+                    (uid,)
+                )
+                row = cur.fetchone()
+                if row and row[0] and str(row[0]).strip():
+                    return str(row[0]).strip().lstrip("@")
+            except Exception:
+                pass
+
+            # 3. Проверяем broadcast_chats
+            try:
+                cur.execute(
+                    "SELECT title FROM broadcast_chats WHERE chat_id = %s",
+                    (uid,)
+                )
+                row = cur.fetchone()
+                if row and row[0] and str(row[0]).strip():
+                    return str(row[0]).strip()
+            except Exception:
+                pass
+
+    except Exception:
+        pass
+    finally:
+        if conn:
+            conn.close()
+    return ""
+
+
+async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> str:
+    """Получает отображаемое имя: из кэша -> из БД -> из Telegram -> кликабельный тег."""
+    if uid in _TG_NAME_CACHE:
+        return _TG_NAME_CACHE[uid]
+
+    # 1. Пробуем достать из базы данных
+    db_name = await asyncio.to_thread(_get_name_from_db_sync, uid)
+    if db_name:
+        _TG_NAME_CACHE[uid] = db_name
+        return db_name
+
+    # 2. Пробуем спросить у Telegram Bot API
+    try:
+        chat = await context.bot.get_chat(uid)
+        name = chat.first_name or ""
+        if chat.last_name:
+            name = f"{name} {chat.last_name}".strip()
+        if not name and chat.username:
+            name = chat.username.strip()
+        if name:
+            _TG_NAME_CACHE[uid] = name
+            return name
+    except Exception:
+        pass
+
+    # 3. Если Telegram скрыл профиль — делаем красивую кликабельную ссылку с именем "Игрок"
+    fallback = f'<a href="tg://user?id={uid}">Игрок</a>'
+    _TG_NAME_CACHE[uid] = fallback
+    return fallback
+
+
 async def _build_moba_leaderboard_message(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int | None,
@@ -4299,12 +4386,17 @@ async def _build_moba_leaderboard_message(
     page: int = 1,
     current_user_id: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
+    """Строит текст и инлайн-клавиатуру топа MOBA (по 20 человек на страницу)."""
     filter_chat = chat_id if scope == "chat" else None
 
-    metric_map = {"season": "stars_season","all": "stars_all","cards": "cards",}
+    metric_map = {
+        "season": "stars_season",
+        "all": "stars_all",
+        "cards": "cards",
+    }
     order_by = metric_map.get(view, "stars_season")
 
-    total_count = await asyncio.to_thread(get_moba_leaderboard_count, order_by, filter_chat)
+    total_count = await asyncio.to_thread(_get_moba_total_count, order_by, filter_chat)
     total_pages = max(1, (total_count + MOBA_TOP_PAGE_SIZE - 1) // MOBA_TOP_PAGE_SIZE)
     page = max(1, min(page, total_pages))
 
@@ -4316,6 +4408,7 @@ async def _build_moba_leaderboard_message(
         offset,
         chat_id=filter_chat,
     )
+
     user_rank = None
     if current_user_id:
         rank_metric = "stars" if view == "season" else ("stars_all_time" if view == "all" else "cards")
@@ -4337,23 +4430,26 @@ async def _build_moba_leaderboard_message(
         if user_rank:
             message_text += f"\n\n<i>— Вы на {user_rank} месте</i>"
     else:
+        # Подтягиваем имена параллельно
+        tg_name_tasks = []
+        for r in leaderboard_data:
+            uid = r.get("user_id")
+            raw_nick = (r.get("nickname") or "").strip()
+            if not raw_nick or raw_nick.lower() == "моблер":
+                tg_name_tasks.append(_get_telegram_name(context, uid))
+            else:
+                tg_name_tasks.append(asyncio.sleep(0, result=html.escape(raw_nick)))
+
+        resolved_names = await asyncio.gather(*tg_name_tasks)
+
         now = datetime.now(timezone.utc)
         start_rank = offset + 1
         for idx, r in enumerate(leaderboard_data):
             rank = start_rank + idx
-            uid = r.get("user_id")
-
-            # Никнейм: сначала игровой ник (если не "моблер"), иначе Telegram-имя
-            raw_nick = (r.get("nickname") or "").strip()
-            if raw_nick and raw_nick.lower() != "моблер":
-                nick = html.escape(raw_nick)
-            else:
-                tg_first = r.get("first_name_cached") or r.get("first_name")
-                if tg_first and str(tg_first).strip():
-                    nick = html.escape(str(tg_first).strip())
-                else:
-                    resolved = await _resolve_tg_display_name(context, uid) if uid else ""
-                    nick = html.escape(resolved) if resolved else f"Игрок <code>{uid}</code>"
+            nick = resolved_names[idx]
+            # Если имя не содержит ссылку a href, экранируем его
+            if not nick.startswith("<a href="):
+                nick = html.escape(nick)
 
             is_prem = bool(r.get("premium_until") and r["premium_until"] > now)
             prem_icon = " 🚀" if is_prem else ""
@@ -4362,11 +4458,7 @@ async def _build_moba_leaderboard_message(
             if view in ("season", "all"):
                 rank_res = get_rank_info(val)
                 rank_name = rank_res[0] if isinstance(rank_res, (tuple, list)) else str(rank_res)
-                star_info = (
-                    f" [{rank_res[1]}]"
-                    if isinstance(rank_res, (tuple, list)) and len(rank_res) > 1 and rank_res[1]
-                    else ""
-                )
+                star_info = f" [{rank_res[1]}]" if isinstance(rank_res, (tuple, list)) and len(rank_res) > 1 and rank_res[1] else ""
                 score_str = f"{rank_name}{star_info}"
             else:
                 score_str = f"<b>{val}</b> шт."
@@ -4376,7 +4468,7 @@ async def _build_moba_leaderboard_message(
         if user_rank:
             message_text += f"\n<i>— Вы на {user_rank} месте</i>"
 
-    # --- Кнопки переключения категорий ---
+    # --- Кнопки переключения режимов ---
     keyboard_buttons = []
     mode_row = []
 
@@ -4396,14 +4488,13 @@ async def _build_moba_leaderboard_message(
     if mode_row:
         keyboard_buttons.append(mode_row)
 
-    # --- Пагинация: ТОЛЬКО ЕСЛИ СТРАНИЦ > 1 ---
+    # --- Пагинация (показываем ТОЛЬКО если страниц больше 1) ---
     if total_pages > 1:
         nav_row = []
         if page > 1:
             nav_row.append(
                 InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}")
             )
-        # Выводим формат (2/3), (1/5) и т.д.
         nav_row.append(
             InlineKeyboardButton(f"{page}/{total_pages}", callback_data="mobatop_ignore")
         )
