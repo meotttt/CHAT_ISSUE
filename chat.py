@@ -7729,7 +7729,7 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user_data["cards"][card_id_str] = 1
         if not owned_card_ids_set:  # Проверяем, что это действительно первая карточка
             user_data["first_card_date"] = datetime.now(timezone.utc).isoformat()
-        caption_suffix_actual = ("<blockquote>Вкладыши Love is… появились в конце 1960-х из личных зарисовок Ким Гроув, которые  она рисовала для своего возлюбленного Роберта</blockquote>", parse_mode=ParseMode.HTML)
+        caption_suffix_actual = ("<blockquote>Вкладыши Love is… появились в конце 1960-х из личных зарисовок Ким Гроув, которые  она рисовала для своего возлюбленного Роберта</blockquote>", parse_mode==ParseMode.HTML)
     else:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
