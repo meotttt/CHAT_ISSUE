@@ -4221,18 +4221,20 @@ def get_moba_user_rank(user_id, field, chat_id=None):
 MOBA_TOP_PAGE_SIZE = 10
 
 
+MOBA_TOP_PAGE_SIZE = 10
+
+
 async def _build_moba_leaderboard_message(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int | None,
-    view: str,          # 'season' (регнуть за сезон), 'all' (за все время), 'cards' (по картам)
+    view: str,          # 'season', 'all', 'cards'
     scope: str,         # 'chat' или 'global'
     page: int = 1,
     current_user_id: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
-    """Строит текст и инлайн-клавиатуру топа MOBA в стиле топа Евангелий."""
+    """Строит текст и инлайн-клавиатуру топа MOBA (по 10 человек на страницу)."""
     filter_chat = chat_id if scope == "chat" else None
 
-    # Соответствие вида топа и колонки в БД
     metric_map = {
         "season": "stars_season",
         "all": "stars_all",
@@ -4240,7 +4242,6 @@ async def _build_moba_leaderboard_message(
     }
     order_by = metric_map.get(view, "stars_season")
 
-    # Получаем срез игроков для страницы (limit, offset)
     offset = max(0, (page - 1) * MOBA_TOP_PAGE_SIZE)
     leaderboard_data = await asyncio.to_thread(
         get_moba_leaderboard_paged,
@@ -4250,7 +4251,6 @@ async def _build_moba_leaderboard_message(
         chat_id=filter_chat,
     )
 
-    # Узнаем позицию текущего игрока
     user_rank = None
     if current_user_id:
         rank_metric = "stars" if view == "season" else ("stars_all_time" if view == "all" else "cards")
@@ -4258,14 +4258,13 @@ async def _build_moba_leaderboard_message(
             get_moba_user_rank, current_user_id, rank_metric, chat_id=filter_chat
         )
 
-    # Заголовки
     view_titles = {
-        "season": "👾 Топ регнувших текущего сезона:",
-        "all": "🪐 Топ моблеров за всё время:",
-        "cards": "🃏 Топ коллекционеров по картам:",
+        "season": "👾 Топ регнувших (текущий сезон):",
+        "all": "🪐 Топ моблеров (за всё время):",
+        "cards": "🃏 Топ моблеров (по картам):",
     }
     scope_title = "Рейтинг чата" if scope == "chat" else "Общий рейтинг"
-    title = f"🏆 MOBA • {scope_title}\n<b>{view_titles.get(view, '')}</b>"
+    title = f"🏆 <b>MOBA • {scope_title}</b>\n{view_titles.get(view, '')}"
 
     message_text = f"{title}\n\n"
 
@@ -4279,7 +4278,22 @@ async def _build_moba_leaderboard_message(
         for idx, r in enumerate(leaderboard_data):
             rank = start_rank + idx
             uid = r.get("user_id")
-            nick = html.escape(r.get("nickname") or f"Игрок {uid}")
+
+            # 1. Если нет игрового ника, берем Telegram-данные
+            raw_nick = r.get("nickname")
+            if raw_nick and str(raw_nick).strip():
+                nick = html.escape(str(raw_nick).strip())
+            else:
+                tg_user = r.get("username_cached") or r.get("username")
+                tg_first = r.get("first_name_cached") or r.get("first_name")
+                if tg_user and str(tg_user).strip():
+                    clean_u = str(tg_user).lstrip("@").strip()
+                    nick = f"@{html.escape(clean_u)}"
+                elif tg_first and str(tg_first).strip():
+                    nick = html.escape(str(tg_first).strip())
+                else:
+                    nick = f"Игрок <code>{uid}</code>"
+
             is_prem = bool(r.get("premium_until") and r["premium_until"] > now)
             prem_icon = " 🚀" if is_prem else ""
 
@@ -4297,11 +4311,10 @@ async def _build_moba_leaderboard_message(
         if user_rank:
             message_text += f"\n<i>— Вы на {user_rank} месте</i>"
 
-    # --- Кнопки переключения режимов (как в Евангелиях) ---
+    # --- Кнопки переключения режимов ---
     keyboard_buttons = []
-
-    # 1. Кнопки видов топа: показываем кнопки на другие два режима
     mode_row = []
+
     if view != "season":
         mode_row.append(
             InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1")
@@ -4314,39 +4327,33 @@ async def _build_moba_leaderboard_message(
         mode_row.append(
             InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1")
         )
+
     if mode_row:
         keyboard_buttons.append(mode_row)
 
-    # 2. Переключение области (Чат / Глобальный)
-    scope_row = []
-    if scope == "chat":
-        scope_row.append(
-            InlineKeyboardButton("🪐 Общий Топ", callback_data=f"mobatop_v:{view}_s:global_p:1")
-        )
-    else:
-        scope_row.append(
-            InlineKeyboardButton("🏠 Топ чата", callback_data=f"mobatop_v:{view}_s:chat_p:1")
-        )
-    keyboard_buttons.append(scope_row)
+    # --- Пагинация (показываем ТОЛЬКО если страниц больше 1) ---
+    has_next_page = len(leaderboard_data) >= MOBA_TOP_PAGE_SIZE
+    has_prev_page = page > 1
 
-    # 3. Стрелочки пагинации вперед / назад
-    nav_row = []
-    if page > 1:
+    # Если мы дальше первой страницы ИЛИ на первой странице набрался полный список и есть куда листать дальше
+    if has_prev_page or has_next_page:
+        nav_row = []
+        if has_prev_page:
+            nav_row.append(
+                InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}")
+            )
         nav_row.append(
-            InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}")
+            InlineKeyboardButton(f"Стр. {page}", callback_data="mobatop_ignore")
         )
-    nav_row.append(
-        InlineKeyboardButton(f"Стр. {page}", callback_data="mobatop_ignore")
-    )
-    # Если на текущей странице полный лимит — значит, скорее всего есть следующая
-    if len(leaderboard_data) >= MOBA_TOP_PAGE_SIZE:
-        nav_row.append(
-            InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}")
-        )
-
-    keyboard_buttons.append(nav_row)
+        if has_next_page:
+            nav_row.append(
+                InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}")
+            )
+        keyboard_buttons.append(nav_row)
 
     return message_text, InlineKeyboardMarkup(keyboard_buttons)
+
+
 async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Отдельный обработчик для всех кнопок топа (mobatop_...)."""
     query = update.callback_query
