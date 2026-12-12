@@ -9168,6 +9168,9 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
 
 
+    application.add_handler(
+        ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER)
+    )
 
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
