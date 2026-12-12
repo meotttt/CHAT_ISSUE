@@ -8034,7 +8034,7 @@ async def _open_love_is_menu(
     caption = (
         f"📙 <b>Блокнот Love is…</b>\n"
         f"<blockquote>🔖 Собрано вкладышей: <b>{cards_count}/{NUM_PHOTOS}</b>\n"
-        f"🧧 Жетоны: <b>{spins}</b> | 🧩 Фрагменты: <b>{crystals}</b></blockquote>"
+        f"🧧 Жетоны: <b>{spins}</b>\n 🧩 Фрагменты: <b>{crystals}</b></blockquote>"
     )
 
     keyboard = [
@@ -8043,8 +8043,7 @@ async def _open_love_is_menu(
             InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
             InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
         ],
-        [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")],
-    ]
+        ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     # 1. Если сообщение уже было с фото — бесшовно обновляем картинку
