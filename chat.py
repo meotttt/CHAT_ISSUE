@@ -3128,17 +3128,7 @@ async def send_moba_chat_leaderboard(update: Update, context: ContextTypes.DEFAU
                                            parse_mode=ParseMode.HTML)
     else:
         await update.message.reply_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
-async def handle_moba_top_display(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    scope: str = "chat",
-    page: int = 1,
-):
-    """Заглушка-мост для старых вызовов handle_moba_top_display."""
-    if scope == "global":
-        await moba_top_global_command(update, context)
-    else:
-        await moba_top_chat_command(update, context)
+
 
 async def handle_moba_top_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обрабатывает текстовые команды топа: «моба топ вся» и «моба топ»."""
@@ -4358,24 +4348,17 @@ async def _build_moba_leaderboard_message(
 
     return message_text, InlineKeyboardMarkup(keyboard_buttons)
 
-
-async def moba_top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Точка входа по команде /top или тексту «моба топ вся»."""
-    chat = update.effective_chat
+async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Глобальный рейтинг всех игроков («моба топ вся» и /top)."""
     user_id = update.effective_user.id
-
-    scope = "global" if (chat and chat.type == "private") else "chat"
-    chat_id = chat.id if chat else None
-
     msg_text, markup = await _build_moba_leaderboard_message(
         context=context,
-        chat_id=chat_id,
+        chat_id=None,
         view="season",
-        scope=scope,
+        scope="global",
         page=1,
         current_user_id=user_id,
     )
-
     if update.callback_query:
         await update.callback_query.answer()
         await update.callback_query.edit_message_text(
@@ -4389,6 +4372,66 @@ async def moba_top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
         )
+
+
+async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Рейтинг участников текущего чата («моба топ»)."""
+    chat = update.effective_chat
+    user_id = update.effective_user.id
+
+    if not chat or chat.type == "private":
+        text = (
+            "❗️ <b>Эта команда работает только в беседах и группах.</b>\n\n"
+            "<blockquote>Чтобы посмотреть общий рейтинг всех игроков, "
+            "используйте команду <code>/top</code> или напишите <b>«моба топ вся»</b>.</blockquote>"
+        )
+        if update.callback_query:
+            await update.callback_query.answer()
+            await update.callback_query.edit_message_text(text=text, parse_mode=ParseMode.HTML)
+        else:
+            await update.effective_message.reply_text(text=text, parse_mode=ParseMode.HTML)
+        return
+
+    msg_text, markup = await _build_moba_leaderboard_message(
+        context=context,
+        chat_id=chat.id,
+        view="season",
+        scope="chat",
+        page=1,
+        current_user_id=user_id,
+    )
+    if update.callback_query:
+        await update.callback_query.answer()
+        await update.callback_query.edit_message_text(
+            text=msg_text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        await update.effective_message.reply_text(
+            text=msg_text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML,
+        )
+
+
+async def handle_moba_top_display(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    scope: str = "chat",
+    page: int = 1,
+):
+    """Мост для старых вызовов handle_moba_top_display."""
+    if scope == "global":
+        await moba_top_global_command(update, context)
+    else:
+        await moba_top_chat_command(update, context)
+
+
+async def moba_top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Псевдоним для совместимости с /top."""
+    await moba_top_global_command(update, context)
+
 
 async def get_cards_for_pack(rarity):
     card_names = {
