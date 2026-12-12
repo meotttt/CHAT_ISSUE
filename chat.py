@@ -7729,17 +7729,29 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user_data["cards"][card_id_str] = 1
         if not owned_card_ids_set:  # Проверяем, что это действительно первая карточка
             user_data["first_card_date"] = datetime.now(timezone.utc).isoformat()
-        caption_suffix_actual = ("<blockquote>Вкладыши Love is… появились в конце 1960-х из личных зарисовок Ким Гроув, которые  она рисовала для своего возлюбленного Роберта</blockquote>", parse_mode==ParseMode.HTML)
+        caption_suffix_actual = (
+            "\n\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
+            "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>"
+        )
     else:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
-        caption_suffix_actual = f" 👀 Это повторная карточка!\n\nВы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов!"
+        caption_suffix_actual = (
+            f"\n\n👀 Это повторная карточка!\n"
+            f"Вы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов!"
+        )
 
     photo_path = PHOTO_DETAILS[chosen_card_id]["path"]
-    caption = PHOTO_DETAILS[chosen_card_id]["caption"] + caption_suffix_actual
+    base_caption = html.escape(PHOTO_DETAILS[chosen_card_id]["caption"])
+    caption = base_caption + caption_suffix_actual
 
     try:
-        await update.message.reply_photo(photo=open(photo_path, "rb"), caption=caption)
+        with open(photo_path, "rb") as photo_file:
+            await update.message.reply_photo(
+                photo=photo_file,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
     except FileNotFoundError:
         await update.message.reply_text(f"Ошибка: Файл фотографии не найден по пути {photo_path}")
         logger.error(f"File not found: {photo_path}")
