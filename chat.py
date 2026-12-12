@@ -8551,13 +8551,13 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         unique_count = len(user_data.get("cards", {}))
         achieved_ids = set(user_data.get("achievements", []))
 
-        lines = ["🏆 Доступные достижения: \n"]
+        lines = ["🏆 <b>Доступные достижения:</b> \n"]
         for ach in ACHIEVEMENTS:
             if ach["id"] in achieved_ids:
                 lines.append(
-                    f"✅ {ach['name']} — получено ({ach['reward']['amount']} {('жетонов' if ach['reward']['type'] == 'spins' else 'фрагментов')})")
+                    f"/n🌙 ▎ {ach['name']} ")
             else:
-                lines.append(f"🃏 ▎ {ach['name']} — {unique_count}/{ach['threshold']}\n")
+                lines.append(f"\n🃏 ▎ {ach['name']} — {unique_count}/{ach['threshold']}\n")
 
         lines.append("✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…")
         reply_markup = InlineKeyboardMarkup(
