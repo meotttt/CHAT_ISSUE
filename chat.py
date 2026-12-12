@@ -8308,14 +8308,7 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     chat = update.effective_chat
 
     # Логируем каждый входящий текст для диагностики групповых тем
-    logger.info(
-        "Входящее сообщение: text='%s' | user_id=%s | chat_id=%s | chat_type=%s | thread_id=%s",
-        message.text,
-        user.id if user else None,
-        chat.id if chat else None,
-        chat.type if chat else None,
-        getattr(message, "message_thread_id", None),
-    )
+
     if chat:
         await asyncio.to_thread(
             remember_broadcast_chat,
