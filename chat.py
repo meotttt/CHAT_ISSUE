@@ -5298,7 +5298,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
                 provider_token="",
                 currency="XTR",
                 prices=[LabeledPrice(f"{count} БО", stars)])
-            row.append(InlineKeyboardButton(f"{count} 💰 ({stars} ⭐️)", url=link))
+            row.append(InlineKeyboardButton(f"{count} 💰 [{stars} ⭐️]", url=link))
         if len(row) == 1:
             keyboard.append(row)
             row = []
