@@ -4312,9 +4312,9 @@ def _get_name_from_db_sync(uid: int) -> str:
 
 
 async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[int]) -> str:
-    """Получает отображаемое имя: кэш -> БД -> Telegram API -> кликабельная ссылка."""
+    """Получает отображаемое имя: кэш -> БД -> Telegram API -> моблер XXXX."""
     if not uid:
-        return "Игрок"
+        return "моблер"
 
     if uid in _TG_NAME_CACHE:
         return _TG_NAME_CACHE[uid]
@@ -4337,9 +4337,11 @@ async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[i
     except Exception:
         pass
 
-    fallback = f'<a href="tg://user?id={uid}">Игрок</a>'
+    last_4 = str(uid)[-4:]
+    fallback = f'<a href="tg://user?id={uid}">моблер • {last_4}</a>'
     _TG_NAME_CACHE[uid] = fallback
     return fallback
+
 
 
 async def _build_moba_leaderboard_message(
