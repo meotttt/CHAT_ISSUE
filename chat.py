@@ -8216,7 +8216,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 await query.answer("Ошибка начисления", show_alert=True)
 
 
-    elif data and data.startswith("mobatop_"):
+        elif data and data.startswith("mobatop_"):
         # МОМЕНТАЛЬНО гасим часики загрузки у Telegram
         await query.answer()
 
