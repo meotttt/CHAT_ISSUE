@@ -6061,7 +6061,7 @@ async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_T
             "<blockquote>Нажимай 🤍 под любой картой, чтобы добавить её сюда.</blockquote>"
         )
         back_kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")]
+            [InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards")]
         ])
         if query.message.photo:
             try:
@@ -6116,7 +6116,7 @@ async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_T
         nav,
         [
             InlineKeyboardButton(f"{index + 1}/{len(items)}", callback_data="moba_ignore"),
-            InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards"),
+            InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards"),
         ],
     ])
 
@@ -6187,7 +6187,7 @@ async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TY
             "<blockquote>Получи карту командой «моба»</blockquote>"
         )
         keyboard_rows = [
-            [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")]
+            [InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards")]
         ]
     else:
         msg_text = (
@@ -7940,7 +7940,7 @@ async def handle_cards_col_loveis(
         nav,
         [
             InlineKeyboardButton(f"{index + 1}/{len(owned_ids)}", callback_data="moba_ignore"),
-            InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards"),
+            InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards"),
         ],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
