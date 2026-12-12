@@ -1323,11 +1323,11 @@ MY_COLLECTION_REGEX = re.compile(r"^(блокнот)$", re.IGNORECASE)
 
 ACHIEVEMENTS = [{"id": "ach_10", "name": "1. «Новичок в любви»\nСобрал 10 уникальных карточек", "threshold": 10,
                  "reward": {"type": "spins", "amount": 5}},
-                {"id": "ach_25", "name": "2. «Знающший о любви»\nСобрал 25 уникальных карточек", "threshold": 25,
+                {"id": "ach_25", "name": "2. «Знающий о любви»\nСобрал 25 уникальных карточек", "threshold": 25,
                  "reward": {"type": "spins", "amount": 5}},
                 {"id": "ach_50", "name": "3. «Мастер в любви»\nСобрал 50 уникальных карточек", "threshold": 50,
                  "reward": {"type": "spins", "amount": 10}},
-                {"id": "ach_all", "name": "4. «Гуру в любви»\nСобрал 74 уникальных карточек", "threshold": NUM_PHOTOS,
+                {"id": "ach_all", "name": "4. «Гуру в любви»\nСобрал все уникальные карточки", "threshold": NUM_PHOTOS,
                  "reward": {"type": "crystals", "amount": 1000}}, ]
 
 DIAMONDS_REWARD_BASE = {
@@ -7990,9 +7990,6 @@ async def _open_love_is_menu(update_or_query, context):
                 key=lambda achievement: achievement.get("threshold", 0),
             )
 
-            # Из строки вроде:
-            # 3. «Мастер в любви»\nСобрал 50 уникальных карточек
-            # берём только текст между кавычками.
             name = best.get("name", "")
             match = re.search(r"«([^»]+)»", name)
 
@@ -8551,52 +8548,62 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         unique_count = len(user_data.get("cards", {}))
         achieved_ids = set(user_data.get("achievements", []))
 
-        # Формируем блоки достижений
         achievement_blocks = []
         for ach in ACHIEVEMENTS:
-            if ach["id"] in achieved_ids:
-                # Если получено: иконка 🌙 и текст "Собрано"
-                clean_name = ach['name'].replace("Собрал ", "Собрано ").replace("Собрать ", "Собрано ")
-                achievement_blocks.append(f"🌙  ▎ {clean_name}")
+            raw_name = ach.get("name", "")
+            # Разделяем заголовок звания и текст условия по переносу строки
+            if "\n" in raw_name:
+                title, desc = raw_name.split("\n", 1)
             else:
-                # Если не получено: иконка 🃏, текст "Собрать" и прогресс
-                clean_name = ach['name'].replace("Собрал ", "Собрать ").replace("Собрано ", "Собрать ")
-                achievement_blocks.append(f"🃏  ▎ {clean_name} — {unique_count}/{ach['threshold']}")
+                title, desc = raw_name, ""
 
-        # Склеиваем всё сообщение
-        final_caption = (
-            "🏆 <b>Доступные достижения:</b>\n\n" +
-            "\n\n".join(achievement_blocks) +
-            "\n\n✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…"
+            title = title.strip()
+            desc = desc.strip()
+
+            if ach["id"] in achieved_ids:
+                # Достижение выполнено: иконка 🌙 и статус "Собрано"
+                clean_desc = desc.replace("Собрал ", "Собрано ").replace("Собрать ", "Собрано ")
+                block = f"🌙  ▎ <b>{title}</b>\n<blockquote>{clean_desc}</blockquote>"
+            else:
+                # Достижение не выполнено: иконка 🃏, статус "Собрать" и прогресс X/Y
+                clean_desc = desc.replace("Собрал ", "Собрать ").replace("Собрано ", "Собрать ")
+                block = f"🃏  ▎ <b>{title}</b>\n<blockquote>{clean_desc} — {unique_count}/{ach['threshold']}</blockquote>"
+
+            achievement_blocks.append(block)
+
+        final_text = (
+            "🏆 <b>Доступные достижения:</b>\n\n"
+            + "\n\n".join(achievement_blocks)
+            + "\n\n✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…"
         )
 
-        reply_markup = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")]]
-        )
+        reply_markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("< Назад", callback_data="back_to_main_collection")]
+        ])
 
-        try:
-            with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo:
-                await query.edit_message_media(
-                    media=InputMediaPhoto(
-                        media=photo, 
-                        caption=final_caption, 
-                        parse_mode=ParseMode.HTML
-                    ),
-                    reply_markup=reply_markup
-                )
-        except BadRequest as e:
-            logger.warning(f"Failed to show achievements media: {e}")
+        # Если предыдущее меню было с фотографией, удаляем его и отправляем текстовое сообщение
+        if query.message and query.message.photo:
             try:
-                with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo:
-                    await query.bot.send_photo(
-                        chat_id=query.from_user.id,
-                        photo=photo,
-                        caption=final_caption,
-                        reply_markup=reply_markup,
-                        parse_mode=ParseMode.HTML
-                    )
-            except Exception as new_send_e:
-                logger.error(f"Failed to send new photo: {new_send_e}")
+                await query.message.delete()
+            except Exception:
+                pass
+
+            new_msg = await context.bot.send_message(
+                chat_id=query.message.chat_id,
+                message_thread_id=getattr(query.message, "message_thread_id", None),
+                text=final_text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+            )
+            NOTEBOOK_MENU_OWNERSHIP[(new_msg.chat_id, new_msg.message_id)] = current_user_id
+        else:
+            await query.edit_message_text(
+                text=final_text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+            )
+            if query.message:
+                NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = current_user_id
 
     elif data == "buy_spins":
         user_data = await asyncio.to_thread(
