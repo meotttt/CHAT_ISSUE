@@ -9057,7 +9057,7 @@ def main():
     application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
-    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern="^cards_col_loveis$"))
+    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis(_\d+)?$"))
     application.add_handler(CallbackQueryHandler(moba_top_switch_callback, pattern="^moba_top_switch_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
 
