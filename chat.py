@@ -7968,7 +7968,6 @@ async def handle_cards_col_loveis(
     except Exception as e:
         logger.exception("Ошибка при отображении карточки Love is: %s", e)
 
-
 async def _open_love_is_menu(
     user_id: int,
     username: str,
@@ -7977,7 +7976,7 @@ async def _open_love_is_menu(
     message_thread_id: int | None = None,
     query: CallbackQuery | None = None,
 ):
-    """Открывает блокнот Love is в формате Rich Message с кнопками внутри пузыря."""
+    """Генерирует фотокарточку блокнота Love is (1280x720) и отправляет её с кнопками."""
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
     moba_user = await asyncio.to_thread(get_moba_user, user_id)
 
@@ -7989,10 +7988,10 @@ async def _open_love_is_menu(
     bot_uid = (moba_user or {}).get("bot_user_id")
     uid_str = str(bot_uid).zfill(4) if bot_uid is not None else str(user_id)[-4:]
 
-    # Игровой ник или имя Telegram
+    # Никнейм
     nickname = (moba_user or {}).get("nickname") or username or "Игрок"
 
-    # Высшее звание из достижений Love is
+    # Высшее звание из достижений
     user_achs = set((user_data or {}).get("achievements", []))
     title = "Без звания"
     for ach in reversed(ACHIEVEMENTS):
@@ -8004,88 +8003,77 @@ async def _open_love_is_menu(
                 title = raw_title
             break
 
-    safe_nick = html.escape(str(nickname))
-    safe_title = html.escape(str(title))
+    # Загружаем аватар пользователя
+    avatar_bytes = None
+    try:
+        photos = await context.bot.get_user_profile_photos(user_id=user_id, limit=1)
+        if photos.photos:
+            file_obj = await context.bot.get_file(photos.photos[0][-1].file_id)
+            buf = BytesIO()
+            await file_obj.download_to_memory(out=buf)
+            avatar_bytes = buf.getvalue()
+        elif DEFAULT_PROFILE_IMAGE and os.path.exists(DEFAULT_PROFILE_IMAGE):
+            with open(DEFAULT_PROFILE_IMAGE, "rb") as f:
+                avatar_bytes = f.read()
+    except Exception as av_err:
+        logger.warning(f"Не удалось получить аватар для Love is: {av_err}")
 
-    keyboard_rows = [
-        [
-            InlineKeyboardButton(
-                f"❤️‍🔥 Мои вкладыши ({cards_count}/{NUM_PHOTOS})",
-                callback_data="cards_col_loveis_0",
-            )
-        ],
+    # Генерируем картинку 1280x720 через Pillow
+    card_buf = await asyncio.to_thread(
+        build_loveis_card_image,
+        avatar_bytes=avatar_bytes,
+        nickname=nickname,
+        uid_str=uid_str,
+        title=title,
+        cards_count=cards_count,
+        total_cards=NUM_PHOTOS,
+        spins=spins,
+        crystals=crystals,
+    )
+
+    caption = (
+        f"📙 <b>Блокнот Love is…</b>\n"
+        f"<blockquote>🔖 Собрано вкладышей: <b>{cards_count}/{NUM_PHOTOS}</b>\n"
+        f"🧧 Жетоны: <b>{spins}</b> | 🧩 Фрагменты: <b>{crystals}</b></blockquote>"
+    )
+
+    keyboard = [
+        [InlineKeyboardButton(f"❤️‍🔥 Мои вкладыши ({cards_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis_0")],
         [
             InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
             InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
         ],
+        [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")],
     ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
 
-    buttons_html = inline_rows_to_rich_html(keyboard_rows)
-
-    rich_html = (
-        "<b>📙 БЛОКНОТ «❤️‍🔥 LOVE IS…»</b>"
-        f"<blockquote>👤 <b>Игрок:</b> {safe_nick}\n"
-        f"🔖 <b>UID:</b> {uid_str}\n"
-        f"👑 <b>Звание:</b> {safe_title}</blockquote>"
-        "<table>"
-        f"<tr><th>🃏 Вкладыши</th><td>{cards_count}/{NUM_PHOTOS}</td></tr>"
-        f"<tr><th>🧧 Жетоны</th><td>{spins}</td></tr>"
-        f"<tr><th>🧩 Фрагменты</th><td>{crystals}</td></tr>"
-        "</table>"
-        f"{buttons_html}"
-    )
-
-    # 1. Если пришли по кнопке и старое сообщение было с фото (например, возврат из просмотра карт)
+    # 1. Если сообщение уже было с фото — бесшовно обновляем картинку
     if query and query.message and query.message.photo:
-        sent = await send_rich_message(
-            bot_token=context.bot.token,
-            chat_id=chat_id,
-            html_content=rich_html,
-            message_thread_id=message_thread_id,
+        card_buf.seek(0)
+        await query.edit_message_media(
+            media=InputMediaPhoto(media=card_buf, caption=caption, parse_mode=ParseMode.HTML),
+            reply_markup=reply_markup,
         )
-        if sent and sent.get("message_id"):
-            NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+        NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
+
+    # 2. Если пришли из текста или вызвали команду словом «блокнот»
+    else:
+        if query and query.message:
             try:
                 await query.message.delete()
             except Exception:
                 pass
 
-    # 2. Если пришли по кнопке из текстового/Rich сообщения — редактируем на месте
-    elif query and query.message:
-        result = await edit_rich_message(
-            bot_token=context.bot.token,
+        card_buf.seek(0)
+        new_msg = await context.bot.send_photo(
             chat_id=chat_id,
-            message_id=query.message.message_id,
-            html_content=rich_html,
-        )
-        if result is not None and result is not False:
-            NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
-        else:
-            # Если сообщение нельзя было отредактировать, отправляем новое
-            sent = await send_rich_message(
-                bot_token=context.bot.token,
-                chat_id=chat_id,
-                html_content=rich_html,
-                message_thread_id=message_thread_id,
-            )
-            if sent and sent.get("message_id"):
-                NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
-                try:
-                    await query.message.delete()
-                except Exception:
-                    pass
-
-    # 3. Если вызвали команду текстом («блокнот»)
-    else:
-        sent = await send_rich_message(
-            bot_token=context.bot.token,
-            chat_id=chat_id,
-            html_content=rich_html,
             message_thread_id=message_thread_id,
+            photo=card_buf,
+            caption=caption,
+            reply_markup=reply_markup,
+            parse_mode=ParseMode.HTML,
         )
-        if sent and sent.get("message_id"):
-            NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
-
+        NOTEBOOK_MENU_OWNERSHIP[(new_msg.chat_id, new_msg.message_id)] = user_id
 
 async def show_love_is_menu(update_or_query, context: ContextTypes.DEFAULT_TYPE):
     """Вызывается при вводе команды «блокнот» или нажатии show_love_is_menu."""
