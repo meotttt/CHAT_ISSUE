@@ -7629,12 +7629,12 @@ async def check_and_award_achievements(update_or_user_id, context: ContextTypes.
             reward = ach["reward"]
             if reward["type"] == "spins":
                 user_data["spins"] = user_data.get("spins", 0) + int(reward["amount"])
-                msg = f"🏆 Достижение: {ach['name']}\n🧧 Вы получили {reward['amount']} жетонов!"
+                msg = f"🏆 Получено достижение! {ach['name']}\nПолучено 🧧 {reward['amount']} жетонов!"
             elif reward["type"] == "crystals":
                 user_data["crystals"] = user_data.get("crystals", 0) + int(reward["amount"])
-                msg = f"🏆 Достижение: {ach['name']}\nВам начислено {reward['amount']} 🧩!"
+                msg = f"🏆 Получено достижение! {ach['name']}\nВам начислено {reward['amount']} 🧩!"
             else:
-                msg = f"🏆 Достижение: {ach['name']}\nНаграда получена!"
+                msg = f"🏆 Получено достижение!  {ach['name']}\nНаграда получена!"
 
             user_data.setdefault("achievements", []).append(ach_id)
             newly_awarded.append(msg)
