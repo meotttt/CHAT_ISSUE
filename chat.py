@@ -8163,13 +8163,13 @@ async def send_command_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         raise
 
-@check_menu_owner
 async def unified_button_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data
     current_user_id = query.from_user.id
     current_user_first_name = query.from_user.first_name
     current_user_username = query.from_user.username
+
     # --- БЛОК БЕСПЛАТНЫХ ПОКУПОК ДЛЯ АДМИНИСТРАТОРА ---
     if data and data.startswith("admin_free_"):
         if current_user_id != ADMIN_ID:
@@ -8186,7 +8186,6 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 user["diamonds"] += amount
                 await asyncio.to_thread(save_moba_user, user)
 
-                
                 await query.edit_message_text(
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💎</b> за 0 ⭐️ (Привилегия Создателя).\n"
@@ -8204,7 +8203,6 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 user["coins"] += amount
                 await asyncio.to_thread(save_moba_user, user)
 
-
                 await query.edit_message_text(
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
@@ -8215,58 +8213,6 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
             except Exception as e:
                 await query.answer("Ошибка начисления", show_alert=True)
 
-
-        elif data and data.startswith("mobatop_"):
-        # МОМЕНТАЛЬНО гасим часики загрузки у Telegram
-        await query.answer()
-
-        if data == "mobatop_ignore":
-            return
-
-        # Парсим параметры: mobatop_v:season_s:chat_p:2
-        params = {}
-        for token in data.replace("mobatop_", "").split("_"):
-            if ":" in token:
-                k, v = token.split(":", 1)
-                params[k] = v
-
-        view = params.get("v", "season")
-        scope = params.get("s", "chat")
-        try:
-            page = int(params.get("p", 1))
-        except ValueError:
-            page = 1
-
-        target_chat_id = (
-            query.message.chat_id
-            if query.message and query.message.chat and query.message.chat.type in ("group", "supergroup")
-            else None
-        )
-
-        msg_text, markup = await _build_moba_leaderboard_message(
-            context=context,
-            chat_id=target_chat_id,
-            view=view,
-            scope=scope,
-            page=page,
-            current_user_id=query.from_user.id,
-        )
-
-        try:
-            await query.edit_message_text(
-                text=msg_text,
-                reply_markup=markup,
-                parse_mode=ParseMode.HTML,
-            )
-        except BadRequest as e:
-            if "Message is not modified" not in str(e):
-                logger.warning(f"mobatop edit error: {e}")
-
-
-
-
-
-        
         # 3. Бесплатный премиум
         elif payload == "premium_30":
             current_time_utc = datetime.now(timezone.utc)
@@ -8284,6 +8230,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
             )
         return
     # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
+
 
     await asyncio.to_thread(update_gospel_game_user_cached_data, current_user_id, current_user_first_name,
                             current_user_username)
