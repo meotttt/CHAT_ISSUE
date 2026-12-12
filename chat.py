@@ -77,7 +77,7 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
         f"Привет, {chat_title} 👋\n"
         "Спасибо, что добавили меня в чатик!\n\n"
         "<blockquote>Начни играть уже сейчас с команд:\n"
-        "«моба»\n"
+        "«моба» и\n"
         "«регнуть»</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="url" url="{safe_url}">'
