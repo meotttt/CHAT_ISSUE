@@ -8551,29 +8551,50 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         unique_count = len(user_data.get("cards", {}))
         achieved_ids = set(user_data.get("achievements", []))
 
-        lines = ["🏆 <b>Доступные достижения:</b> \n"]
+        # Формируем блоки достижений
+        achievement_blocks = []
         for ach in ACHIEVEMENTS:
             if ach["id"] in achieved_ids:
-                lines.append(
-                    f"/n🌙 ▎ {ach['name']} ")
+                # Если получено: иконка 🌙 и текст "Собрано"
+                clean_name = ach['name'].replace("Собрал ", "Собрано ").replace("Собрать ", "Собрано ")
+                achievement_blocks.append(f"🌙  ▎ {clean_name}")
             else:
-                lines.append(f"\n🃏 ▎ {ach['name']} — {unique_count}/{ach['threshold']}\n")
+                # Если не получено: иконка 🃏, текст "Собрать" и прогресс
+                clean_name = ach['name'].replace("Собрал ", "Собрать ").replace("Собрано ", "Собрать ")
+                achievement_blocks.append(f"🃏  ▎ {clean_name} — {unique_count}/{ach['threshold']}")
 
-        lines.append("✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…")
+        # Склеиваем всё сообщение
+        final_caption = (
+            "🏆 <b>Доступные достижения:</b>\n\n" +
+            "\n\n".join(achievement_blocks) +
+            "\n\n✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…"
+        )
+
         reply_markup = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")]])
+            [[InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")]]
+        )
+
         try:
-            await query.edit_message_media(
-                media=InputMediaPhoto(media=open(COLLECTION_MENU_IMAGE_PATH, "rb"), caption="\n".join(lines)),
-                reply_markup=reply_markup)
+            with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo:
+                await query.edit_message_media(
+                    media=InputMediaPhoto(
+                        media=photo, 
+                        caption=final_caption, 
+                        parse_mode=ParseMode.HTML
+                    ),
+                    reply_markup=reply_markup
+                )
         except BadRequest as e:
             logger.warning(f"Failed to show achievements media: {e}")
             try:
-                await query.bot.send_photo(
-                    chat_id=query.from_user.id,
-                    photo=open(COLLECTION_MENU_IMAGE_PATH, "rb"),
-                    caption="\n".join(lines),
-                    reply_markup=reply_markup)
+                with open(COLLECTION_MENU_IMAGE_PATH, "rb") as photo:
+                    await query.bot.send_photo(
+                        chat_id=query.from_user.id,
+                        photo=photo,
+                        caption=final_caption,
+                        reply_markup=reply_markup,
+                        parse_mode=ParseMode.HTML
+                    )
             except Exception as new_send_e:
                 logger.error(f"Failed to send new photo: {new_send_e}")
 
