@@ -81,7 +81,7 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
         "«регнуть»</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="url" url="{safe_url}">'
-        "📢 Канал новостей"
+        "Руководство"
         "</tg-button>"
         "</tg-button-row>"
     )
