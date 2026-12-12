@@ -4347,6 +4347,63 @@ async def _build_moba_leaderboard_message(
     keyboard_buttons.append(nav_row)
 
     return message_text, InlineKeyboardMarkup(keyboard_buttons)
+async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Отдельный обработчик для всех кнопок топа (mobatop_...)."""
+    query = update.callback_query
+    if not query:
+        return
+
+    # 1. Мгновенно гасим часики у Telegram
+    await query.answer()
+
+    data = query.data or ""
+    if data == "mobatop_ignore":
+        return
+
+    # 2. Разбираем параметры из строки вида: mobatop_v:all_s:global_p:1
+    view = "season"
+    scope = "global"
+    page = 1
+
+    try:
+        raw_payload = data.replace("mobatop_", "")
+        tokens = raw_payload.split("_")
+        for token in tokens:
+            if token.startswith("v:"):
+                view = token.split(":", 1)[1]
+            elif token.startswith("s:"):
+                scope = token.split(":", 1)[1]
+            elif token.startswith("p:"):
+                page = int(token.split(":", 1)[1])
+    except Exception as parse_err:
+        logger.warning(f"Ошибка парсинга callback топа ({data}): {parse_err}")
+
+    # 3. Определяем чат (если открыт топ чата)
+    target_chat_id = None
+    if scope == "chat" and query.message and query.message.chat:
+        if query.message.chat.type in ("group", "supergroup"):
+            target_chat_id = query.message.chat.id
+
+    # 4. Собираем обновленный текст и кнопки
+    msg_text, markup = await _build_moba_leaderboard_message(
+        context=context,
+        chat_id=target_chat_id,
+        view=view,
+        scope=scope,
+        page=page,
+        current_user_id=query.from_user.id,
+    )
+
+    # 5. Редактируем сообщение
+    try:
+        await query.edit_message_text(
+            text=msg_text,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML,
+        )
+    except BadRequest as e:
+        if "Message is not modified" not in str(e):
+            logger.warning(f"mobatop_callback_handler edit error: {e}")
 
 async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Глобальный рейтинг всех игроков («моба топ вся» и /top)."""
@@ -8859,15 +8916,14 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern="^cards_col_loveis$"))
+    application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
 
 
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
     application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
-    application.add_handler(
-    CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$")
-)
+    application.add_handler(CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$"))
 
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections_page_"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections$"))
@@ -8888,8 +8944,7 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
     application.add_handler(CallbackQueryHandler(handle_cards_favorites, pattern=r"^cards_favorites_\d+$"))
     application.add_handler(CallbackQueryHandler(toggle_favorite_callback, pattern=r"^fav_t:(moba|love):\d+$"))
-    application.add_handler(
-    CommandHandler("registerstar", register_star_payment_command)
+    application.add_handler(    CommandHandler("registerstar", register_star_payment_command)
 )
 
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
