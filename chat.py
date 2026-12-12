@@ -4421,7 +4421,7 @@ async def _build_moba_leaderboard_message(
         "all": "🪐 Топ моблеров (за всё время):",
         "cards": "🃏 Топ моблеров (по картам):",
     }
-    scope_title = "Рейтинг чата" if scope == "chat" else "Общий рейтинг"
+    scope_title = "Рейтинг чата" if scope == "chat" else "Глобальный рейтинг"
     title = f"🏆 <b>MOBA • {scope_title}</b>\n{view_titles.get(view, '')}"
     message_text = f"{title}\n\n"
 
