@@ -8299,7 +8299,7 @@ async def gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)     
+async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):    
     message = update.effective_message
     if not message or not message.text:
         return
