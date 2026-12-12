@@ -4218,74 +4218,65 @@ _TG_DISPLAY_NAME_CACHE: dict[int, tuple[float, str]] = {}
 _TG_NAME_CACHE_TTL = 3600
 
 
-async def _resolve_tg_display_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> str:
-    now_ts = time.time()
-    cached = _TG_DISPLAY_NAME_CACHE.get(uid)
-    if cached and (now_ts - cached[0]) < _TG_NAME_CACHE_TTL:
-        return cached[1]
-    name = ""
-    try:
-        chat_obj = await context.bot.get_chat(uid)
-        if getattr(chat_obj, "username", None):
-            name = f"@{chat_obj.username}"
-        elif getattr(chat_obj, "first_name", None):
-            name = chat_obj.first_name
-        elif getattr(chat_obj, "full_name", None):
-            name = chat_obj.full_name
-    except Exception:
-        name = ""
-    if name:
-        _TG_DISPLAY_NAME_CACHE[uid] = (now_ts, name)
-    return name
+
+
 
 
 
 async def _resolve_tg_display_name(context: ContextTypes.DEFAULT_TYPE, uid: int) -> str:
+    """Получает отображаемый ник/имя Telegram-профиля (first_name / full_name)."""
     now_ts = time.time()
     cached = _TG_DISPLAY_NAME_CACHE.get(uid)
     if cached and (now_ts - cached[0]) < 3600:
         return cached[1]
+
     name = ""
     try:
         chat_obj = await context.bot.get_chat(uid)
-        if getattr(chat_obj, "username", None):
-            name = f"@{chat_obj.username}"
-        elif getattr(chat_obj, "first_name", None):
-            name = chat_obj.first_name
+        # Приоритет: имя в Telegram (first_name), а не юзернейм (@...)
+        if getattr(chat_obj, "first_name", None):
+            name = chat_obj.first_name.strip()
+            if getattr(chat_obj, "last_name", None):
+                name = f"{name} {chat_obj.last_name.strip()}"
         elif getattr(chat_obj, "full_name", None):
-            name = chat_obj.full_name
+            name = chat_obj.full_name.strip()
+        elif getattr(chat_obj, "username", None):
+            name = chat_obj.username.strip()
     except Exception:
         name = ""
+
     if name:
         _TG_DISPLAY_NAME_CACHE[uid] = (now_ts, name)
     return name
+
+
 
 
 async def _build_moba_leaderboard_message(
     context: ContextTypes.DEFAULT_TYPE,
     chat_id: int | None,
-    view: str,
-    scope: str,
+    view: str,          # 'season', 'all', 'cards'
+    scope: str,         # 'chat' или 'global'
     page: int = 1,
     current_user_id: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
     filter_chat = chat_id if scope == "chat" else None
-    metric_map = {"season": "stars_season", "all": "stars_all", "cards": "cards"}
+
+    metric_map = {"season": "stars_season","all": "stars_all","cards": "cards",}
     order_by = metric_map.get(view, "stars_season")
 
-    offset = max(0, (page - 1) * MOBA_TOP_PAGE_SIZE)
-    # Запрашиваем на 1 больше, чтобы точно знать, есть ли следующая страница
-    raw_rows = await asyncio.to_thread(
+    total_count = await asyncio.to_thread(get_moba_leaderboard_count, order_by, filter_chat)
+    total_pages = max(1, (total_count + MOBA_TOP_PAGE_SIZE - 1) // MOBA_TOP_PAGE_SIZE)
+    page = max(1, min(page, total_pages))
+
+    offset = (page - 1) * MOBA_TOP_PAGE_SIZE
+    leaderboard_data = await asyncio.to_thread(
         get_moba_leaderboard_paged,
         order_by,
-        MOBA_TOP_PAGE_SIZE + 1,
+        MOBA_TOP_PAGE_SIZE,
         offset,
         chat_id=filter_chat,
     )
-    has_next_page = len(raw_rows) > MOBA_TOP_PAGE_SIZE
-    leaderboard_data = raw_rows[:MOBA_TOP_PAGE_SIZE]
-    has_prev_page = page > 1
-
     user_rank = None
     if current_user_id:
         rank_metric = "stars" if view == "season" else ("stars_all_time" if view == "all" else "cards")
@@ -4299,7 +4290,8 @@ async def _build_moba_leaderboard_message(
         "cards": "🃏 Топ моблеров (по картам):",
     }
     scope_title = "Рейтинг чата" if scope == "chat" else "Общий рейтинг"
-    message_text = f"🏆 <b>MOBA • {scope_title}</b>\n{view_titles.get(view, '')}\n\n"
+    title = f"🏆 <b>MOBA • {scope_title}</b>\n{view_titles.get(view, '')}"
+    message_text = f"{title}\n\n"
 
     if not leaderboard_data:
         message_text += "<i>Пока нет активных пользователей.</i>"
@@ -4312,15 +4304,13 @@ async def _build_moba_leaderboard_message(
             rank = start_rank + idx
             uid = r.get("user_id")
 
+            # Никнейм: сначала игровой ник (если не "моблер"), иначе Telegram-имя
             raw_nick = (r.get("nickname") or "").strip()
             if raw_nick and raw_nick.lower() != "моблер":
                 nick = html.escape(raw_nick)
             else:
-                tg_user = r.get("telegram_username") or r.get("username_cached") or r.get("username")
                 tg_first = r.get("first_name_cached") or r.get("first_name")
-                if tg_user and str(tg_user).strip():
-                    nick = f"@{html.escape(str(tg_user).lstrip('@').strip())}"
-                elif tg_first and str(tg_first).strip():
+                if tg_first and str(tg_first).strip():
                     nick = html.escape(str(tg_first).strip())
                 else:
                     resolved = await _resolve_tg_display_name(context, uid) if uid else ""
@@ -4328,8 +4318,8 @@ async def _build_moba_leaderboard_message(
 
             is_prem = bool(r.get("premium_until") and r["premium_until"] > now)
             prem_icon = " 🚀" if is_prem else ""
-            val = r.get("val", 0)
 
+            val = r.get("val", 0)
             if view in ("season", "all"):
                 rank_res = get_rank_info(val)
                 rank_name = rank_res[0] if isinstance(rank_res, (tuple, list)) else str(rank_res)
@@ -4347,25 +4337,41 @@ async def _build_moba_leaderboard_message(
         if user_rank:
             message_text += f"\n<i>— Вы на {user_rank} месте</i>"
 
+    # --- Кнопки переключения категорий ---
     keyboard_buttons = []
     mode_row = []
+
     if view != "season":
-        mode_row.append(InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1"))
+        mode_row.append(
+            InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1")
+        )
     if view != "all":
-        mode_row.append(InlineKeyboardButton("🪐 За всё время", callback_data=f"mobatop_v:all_s:{scope}_p:1"))
+        mode_row.append(
+            InlineKeyboardButton("🪐 За всё время", callback_data=f"mobatop_v:all_s:{scope}_p:1")
+        )
     if view != "cards":
-        mode_row.append(InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1"))
+        mode_row.append(
+            InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1")
+        )
+
     if mode_row:
         keyboard_buttons.append(mode_row)
 
-    # Показываем пагинацию ТОЛЬКО если страниц действительно больше одной
-    if has_prev_page or has_next_page:
+    # --- Пагинация: ТОЛЬКО ЕСЛИ СТРАНИЦ > 1 ---
+    if total_pages > 1:
         nav_row = []
-        if has_prev_page:
-            nav_row.append(InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}"))
-        nav_row.append(InlineKeyboardButton(f"Стр. {page}", callback_data="mobatop_ignore"))
-        if has_next_page:
-            nav_row.append(InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}"))
+        if page > 1:
+            nav_row.append(
+                InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}")
+            )
+        # Выводим формат (2/3), (1/5) и т.д.
+        nav_row.append(
+            InlineKeyboardButton(f"{page}/{total_pages}", callback_data="mobatop_ignore")
+        )
+        if page < total_pages:
+            nav_row.append(
+                InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}")
+            )
         keyboard_buttons.append(nav_row)
 
     return message_text, InlineKeyboardMarkup(keyboard_buttons)
