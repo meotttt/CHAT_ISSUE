@@ -7692,7 +7692,8 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             chosen_card_id = int(random.choice(new_card_ids_available))
             is_new_card = True
             await update.message.reply_text(
-                "Вы потратили жетон и получили уникальную карточку! Следующую команду можно написать через 10 минут.")
+                "<b>Вы потратили жетон и получили уникальную карточку! </b>\n<blockquote>Ожидание следующей карты снижено до 10 минут!\n </blockquote><b>10 🧧 >> 9 🧧</b>")
+
         else:
             chosen_card_id = int(random.choice(list(owned_card_ids_set))) if owned_card_ids_set else random.choice(
                 range(1, NUM_PHOTOS + 1))
@@ -7737,8 +7738,7 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
         caption_suffix_actual = (
-            f"\n\n👀 Это повторная карточка!\n"
-            f"Вы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов!"
+            f"Вы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов за повторку!"
         )
 
     photo_path = PHOTO_DETAILS[chosen_card_id]["path"]
