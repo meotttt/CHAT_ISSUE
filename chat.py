@@ -4502,7 +4502,7 @@ async def _build_moba_leaderboard_message(
                 nick = html.escape(nick)
 
             is_prem = bool(r.get("premium_until") and r["premium_until"] > now)
-            prem_icon = " 🚀" if is_prem else ""
+            prem_icon = "🚀 " if is_prem else ""
 
             val = r.get("val", 0)
             if view in ("season", "all"):
@@ -4517,7 +4517,7 @@ async def _build_moba_leaderboard_message(
             else:
                 score_str = f"<b>{val}</b> шт."
 
-            lines.append(f"<code>{rank}.</code> {nick}{prem_icon} — {score_str}")
+            lines.append(f"<code>{rank}.</code> {prem_icon}{nick} — {score_str}")
 
         message_text += f"<blockquote>{chr(10).join(lines)}</blockquote>"
 
