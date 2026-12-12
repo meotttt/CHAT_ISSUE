@@ -8387,6 +8387,73 @@ async def send_command_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
             or "message to edit not found" in error):
             return
         raise
+def exchange_laviska_spins(user_id: int, spins_to_buy: int):
+    """Атомарно обменивает фрагменты на жетоны."""
+    conn = None
+
+    try:
+        if spins_to_buy not in (1, 5):
+            raise ValueError("Некорректное количество жетонов")
+
+        total_cost = SPIN_COST * spins_to_buy
+        conn = get_db_connection()
+
+        with conn.cursor(cursor_factory=DictCursor) as cursor:
+            cursor.execute(
+                "SELECT data FROM laviska_users WHERE user_id = %s FOR UPDATE",
+                (user_id,),
+            )
+            row = cursor.fetchone()
+
+            if not row:
+                conn.rollback()
+                return "not_found", None
+
+            user_data = row["data"]
+            if not isinstance(user_data, dict):
+                raise ValueError("Некорректные данные профиля Love is")
+
+            crystals = int(user_data.get("crystals") or 0)
+            spins = int(user_data.get("spins") or 0)
+
+            if crystals < 0 or spins < 0:
+                raise ValueError("Баланс не может быть отрицательным")
+
+            if crystals < total_cost:
+                conn.rollback()
+                return "not_enough", {
+                    "crystals": crystals,
+                    "cost": total_cost,
+                }
+
+            user_data["crystals"] = crystals - total_cost
+            user_data["spins"] = spins + spins_to_buy
+
+            cursor.execute(
+                """
+                UPDATE laviska_users
+                SET data = %s, updated_at = NOW()
+                WHERE user_id = %s
+                """,
+                (json.dumps(user_data, ensure_ascii=False), user_id),
+            )
+
+        conn.commit()
+
+        return "success", {
+            "crystals": user_data["crystals"],
+            "spins": user_data["spins"],
+        }
+
+    except Exception:
+        if conn:
+            conn.rollback()
+        logger.exception("Ошибка обмена жетонов Love is для user_id=%s", user_id)
+        return "error", None
+
+    finally:
+        if conn:
+            conn.close()
 
 async def unified_button_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -8598,52 +8665,56 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         crystals = user_data.get("crystals", 0) or 0
         spins = user_data.get("spins", 0) or 0
 
-        rich_html = (
+        message_text = (
             "<b>🧧 Обмен на жетоны</b><br>"
-
-            "<table>"
-            f"<tr><th>🧧 Жетоны</th><td>{spins}</td></tr>"
-            f"<tr><th>🧩 Фрагменты</th><td>{crystals}</td></tr>"
-            "</table>"
-                        f"{buttons_html}"
-    )
+            f"<blockquote>В наличии: {crystals} 🧩 фрагментов<br>"
+            f"Ваши жетоны: {spins} 🧧</blockquote>"
+        )
 
         keyboard_rows = [
-            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩]",callback_data="exchange_crystals_for_spin",)], 
-            [InlineKeyboardButton(f"🧧 5 жетонов [{cost_5} 🧩]",callback_data="exchange_crystals_for_5_spins",)],
-            [InlineKeyboardButton("< Назад",callback_data="back_to_main_collection",)],
+            [
+                InlineKeyboardButton(
+                    f"🧧 1 жетон [{SPIN_COST} 🧩]",
+                    callback_data="exchange_crystals_for_spin",
+                ),
+                InlineKeyboardButton(
+                    f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",
+                    callback_data="exchange_crystals_for_5_spins",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    "< Назад",
+                    callback_data="back_to_main_collection",
+                )
+            ],
         ]
 
-        rich_html = message_text + inline_rows_to_rich_html(keyboard_rows)
+        buttons_html = inline_rows_to_rich_html(keyboard_rows)
+        rich_html = f"{message_text}{buttons_html}"
         chat_id = query.message.chat_id
         message_id = query.message.message_id
+        thread_id = getattr(query.message, "message_thread_id", None)
 
         if query.message.photo:
-            # Обычное фото нельзя заменить Rich-сообщением через
-            # editMessageText, поэтому сначала отправляем новое меню.
             try:
                 sent = await send_rich_message(
                     bot_token=context.bot.token,
                     chat_id=chat_id,
                     html_content=rich_html,
+                    message_thread_id=thread_id,
                 )
             except Exception:
                 logger.exception("Не удалось отправить меню обмена жетонов")
                 return
 
             if sent and sent.get("message_id"):
-                NOTEBOOK_MENU_OWNERSHIP[
-                    (chat_id, sent["message_id"])
-                ] = current_user_id
-
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = current_user_id
                 try:
                     await query.message.delete()
                 except Exception:
-                    logger.exception(
-                        "Не удалось удалить старое сообщение меню жетонов"
-                    )
+                    logger.exception("Не удалось удалить старое сообщение меню жетонов")
         else:
-            # Текстовое или Rich-сообщение редактируем на месте.
             try:
                 result = await edit_rich_message(
                     bot_token=context.bot.token,
@@ -8656,81 +8727,137 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                 return
 
             if result is not None and result is not False:
-                NOTEBOOK_MENU_OWNERSHIP[
-                    (chat_id, message_id)
-                ] = current_user_id
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = current_user_id
+
 
 
     elif data in ("exchange_crystals_for_spin", "exchange_crystals_for_5_spins"):
-        user_data = await asyncio.to_thread(
-            get_user_data, current_user_id, current_user_username
-        )
+        if not query.message:
+            await query.answer("Сообщение недоступно.", show_alert=True)
+            return
 
-        if not user_data:
-            await query.answer("Не удалось загрузить данные профиля.", show_alert=True)
+        chat_id = query.message.chat_id
+        message_id = query.message.message_id
+
+        owner_id = NOTEBOOK_MENU_OWNERSHIP.get((chat_id, message_id))
+        if owner_id is not None and owner_id != current_user_id:
+            await query.answer("Это меню другого игрока.", show_alert=True)
             return
 
         spins_to_buy = 5 if data == "exchange_crystals_for_5_spins" else 1
-        total_cost = SPIN_COST * spins_to_buy
-        current_crystals = user_data.get("crystals", 0)
 
-        # 1. Если фрагментов не хватает — показываем всплывающее окно и НЕ меняем сообщение
-        if current_crystals < total_cost:
+        status, result = await asyncio.to_thread(
+            exchange_laviska_spins,
+            current_user_id,
+            spins_to_buy,
+        )
+
+        if status == "not_found":
             await query.answer(
-                f"❌ Недостаточно фрагментов!\n"
-                f"Нужно: {total_cost} 🧩 (у вас: {current_crystals} 🧩)",
+                "Не удалось найти профиль Love is.",
                 show_alert=True,
             )
             return
 
-        # 2. Если всего хватает — списываем фрагменты и начисляем жетоны
-        user_data["crystals"] -= total_cost
-        user_data["spins"] = user_data.get("spins", 0) + spins_to_buy
-        await asyncio.to_thread(update_user_data, current_user_id, user_data)
+        if status == "not_enough":
+            await query.answer(
+                f"❌ Недостаточно фрагментов!\n"
+                f"Нужно: {result['cost']} 🧩 "
+                f"(у вас: {result['crystals']} 🧩)",
+                show_alert=True,
+            )
+            return
 
-        # 3. Кнопки покупки 1, 5 жетонов и кнопка Назад
-        cost_5 = SPIN_COST * 5
+        if status != "success":
+            await query.answer(
+                "Не удалось выполнить обмен. Попробуй позже.",
+                show_alert=True,
+            )
+            return
+
+        await query.answer(
+            f"✅ Куплено жетонов: {spins_to_buy}!",
+        )
+
         keyboard_rows = [
-            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩]",callback_data="exchange_crystals_for_spin",)], 
-            [InlineKeyboardButton(f"🧧 5 жетонов [{cost_5} 🧩]",callback_data="exchange_crystals_for_5_spins",)],
-            [InlineKeyboardButton("< Назад",callback_data="back_to_main_collection",)],
+            [
+                InlineKeyboardButton(
+                    f"🧧 1 жетон [{SPIN_COST} 🧩]",
+                    callback_data="exchange_crystals_for_spin",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",
+                    callback_data="exchange_crystals_for_5_spins",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    "< Назад",
+                    callback_data="back_to_main_collection",
+                )
+            ],
         ]
 
         spins_word = "жетон" if spins_to_buy == 1 else "жетонов"
-        message_text_success = (
-            f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b><br>"
-            f"<blockquote>Теперь у вас {user_data['spins']} жетонов и {user_data['crystals']} фрагментов!</blockquote>"
+
+        message_text = (
+            f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b>"
+            f"<blockquote>Теперь у вас {result['spins']} жетонов "
+            f"и {result['crystals']} фрагментов!</blockquote>"
         )
 
+        rich_html = message_text + inline_rows_to_rich_html(keyboard_rows)
 
-        rich_html = message_text_success + inline_rows_to_rich_html(keyboard_rows)
-        chat_id = query.message.chat_id
-        message_id = query.message.message_id
+        try:
+            if query.message.photo:
+                sent = await send_rich_message(
+                    bot_token=context.bot.token,
+                    chat_id=chat_id,
+                    message_thread_id=query.message.message_thread_id,
+                    html_content=rich_html,
+                )
 
-        # 4. Обновление сообщения (Rich-кнопки внутри пузыря)
-        if query.message.photo:
-            sent = await send_rich_message(
-                bot_token=context.bot.token,
-                chat_id=chat_id,
-                html_content=rich_html,
+                if sent and sent.get("message_id"):
+                    NOTEBOOK_MENU_OWNERSHIP[
+                        (chat_id, sent["message_id"])
+                    ] = current_user_id
+
+                    try:
+                        await query.message.delete()
+                    except Exception:
+                        logger.exception(
+                            "Не удалось удалить старое сообщение обмена"
+                        )
+                else:
+                    logger.warning(
+                        "Обмен выполнен, но новое меню не отправлено: user_id=%s",
+                        current_user_id,
+                    )
+            else:
+                edited = await edit_rich_message(
+                    bot_token=context.bot.token,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    html_content=rich_html,
+                )
+
+                if edited is not None and edited is not False:
+                    NOTEBOOK_MENU_OWNERSHIP[
+                        (chat_id, message_id)
+                    ] = current_user_id
+                else:
+                    logger.warning(
+                        "Обмен выполнен, но меню не обновлено: user_id=%s",
+                        current_user_id,
+                    )
+
+        except Exception:
+            logger.exception(
+                "Обмен выполнен, но возникла ошибка обновления меню: user_id=%s",
+                current_user_id,
             )
-            if sent and sent.get("message_id"):
-                NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = current_user_id
-                try:
-                    await query.message.delete()
-                except Exception:
-                    pass
-        else:
-            result = await edit_rich_message(
-                bot_token=context.bot.token,
-                chat_id=chat_id,
-                message_id=message_id,
-                html_content=rich_html,
-            )
-            if result is not None and result is not False:
-                NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = current_user_id
-
-        await query.answer(f"✅ Куплено жетонов: {spins_to_buy}!", show_alert=False)
 
     elif data == 'send_papa':
         try:
