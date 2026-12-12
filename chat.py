@@ -8700,8 +8700,8 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         # 3. Кнопки покупки 1, 5 жетонов и кнопка Назад
         cost_5 = SPIN_COST * 5
         keyboard_rows = [
-            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩]",callback_data="exchange_crystals_for_spin"),],
-               [InlineKeyboardButton(f"🧧 5 жетонов [{cost_5} 🧩]",callback_data="exchange_crystals_for_5_spins"),]],
+            [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩]",callback_data="exchange_crystals_for_spin"), 
+               InlineKeyboardButton(f"🧧 5 жетонов [{cost_5} 🧩]",callback_data="exchange_crystals_for_5_spins")],
             [InlineKeyboardButton("< Назад",callback_data="back_to_main_collection",)],
         ]
 
