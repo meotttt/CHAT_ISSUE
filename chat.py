@@ -1355,7 +1355,7 @@ COLLECTION_SHORT_MAP = {
     "KISHIN DENSETSU": "KD", "ATOMIC POP": "AP",
     "ATTACK ON TITAN": "AOT","NEOBEASTS": "NB",
     "SOUL VESSELS": "SV","EXORCIST": "EX",
-    "MYSTIC MEOW": "MM", "M-WORLD": "MW",
+    "MYSTIC MEOW • ": "MM", "M-WORLD": "MW",
     "SANRIO CHARASTERS": "SC", "CLOUD": "CL",
     "LIMITED": "LTD", "STUN": "ST",
     "THE ASPIRANTS": "ASP", "NARUTO": "NR",
@@ -6154,7 +6154,7 @@ def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
     bo = card_row.get('bo', '—')
     points = card_row.get('points', '—')
     diamonds = card_row.get('diamonds', 0)
-    caption = (f"<b>🃏 {collection} • {name}</b>\n"
+    caption = (f"<b>🃏 {collection} {name}</b>\n"
                f"<blockquote>Принесла вам  <b>{points}</b> очков!</blockquote>\n\n"
                f"✨ <b>Редкость</b> • <i>{rarity}</i>\n"
                f"💰<b> БО </b>•  <i>{bo}</i>\n\n"
