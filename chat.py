@@ -5930,8 +5930,12 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
                 callback_data="cards_col_moba",)])
 
     if love_count > 0:
-        keyboard_layout.append([InlineKeyboardButton(f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})",
-                callback_data="cards_col_loveis", ) ])
+        keyboard_layout.append([
+            InlineKeyboardButton(
+                f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})",
+                callback_data="cards_col_loveis_0_from_cards",
+            )
+        ])
 
     if moba_count == 0 and love_count == 0:
         msg_text = ("🃏 <b>У тебя пока нет карт</b>"
@@ -7875,7 +7879,7 @@ async def handle_cards_col_loveis(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    """Сразу открывает просмотр вкладышей Love is с фото и перелистыванием."""
+    """Открывает просмотр вкладышей Love is с динамической кнопкой возврата."""
     query = update.callback_query
     if not query or not query.from_user:
         return
@@ -7892,17 +7896,23 @@ async def handle_cards_col_loveis(
 
     await query.answer()
 
-    # Извлекаем индекс карточки (cards_col_loveis_0, cards_col_loveis_1 и т.д.)
+    # Разбираем callback вида: cards_col_loveis_0_from_notebook или cards_col_loveis_0_from_cards
     data = query.data or ""
     index = 0
-    if "_" in data and data.rsplit("_", 1)[-1].isdigit():
+    source = "cards"  # по умолчанию возврат в карты
+
+    if "_from_" in data:
+        base_part, src = data.rsplit("_from_", 1)
+        source = src  # 'notebook' или 'cards'
+        if "_" in base_part and base_part.rsplit("_", 1)[-1].isdigit():
+            index = int(base_part.rsplit("_", 1)[-1])
+    elif "_" in data and data.rsplit("_", 1)[-1].isdigit():
         index = int(data.rsplit("_", 1)[-1])
 
     username = query.from_user.username or query.from_user.first_name or str(user_id)
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
     cards_dict = (user_data or {}).get("cards", {})
 
-    # Список ID вкладышей, которые есть у игрока
     owned_ids = sorted([
         int(cid) for cid, qty in cards_dict.items()
         if qty > 0 and str(cid).isdigit() and int(cid) in PHOTO_DETAILS
@@ -7929,23 +7939,34 @@ async def handle_cards_col_loveis(
     is_fav = await asyncio.to_thread(is_card_favorite, user_id, "love", card_id)
     heart_icon = "❤️" if is_fav else "🤍"
 
+    # Стрелочки листания с сохранением источника перехода (_from_{source})
     nav = []
     if index > 0:
-        nav.append(InlineKeyboardButton("<", callback_data=f"cards_col_loveis_{index - 1}"))
+        nav.append(
+            InlineKeyboardButton("<", callback_data=f"cards_col_loveis_{index - 1}_from_{source}")
+        )
     nav.append(InlineKeyboardButton(heart_icon, callback_data=f"fav_t:love:{card_id}"))
     if index < len(owned_ids) - 1:
-        nav.append(InlineKeyboardButton(">", callback_data=f"cards_col_loveis_{index + 1}"))
+        nav.append(
+            InlineKeyboardButton(">", callback_data=f"cards_col_loveis_{index + 1}_from_{source}")
+        )
+
+    # Динамическая кнопка «Назад»:
+    if source == "notebook":
+        back_button = InlineKeyboardButton("« Блокнот", callback_data="back_to_main_collection")
+    else:
+        back_button = InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")
 
     keyboard = [
         nav,
         [
             InlineKeyboardButton(f"{index + 1}/{len(owned_ids)}", callback_data="moba_ignore"),
+            back_button,
         ],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     try:
-        # Если сообщение уже было с фото — бесшовно меняем фото
         if query.message and query.message.photo:
             with open(photo_path, "rb") as ph:
                 await query.edit_message_media(
@@ -7953,7 +7974,6 @@ async def handle_cards_col_loveis(
                     reply_markup=reply_markup,
                 )
         else:
-            # Если перешли из Rich-сообщения (текст) — удаляем текст и отправляем фото
             try:
                 await query.message.delete()
             except Exception:
@@ -8047,12 +8067,19 @@ async def _open_love_is_menu(
     )
 
     keyboard = [
-        [InlineKeyboardButton(f"❤️‍🔥 Мои вкладыши ({cards_count}/{NUM_PHOTOS})", callback_data="cards_col_loveis_0")],
+        [
+            InlineKeyboardButton(
+                f"❤️‍🔥 Мои вкладыши ({cards_count}/{NUM_PHOTOS})",
+                callback_data="cards_col_loveis_0_from_notebook",
+            )
+        ],
         [
             InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
             InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
         ],
-        ]
+        [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")],
+    ]
+
     reply_markup = InlineKeyboardMarkup(keyboard)
 
     # 1. Если сообщение уже было с фото — бесшовно обновляем картинку
@@ -9183,6 +9210,9 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis(_\d+)?$"))
     application.add_handler(CallbackQueryHandler(moba_top_switch_callback, pattern="^moba_top_switch_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
+    application.add_handler(
+        CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis")
+    )
 
 
     application.add_handler(
