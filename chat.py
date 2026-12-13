@@ -3591,14 +3591,14 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
     # 3. Слишком короткий
     if len(new_name) < MIN_NICK_LEN:
         await message.reply_text(
-            f"<b>Ник слишком короткий. Минимум — {MIN_NICK_LEN} символа</b>", parse_mode="HTML"
+            f"<b>👾 Ник слишком короткий</b> \n</blockquote>Минимум — {MIN_NICK_LEN} символа</blockquote>", parse_mode="HTML"
         )
         return
 
     # 4. Слишком длинный
     if len(new_name) > MAX_NICK_LEN:
         await message.reply_text(
-            f"<b>Ник слишком длинный. Максимум — {MAX_NICK_LEN} символов</b>",parse_mode="HTML"
+            f"<b>👾 Ник слишком длинный</b> \n<blockquote>Максимум — {MAX_NICK_LEN} символов</blockquote>",parse_mode="HTML"
         )
         return
 
