@@ -7804,16 +7804,16 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not owned_card_ids_set:  # Проверяем, что это действительно первая карточка
             user_data["first_card_date"] = datetime.now(timezone.utc).isoformat()
         caption_suffix_actual = (
-            "\n\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
+            "\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
             "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>"
         )
     else:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
         caption_suffix_actual = ( 
-            "\n\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
+            "\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
             "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>"
-            f"\nВы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов за повторку!")
+            f"\n<b>Вы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов за повторку!</b>")
         
     photo_path = PHOTO_DETAILS[chosen_card_id]["path"]
     base_caption = html.escape(PHOTO_DETAILS[chosen_card_id]["caption"])
@@ -7832,9 +7832,7 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception as e:
         await update.message.reply_text(f"Произошла ошибка при отправке фото: {e}")
         logger.error(f"Error sending photo: {e}", exc_info=True)
-
     await check_and_award_achievements(update, context, user_data)
-
     await asyncio.to_thread(update_user_data, user_id, user_data)
 
 
