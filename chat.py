@@ -5627,12 +5627,12 @@ async def shop_packs_diamonds(query, user):
         f"<b>Текущий баланс • {user['diamonds']}💎</b>"
     )
     keyboard_rows = [
-        [InlineKeyboardButton("Regular pack • [1100💎]", callback_data="confirm_pack_1"),
-         InlineKeyboardButton("Rare pack • [1300💎]", callback_data="confirm_pack_2"),
-         InlineKeyboardButton("Exclusive pack • [1600💎]", callback_data="confirm_pack_3")],
-        [InlineKeyboardButton("Epic pack • [2100💎]", callback_data="confirm_pack_4"),
-         InlineKeyboardButton("Collectible pack •[3000💎]", callback_data="confirm_pack_5"),
-         InlineKeyboardButton("LIMITED pack • [5000💎]", callback_data="confirm_pack_ltd")],
+        [InlineKeyboardButton("Regular pack • [1100💎]", callback_data="confirm_pack_1")],
+         [InlineKeyboardButton("Rare pack • [1300💎]", callback_data="confirm_pack_2")],
+         [InlineKeyboardButton("Exclusive pack • [1600💎]", callback_data="confirm_pack_3")],
+        [InlineKeyboardButton("Epic pack • [2100💎]", callback_data="confirm_pack_4")],
+        [ InlineKeyboardButton("Collectible pack •[3000💎]", callback_data="confirm_pack_5")],
+        [ InlineKeyboardButton("LIMITED pack • [5000💎]", callback_data="confirm_pack_ltd")],
         [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
     ]
 
