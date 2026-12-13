@@ -695,48 +695,103 @@ def mark_star_payment_refunded(charge_id):
         conn.close()
 
 
-async def ask_set_server_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Реагирует на «мой серв ...» и спрашивает подтверждение кнопками."""
+async def ask_set_server_confirm(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    """Спрашивает подтверждение добавления сервера с Rich-кнопками."""
     message = update.effective_message
-    if not message or not message.text or not update.effective_user:
+    user = update.effective_user
+
+    if not message or not message.text or not user:
         return
 
-    user_id = update.effective_user.id
+    user_id = user.id
     raw_text = message.text.strip()
 
-    match = re.match(r"^мой\s+серв(?:ер)?(?:\s+(.+))?$", raw_text, flags=re.IGNORECASE)
+    match = re.match(
+        r"^мой\s+серв(?:ер)?(?:\s+(.+))?$",
+        raw_text,
+        flags=re.IGNORECASE,
+    )
     new_server = match.group(1).strip() if match and match.group(1) else ""
 
     if not (MIN_SERVER_LEN <= len(new_server) <= MAX_SERVER_LEN):
         await message.reply_text(
             f"<b>📍 Укажи свой сервер</b>\n"
             f"<blockquote>Длина от {MIN_SERVER_LEN} до {MAX_SERVER_LEN} символов\n"
-            f"Пример: мой серв европа</blockquote>",
+            "Пример: мой серв европа</blockquote>",
             parse_mode=ParseMode.HTML,
         )
         return
 
-    user = await asyncio.to_thread(get_moba_user, user_id)
-    if user is None:
-        await message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
-        logger.error(f"ask_set_server_confirm: Профиль пользователя {user_id} не найден.")
+    user_data = await asyncio.to_thread(get_moba_user, user_id)
+    if user_data is None:
+        await message.reply_text(
+            "Произошла ошибка: не удалось найти ваш профиль."
+        )
+        logger.error(
+            "ask_set_server_confirm: профиль пользователя %s не найден",
+            user_id,
+        )
         return
 
     context.user_data["pending_server"] = new_server
 
-    keyboard = InlineKeyboardMarkup([
+    keyboard_rows = [
         [
-            InlineKeyboardButton("Добавить", callback_data=f"server_confirm_yes:{user_id}", api_kwargs={"style": "success"}),
-            InlineKeyboardButton("Отмена", callback_data=f"server_confirm_no:{user_id}"),
+            InlineKeyboardButton(
+                "Добавить",
+                callback_data=f"server_confirm_yes:{user_id}",
+                api_kwargs={"style": "success"},
+            ),
+            InlineKeyboardButton(
+                "Отмена",
+                callback_data=f"server_confirm_no:{user_id}",
+            ),
         ]
-    ])
+    ]
 
-    safe_server = html.escape(new_server)
-    await message.reply_text(
-        f"<b>📍 Добавить сервер «{safe_server}» в аккаунт?</b>",
-        reply_markup=keyboard,
-        parse_mode=ParseMode.HTML,
+    safe_server = html.escape(new_server, quote=True)
+
+    rich_html = (
+        f"<b>📍 Добавить сервер «{safe_server}» в аккаунт?</b>"
+        f"{inline_rows_to_rich_html(keyboard_rows)}"
     )
+
+    try:
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=message.chat_id,
+            html_content=rich_html,
+            reply_to_message_id=message.message_id,
+            message_thread_id=getattr(message, "message_thread_id", None),
+        )
+
+        if sent and sent.get("message_id"):
+            NOTEBOOK_MENU_OWNERSHIP[
+                (message.chat_id, sent["message_id"])
+            ] = user_id
+
+            logger.info(
+                "Rich-подтверждение сервера отправлено: user_id=%s, "
+                "chat_id=%s, message_id=%s",
+                user_id,
+                message.chat_id,
+                sent["message_id"],
+            )
+        else:
+            logger.warning(
+                "Rich-подтверждение сервера не отправлено: user_id=%s",
+                user_id,
+            )
+
+    except Exception:
+        logger.exception(
+            "Ошибка отправки подтверждения сервера: user_id=%s",
+            user_id,
+        )
+
 
 
 async def set_server_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
