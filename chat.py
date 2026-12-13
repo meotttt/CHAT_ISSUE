@@ -8066,19 +8066,9 @@ async def _open_love_is_menu(
         f"🧧 Жетоны: <b>{spins}</b>\n 🧩 Фрагменты: <b>{crystals}</b></blockquote>"
     )
 
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                f"❤️‍🔥 Мои вкладыши ({cards_count}/{NUM_PHOTOS})",
-                callback_data="cards_col_loveis_0_from_notebook",
-            )
-        ],
-        [
-            InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
-            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),
-        ],
-        [InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")],
-    ]
+    keyboard = [[ InlineKeyboardButton(callback_data="cards_col_loveis_0_from_notebook",)],
+        [InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
+            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),],]
 
     reply_markup = InlineKeyboardMarkup(keyboard)
 
