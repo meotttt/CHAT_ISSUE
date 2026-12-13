@@ -7940,7 +7940,6 @@ async def handle_cards_col_loveis(
         nav,
         [
             InlineKeyboardButton(f"{index + 1}/{len(owned_ids)}", callback_data="moba_ignore"),
-            InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards"),
         ],
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
