@@ -5616,19 +5616,17 @@ async def handle_shop_purchase(query, user, item_type):
 
 
 async def shop_packs_diamonds(query, user):
+    chat_id = query.message.chat_id
+    message_id = query.message.message_id
+    user_id = user["user_id"]
+    diamonds = user.get("diamonds", 0)
+
     text = (
         "<b>🧧 Наборы</b>\n"
         "<blockquote><i>Каждый набор содержит 3 карточки определенной редкости. Шанс на повторки снижен на 40%</i></blockquote>\n\n"
-
-        "<blockquote><b>💎1100   •  🃏 Regular pack</b></blockquote>\n"
-        "<blockquote><b>💎1300   •  🃏 Rare pack</b></blockquote>\n"
-        "<blockquote><b>💎1600   •  🃏 Exclusive pack</b></blockquote>\n"
-        "<blockquote><b>💎2100   •  🃏 Epic pack</b></blockquote>\n"
-        "<blockquote><b>💎3000   •  🃏 Collectible pack</b></blockquote>\n"
-        "<blockquote><b>💎5000   •  🃏 LIMITED pack</b></blockquote>\n"
         f"<b>Текущий баланс • {user['diamonds']}💎</b>"
     )
-    kb = [
+    keyboard_rows = [
         [InlineKeyboardButton("Regular pack • [1100💎]", callback_data="confirm_pack_1"),
          InlineKeyboardButton("Rare pack • [1300💎]", callback_data="confirm_pack_2"),
          InlineKeyboardButton("Exclusive pack • [1600💎]", callback_data="confirm_pack_3")],
@@ -5637,8 +5635,39 @@ async def shop_packs_diamonds(query, user):
          InlineKeyboardButton("LIMITED pack • [5000💎]", callback_data="confirm_pack_ltd")],
         [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
     ]
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
 
+    buttons_html = inline_rows_to_rich_html(keyboard_rows)
+    rich_html = f"{text}{buttons_html}"
+
+    try:
+        # Если открыто Rich- или текстовое сообщение — редактируем на месте
+        if not getattr(query.message, "photo", None):
+            result = await edit_rich_message(
+                bot_token=query.get_bot().token,
+                chat_id=chat_id,
+                message_id=message_id,
+                html_content=rich_html,
+            )
+            if result is not None and result is not False:
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+                return
+
+        # Если сообщение было с фото или editMessageText не сработал
+        sent = await send_rich_message(
+            bot_token=query.get_bot().token,
+            chat_id=chat_id,
+            html_content=rich_html,
+            message_thread_id=getattr(query.message, "message_thread_id", None),
+        )
+        if sent and sent.get("message_id"):
+            NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+
+    except Exception as e:
+        logger.exception("Ошибка обновления меню shop_packs_diamonds: %s", e)
 
 # --- ОБРАБОТКА ПЛАТЕЖЕЙ (STARS) ---
 async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
