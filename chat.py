@@ -7745,7 +7745,9 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     used_spin = False
 
     if user_data.get("spins", 0) > 0:
+        old_spins = user_data["spins"]
         user_data["spins"] -= 1
+        new_spins = user_data["spins"]
         used_spin = True
         user_data["last_spin_time"] = current_time
         user_data["last_spin_cooldown"] = SPIN_USED_COOLDOWN  # 10 минут
@@ -7754,13 +7756,22 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             chosen_card_id = int(random.choice(new_card_ids_available))
             is_new_card = True
             await update.message.reply_text(
-                "<b>Вы потратили жетон и получили уникальную карточку! </b>\n<blockquote>Ожидание следующей карты снижено до 10 минут!\n </blockquote><b>10 🧧 >> 9 🧧</b>")
-
+                "<b>Вы потратили жетон и получили уникальную карточку!</b>\n"
+                "<blockquote>Ожидание следующей карты снижено до 10 минут!</blockquote>\n"
+                f"<b>{old_spins} 🧧 &gt;&gt; {new_spins} 🧧</b>",
+                parse_mode=ParseMode.HTML,
+            )
         else:
             chosen_card_id = int(random.choice(list(owned_card_ids_set))) if owned_card_ids_set else random.choice(
                 range(1, NUM_PHOTOS + 1))
             await update.message.reply_text(
-                f"У вас уже есть все карточки! Вы потратили жетон, вам начислены {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов. Следующую команду можно написать через 10 минут.")
+                "<b>У вас уже есть все карточки!</b>\n"
+                f"<blockquote>Вы потратили жетон, вам начислены {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов.\n"
+                "Ожидание следующей карты снижено до 10 минут!</blockquote>\n"
+                f"<b>{old_spins} 🧧 &gt;&gt; {new_spins} 🧧</b>",
+                parse_mode=ParseMode.HTML,
+            )
+
     else:
         user_data["last_spin_time"] = current_time
         user_data["last_spin_cooldown"] = COOLDOWN_SECONDS  # 3 часа
