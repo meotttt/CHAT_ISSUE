@@ -39,12 +39,16 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 # Ограничение параллельных отправок рассылки
 BROADCAST_CONCURRENCY = 3
-
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
 load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
+
+NOTIFY_LOG_CHAT_ID = 4298652006
+NOTIFY_LOG_THREAD_ID = 1157
+
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Срабатывает при добавлении бота в группу: отправляет приветствие и отчёт администратору."""
     result = update.my_chat_member
     if not result:
         return
@@ -53,63 +57,81 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
     old_status = result.old_chat_member.status
     new_status = result.new_chat_member.status
 
-    logger.info(
-        "Изменился статус бота: chat_id=%s, old=%s, new=%s",
-        chat.id,
-        old_status,
-        new_status,
-    )
-
     if chat.type not in ("group", "supergroup"):
         return
 
-    if old_status not in ("left", "kicked"):
-        return
-
-    if new_status not in ("member", "administrator"):
+    # Срабатывает только когда бота именно добавили в чат
+    if old_status not in ("left", "kicked") or new_status not in ("member", "administrator"):
         return
 
     chat_title = html.escape(chat.title or "чат")
-    target_url = CHANNEL_INVITE_LINK or "https://teletype.in/@meonimaw/ELYTRARUC"
+    chat_id = chat.id
+    added_by = result.from_user
+
+    # 1. Пытаемся получить или создать ссылку на чат
+    chat_link = None
+    if chat.username:
+        chat_link = f"https://t.me/{chat.username}"
+    else:
+        try:
+            # Для приватных групп требуется право приглашать пользователей
+            chat_link = await context.bot.export_chat_invite_link(chat_id)
+        except Exception:
+            chat_link = "<i>Не удалось получить (у бота нет прав администратора)</i>"
+
+    # Формируем информацию о том, кто добавил бота
+    if added_by:
+        user_name = html.escape(added_by.full_name or added_by.first_name or "Пользователь")
+        user_tag = f"@{added_by.username}" if added_by.username else f"ID: <code>{added_by.id}</code>"
+        added_by_str = f"{user_name} ({user_tag})"
+    else:
+        added_by_str = "Неизвестно"
+
+    # 2. Отправляем уведомление тебе в специальный чат логов
+    admin_notify_text = (
+        "📥 <b>Бот добавлен в новую группу!</b>\n\n"
+        f"🏷 <b>Название:</b> <b>{chat_title}</b>\n"
+        f"🆔 <b>ID чата:</b> <code>{chat_id}</code>\n"
+        f"🔗 <b>Ссылка:</b> {chat_link}\n"
+        f"👤 <b>Кто добавил:</b> {added_by_str}"
+    )
+
+    try:
+        await context.bot.send_message(
+    chat_id=NOTIFY_LOG_CHAT_ID,
+    message_thread_id=NOTIFY_LOG_THREAD_ID,
+    text=admin_notify_text,
+    parse_mode=ParseMode.HTML,
+    disable_web_page_preview=True,
+)
+
+    except Exception as e:
+        logger.error("Не удалось отправить лог о добавлении бота в чат %s: %s", NOTIFY_LOG_CHAT_ID, e)
+
+    # 3. Отправляем приветственное Rich-сообщение в сам чат
+    target_url = CHANNEL_INVITE_LINK or "https://t.me/issuemlbb"
     safe_url = html.escape(target_url, quote=True)
 
     welcome_html = (
         f"Привет, {chat_title} 👋\n"
-        "Спасибо, что добавили меня в чатик!\n\n"
+        "спасибо что добавили меня в чатик! \n"
         "<blockquote>Начни играть уже сейчас с команд:\n"
-        "«моба» и\n"
+        "«моба»\n"
         "«регнуть»</blockquote>"
         "<tg-button-row>"
-        f'<tg-button type="url" url="{safe_url}">'
-        "Руководство"
-        "</tg-button>"
+        f'<tg-button type="url" url="{safe_url}">📢 Канал новостей</tg-button>'
         "</tg-button-row>"
     )
 
     try:
-        sent = await send_rich_message(
+        await send_rich_message(
             bot_token=context.bot.token,
-            chat_id=chat.id,
+            chat_id=chat_id,
             html_content=welcome_html,
         )
-
-        if sent:
-            logger.info(
-                "Приветствие отправлено: chat_id=%s, message_id=%s",
-                chat.id,
-                sent.get("message_id"),
-            )
-        else:
-            logger.warning(
-                "Не удалось отправить Rich-приветствие: chat_id=%s",
-                chat.id,
-            )
-    except Exception as exc:
-        logger.error(
-            "Ошибка отправки приветствия: chat_id=%s, тип ошибки=%s",
-            chat.id,
-            type(exc).__name__,
-        )
+        logger.info("Приветственное сообщение отправлено в чат '%s' (%s)", chat.title, chat_id)
+    except Exception as e:
+        logger.error("Не удалось отправить приветственное сообщение в чат %s: %s", chat_id, e)
 
 
 async def send_rich_message(
@@ -9287,11 +9309,8 @@ def main():
     application.add_handler(
         CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis")
     )
+    application.add_handler(ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER))
 
-
-    application.add_handler(
-        ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER)
-    )
 
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
