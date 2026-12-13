@@ -5617,9 +5617,9 @@ async def handle_shop_purchase(query, user, item_type):
 
 async def shop_packs_diamonds(query, user):
     text = (
-        "<b>🧧 Магазин наборов</b>\n"
-        "<i>Каждый набор содержит 3 карточки определенной редкости. Шанс на повторки снижен на 40%</i>\n\n"
-        "<b>Стоимость набора</b>"
+        "<b>🧧 Наборы</b>\n"
+        "<blockquote><i>Каждый набор содержит 3 карточки определенной редкости. Шанс на повторки снижен на 40%</i></blockquote>\n\n"
+
         "<blockquote><b>💎1100   •  🃏 Regular pack</b></blockquote>\n"
         "<blockquote><b>💎1300   •  🃏 Rare pack</b></blockquote>\n"
         "<blockquote><b>💎1600   •  🃏 Exclusive pack</b></blockquote>\n"
@@ -5629,12 +5629,12 @@ async def shop_packs_diamonds(query, user):
         f"<b>Текущий баланс • {user['diamonds']}💎</b>"
     )
     kb = [
-        [InlineKeyboardButton("1100", callback_data="confirm_pack_1"),
-         InlineKeyboardButton("1300", callback_data="confirm_pack_2"),
-         InlineKeyboardButton("1600", callback_data="confirm_pack_3")],
-        [InlineKeyboardButton("2100", callback_data="confirm_pack_4"),
-         InlineKeyboardButton("3000", callback_data="confirm_pack_5"),
-         InlineKeyboardButton("5000", callback_data="confirm_pack_ltd")],
+        [InlineKeyboardButton("Regular pack • [1100💎]", callback_data="confirm_pack_1"),
+         InlineKeyboardButton("Rare pack • [1300💎]", callback_data="confirm_pack_2"),
+         InlineKeyboardButton("Exclusive pack • [1600💎]", callback_data="confirm_pack_3")],
+        [InlineKeyboardButton("Epic pack • [2100💎]", callback_data="confirm_pack_4"),
+         InlineKeyboardButton("Collectible pack •[3000💎]", callback_data="confirm_pack_5"),
+         InlineKeyboardButton("LIMITED pack • [5000💎]", callback_data="confirm_pack_ltd")],
         [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
     ]
     await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
