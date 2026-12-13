@@ -3901,11 +3901,36 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     all_time_winrate = (all_time_wins / all_time_games * 100) if all_time_games > 0 else 0.0
 
     # Количество собранных карт (из moba-профиля или из get_user_data)
-    total_card_count = len(user.get('cards') or {})
-    if total_card_count == 0:
-        username = update.effective_user.username or update.effective_user.first_name or str(user_id)
-        cards_user_data = await asyncio.to_thread(get_user_data, user_id, username)
-        total_card_count = len((cards_user_data or {}).get("cards") or {})
+    moba_cards = user.get("cards") or []
+
+    moba_unique_ids = {
+        int(card["card_id"])
+        for card in moba_cards
+        if isinstance(card, dict)
+        and card.get("card_id") is not None
+    }
+
+    username = (
+        update.effective_user.username
+        or update.effective_user.first_name
+        or str(user_id)
+    )
+
+    love_user_data = await asyncio.to_thread(
+        get_user_data,
+        user_id,
+        username,
+    )
+
+    love_cards = (love_user_data or {}).get("cards") or {}
+
+    love_unique_ids = {
+        int(card_id)
+        for card_id, quantity in love_cards.items()
+        if str(card_id).isdigit() and int(quantity or 0) > 0
+    }
+
+    total_card_count = len(moba_unique_ids) + len(love_unique_ids)
 
     display_id = user.get('game_id') if user.get('game_id') else "Не добавлен"
     display_server = html.escape(str(user.get('server'))) if user.get('server') else "Не указан"
