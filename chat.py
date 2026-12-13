@@ -7810,10 +7810,11 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
-        caption_suffix_actual = (
-            f"Вы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов за повторку!"
-        )
-
+        caption_suffix_actual = ( 
+            "\n\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
+            "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>"
+            f"\nВы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов за повторку!")
+        
     photo_path = PHOTO_DETAILS[chosen_card_id]["path"]
     base_caption = html.escape(PHOTO_DETAILS[chosen_card_id]["caption"])
     caption = base_caption + caption_suffix_actual
