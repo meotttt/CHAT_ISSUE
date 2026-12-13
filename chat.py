@@ -44,7 +44,7 @@ DEBOUNCE_SECONDS = 2
 load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 
-NOTIFY_LOG_CHAT_ID = 4298652006
+NOTIFY_LOG_CHAT_ID = -1004298652006
 NOTIFY_LOG_THREAD_ID = 1157
 
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
