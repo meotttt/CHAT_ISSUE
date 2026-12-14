@@ -6392,7 +6392,7 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     caption = base_caption + caption_suffix_actual
     try:
         with open(photo_path, "rb") as photo_file:
-            await update.message.reply_photo( photo=photo_file,  caption=caption,  parse_mode=ParseMode.HTML,
+            await update.message.reply_photo( photo=photo_file,  caption=caption,  parse_mode=ParseMode.HTML,)
     except FileNotFoundError:
         await update.message.reply_text(f"Ошибка: Файл фотографии не найден по пути {photo_path}")
         logger.error(f"File not found: {photo_path}")
