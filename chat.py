@@ -140,7 +140,7 @@ async def send_rich_message(
         payload["message_thread_id"] = message_thread_id
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(url, json=payload
+            response = await client.post(url, json=payload)
         data = response.json()
     except httpx.RequestError as exc:
         logger.warning(
