@@ -7236,7 +7236,6 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_top_callback, pattern=r"^moba_top_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
     application.add_handler(CallbackQueryHandler(top_category_callback, pattern=r"^top_category_"))
-    application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
     
     # Карты и коллекции
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
