@@ -2,12 +2,9 @@ import io, asyncio
 import json
 import logging
 import os
-from telegram.ext import (
-    Application, ApplicationBuilder, CallbackContext, CommandHandler,
+from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,
     ContextTypes, filters, MessageHandler, CallbackQueryHandler,
-    PreCheckoutQueryHandler, ChatMemberHandler
-)
-
+    PreCheckoutQueryHandler, ChatMemberHandler)
 import random
 from psycopg2 import Error
 from time import monotonic
@@ -36,19 +33,20 @@ from telegram.ext import CommandHandler, ContextTypes
 from psycopg2.extras import DictCursor
 from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+import os
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
-# Ограничение параллельных отправок рассылки
 BROADCAST_CONCURRENCY = 3
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
 load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
-
 NOTIFY_LOG_CHAT_ID = -1004298652006
 NOTIFY_LOG_THREAD_ID = 1157
 
+#приветствие бота и отчет мне
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Срабатывает при добавлении бота в группу: отправляет приветствие и отчёт администратору."""
     result = update.my_chat_member
     if not result:
         return
@@ -60,7 +58,6 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
     if chat.type not in ("group", "supergroup"):
         return
 
-    # Срабатывает только когда бота именно добавили в чат
     if old_status not in ("left", "kicked") or new_status not in ("member", "administrator"):
         return
 
@@ -68,18 +65,15 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
     chat_id = chat.id
     added_by = result.from_user
 
-    # 1. Пытаемся получить или создать ссылку на чат
     chat_link = None
     if chat.username:
         chat_link = f"https://t.me/{chat.username}"
     else:
         try:
-            # Для приватных групп требуется право приглашать пользователей
             chat_link = await context.bot.export_chat_invite_link(chat_id)
         except Exception:
             chat_link = "<i>Не удалось получить (у бота нет прав администратора)</i>"
 
-    # Формируем информацию о том, кто добавил бота
     if added_by:
         user_name = html.escape(added_by.full_name or added_by.first_name or "Пользователь")
         user_tag = f"@{added_by.username}" if added_by.username else f"ID: <code>{added_by.id}</code>"
@@ -87,28 +81,24 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
     else:
         added_by_str = "Неизвестно"
 
-    # 2. Отправляем уведомление тебе в специальный чат логов
     admin_notify_text = (
         "📥 <b>Бот добавлен в новую группу!</b>\n\n"
         f"🏷 <b>Название:</b> <b>{chat_title}</b>\n"
         f"🆔 <b>ID чата:</b> <code>{chat_id}</code>\n"
         f"🔗 <b>Ссылка:</b> {chat_link}\n"
-        f"👤 <b>Кто добавил:</b> {added_by_str}"
-    )
+        f"👤 <b>Кто добавил:</b> {added_by_str}")
 
     try:
         await context.bot.send_message(
-    chat_id=NOTIFY_LOG_CHAT_ID,
-    message_thread_id=NOTIFY_LOG_THREAD_ID,
-    text=admin_notify_text,
-    parse_mode=ParseMode.HTML,
-    disable_web_page_preview=True,
-)
+            chat_id=NOTIFY_LOG_CHAT_ID,
+            message_thread_id=NOTIFY_LOG_THREAD_ID,
+            text=admin_notify_text,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,)
 
     except Exception as e:
         logger.error("Не удалось отправить лог о добавлении бота в чат %s: %s", NOTIFY_LOG_CHAT_ID, e)
 
-    # 3. Отправляем приветственное Rich-сообщение в сам чат
     target_url = CHANNEL_INVITE_LINK or "https://t.me/issuemlbb"
     safe_url = html.escape(target_url, quote=True)
 
@@ -120,94 +110,72 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
         "«регнуть»</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="url" url="{safe_url}">📢 Канал новостей</tg-button>'
-        "</tg-button-row>"
-    )
+        "</tg-button-row>")
 
     try:
         await send_rich_message(
             bot_token=context.bot.token,
             chat_id=chat_id,
-            html_content=welcome_html,
-        )
+            html_content=welcome_html,)
         logger.info("Приветственное сообщение отправлено в чат '%s' (%s)", chat.title, chat_id)
     except Exception as e:
         logger.error("Не удалось отправить приветственное сообщение в чат %s: %s", chat_id, e)
 
 
 async def send_rich_message(
-    bot_token: str,
-    chat_id: int | str,
-    html_content: str,
-    reply_to_message_id: int | None = None,
-    message_thread_id: int | None = None,
+        bot_token: str,
+        chat_id: int | str,
+        html_content: str,
+        reply_to_message_id: int | None = None,
+        message_thread_id: int | None = None,
 ) -> dict | None:
-    """Отправляет Rich-сообщение, при необходимости — в тему форума."""
     url = f"https://api.telegram.org/bot{bot_token}/sendRichMessage"
-
     payload = {
         "chat_id": chat_id,
-        "rich_message": {"html": html_content},
-    }
-
+        "rich_message": {"html": html_content},}
     if reply_to_message_id is not None:
         payload["reply_parameters"] = {
-            "message_id": reply_to_message_id,
-        }
-
+            "message_id": reply_to_message_id,}
     if message_thread_id is not None:
         payload["message_thread_id"] = message_thread_id
-
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(url, json=payload)
-
+            response = await client.post(url, json=payload
         data = response.json()
-
     except httpx.RequestError as exc:
         logger.warning(
             "sendRichMessage: сетевая ошибка %s, chat_id=%s",
             type(exc).__name__,
-            chat_id,
-        )
+            chat_id,)
         return None
-
     except ValueError:
         logger.error(
             "sendRichMessage: Telegram вернул некорректный JSON, chat_id=%s",
-            chat_id,
-        )
+            chat_id,)
         return None
-
     if not data.get("ok"):
         logger.error(
             "Ошибка sendRichMessage: код=%s, описание=%s, chat_id=%s",
             data.get("error_code"),
             data.get("description"),
-            chat_id,
-        )
+            chat_id,)
         return None
-
     return data.get("result")
 
 
 def describe_rich_buttons(rich_message):
     blocks = rich_message.get("blocks", [])
-
     for index, block in enumerate(blocks, start=1):
         if not isinstance(block, dict):
             continue
-
         if block.get("type") != "buttons":
             continue
-
         buttons = block.get("buttons", [])
         button_types = []
-
         for button in buttons:
             if not isinstance(button, dict):
                 button_types.append(type(button).__name__)
                 continue
-
             if "callback_data" in button:
                 button_types.append("callback_data")
             elif "url" in button:
@@ -222,15 +190,10 @@ def describe_rich_buttons(rich_message):
             index,
             block.get("align"),
             len(buttons),
-            button_types,
-        )
-
-
-
-
-
+            button_types,)
 MIN_SERVER_LEN = 2
 MAX_SERVER_LEN = 20
+
 def save_star_payment(user_id, charge_id, payload, total_amount, currency):
     conn = get_db_connection()
     try:
@@ -242,12 +205,10 @@ def save_star_payment(user_id, charge_id, payload, total_amount, currency):
                 VALUES (%s, %s, %s, %s, %s)
                 ON CONFLICT (charge_id) DO NOTHING
                 """,
-                (charge_id, user_id, payload, total_amount, currency),
-            )
+                (charge_id, user_id, payload, total_amount, currency),)
         conn.commit()
     finally:
         conn.close()
-
 
 def get_star_payment(charge_id):
     conn = get_db_connection()
@@ -259,51 +220,28 @@ def get_star_payment(charge_id):
                 FROM star_payments
                 WHERE charge_id = %s
                 """,
-                (charge_id,),
-            )
+                (charge_id,),)
             row = cur.fetchone()
             return row
     finally:
         conn.close()
 
-
-
-
-
-
-
-
-
-
 def _load_cyrillic_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    """Ищет шрифт с поддержкой кириллицы (в проекте или в системе Linux)."""
     candidates = [
         "assets/font_bold.ttf" if bold else "assets/font.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ]
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",]
     for path in candidates:
         if os.path.exists(path):
             return ImageFont.truetype(path, size=size)
     return ImageFont.load_default()
 
-
-
-
-
-import os
-from io import BytesIO
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
-
-
 def _get_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
-    """Загружает шрифт Montserrat / DejaVu с поддержкой кириллицы."""
     candidates = [
         "assets/font_bold.ttf" if bold else "assets/font.ttf",
         "assets/font.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    ]
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",]
     for path in candidates:
         if os.path.exists(path):
             try:
@@ -312,31 +250,26 @@ def _get_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
                 pass
     return ImageFont.load_default()
 
-
 def build_profile_card_image(
-    avatar_bytes: bytes | None,
-    nickname: str,
-    uid_str: str,
-    all_time_games: int,
-    all_time_winrate: float,
-    cards_count: int,
+        avatar_bytes: bytes | None,
+        nickname: str,
+        uid_str: str,
+        all_time_games: int,
+        all_time_winrate: float,
+        cards_count: int,
 ) -> BytesIO:
-    """Генерирует карточку 1280x720 в стиле референса."""
     width, height = 1280, 720
 
-    # 1. Загрузка фона (если картинка есть — берём её, иначе атмосферный арт-градиент)
     bg_path = "assets/profile_bg.jpg"
     if os.path.exists(bg_path):
         try:
             base = Image.open(bg_path).convert("RGBA")
             base = ImageOps.fit(base, (width, height), centering=(0.5, 0.5))
-            # Затемнение для контраста текста
             darken = Image.new("RGBA", (width, height), (0, 0, 0, 85))
             base = Image.alpha_composite(base, darken)
         except Exception:
             base = Image.new("RGBA", (width, height), (22, 16, 28, 255))
     else:
-        # Уютный глубокий фон с подсветкой
         base = Image.new("RGBA", (width, height), (24, 18, 30, 255))
         draw_tmp = ImageDraw.Draw(base)
         for y in range(height):
@@ -348,11 +281,8 @@ def build_profile_card_image(
 
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-
-    # 2. Круглый аватар
     av_d = 260
     av_x, av_y = 90, 80
-
     if avatar_bytes:
         try:
             av_raw = Image.open(BytesIO(avatar_bytes)).convert("RGBA")
@@ -365,24 +295,19 @@ def build_profile_card_image(
     mask = Image.new("L", (av_d, av_d), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, av_d, av_d), fill=255)
 
-    # Неоновое свечение вокруг аватара
     for offset, alpha in [(16, 25), (10, 45), (5, 75)]:
         draw.ellipse(
             [av_x - offset, av_y - offset, av_x + av_d + offset, av_y + av_d + offset],
             outline=(210, 190, 255, alpha),
-            width=3,
-        )
+            width=3,)
 
     base.paste(av_cropped, (av_x, av_y), mask)
 
-    # Белая каёмка аватара
     draw.ellipse(
         [av_x, av_y, av_x + av_d, av_y + av_d],
         outline=(255, 255, 255, 240),
-        width=4,
-    )
+        width=4,)
 
-    # 3. Никнейм
     font_nick = _get_font(72, bold=True)
     nick_clean = (nickname or "Моблер").strip()
     nick_x = 410
@@ -398,11 +323,9 @@ def build_profile_card_image(
         draw.text((nick_x, 120), nick_clean, font=font_nick, fill=(255, 255, 255, 255))
         badge_y = 215
 
-    # 4. Плашка UID
     font_uid = _get_font(32, bold=True)
     uid_clean = str(uid_str).strip()
     uid_text = f"UID {uid_clean}"
-
     u_bbox = font_uid.getbbox(uid_text)
     u_w = u_bbox[2] - u_bbox[0]
     badge_w = u_w + 48
@@ -413,56 +336,38 @@ def build_profile_card_image(
         radius=28,
         fill=(255, 255, 255, 40),
         outline=(255, 255, 255, 110),
-        width=2,
-    )
+        width=2,)
     draw.text((nick_x + 24, badge_y + 10), uid_text, font=font_uid, fill=(255, 255, 255, 245))
 
-    # 5. Нижняя стеклянная карточка
     c_x1, c_y1 = 60, 420
     c_x2, c_y2 = width - 60, 650
-
     draw.rounded_rectangle(
         [(c_x1, c_y1), (c_x2, c_y2)],
         radius=36,
         fill=(255, 255, 255, 38),
         outline=(255, 255, 255, 75),
-        width=2,
-    )
+        width=2,)
 
     col_w = (c_x2 - c_x1) / 3
     div1_x = c_x1 + col_w
     div2_x = c_x1 + col_w * 2
-
-    # Разделители
     draw.line([(div1_x, c_y1 + 35), (div1_x, c_y2 - 35)], fill=(255, 255, 255, 80), width=2)
     draw.line([(div2_x, c_y1 + 35), (div2_x, c_y2 - 35)], fill=(255, 255, 255, 80), width=2)
-
-    # 6. Значения: игры, winrate (ровно число без дробей), карты
     font_lbl = _get_font(36, bold=True)
-
-    # Округляем винрейт до целого числа, например 62%
     winrate_display = f"{int(round(all_time_winrate))}%" if all_time_winrate > 0 else "0%"
-
     columns = [
         (str(all_time_games), "игры", c_x1, div1_x),
         (winrate_display, "winrate", div1_x, div2_x),
-        (str(cards_count), "карты", div2_x, c_x2),
-    ]
+        (str(cards_count), "карты", div2_x, c_x2),]
 
     for val_str, lbl_str, left_x, right_x in columns:
         center_x = (left_x + right_x) / 2
-
-        # Подбираем размер шрифта под длину текста, чтобы не вылезало
         font_size = 76 if len(val_str) <= 4 else (62 if len(val_str) <= 6 else 48)
         val_font = _get_font(font_size, bold=True)
-
         v_bbox = val_font.getbbox(val_str)
         v_w = v_bbox[2] - v_bbox[0]
-        # Центрируем значение
         y_offset = c_y1 + 40 + (76 - font_size) // 2
         draw.text((center_x - v_w / 2, y_offset), val_str, font=val_font, fill=(255, 255, 255, 255))
-
-        # Центрируем подпись
         l_bbox = font_lbl.getbbox(lbl_str)
         l_w = l_bbox[2] - l_bbox[0]
         draw.text((center_x - l_w / 2, c_y1 + 130), lbl_str, font=font_lbl, fill=(255, 255, 255, 220))
@@ -474,62 +379,47 @@ def build_profile_card_image(
     return out
 
 def build_loveis_card_image(
-    avatar_bytes: bytes | None,
-    nickname: str,
-    uid_str: str,
-    title: str,
-    cards_count: int,
-    total_cards: int,
-    spins: int,
-    crystals: int,
+        avatar_bytes: bytes | None,
+        nickname: str,
+        uid_str: str,
+        title: str,
+        cards_count: int,
+        total_cards: int,
+        spins: int,
+        crystals: int,
 ) -> BytesIO:
-    """Создаёт карточку блокнота Love is размером 1280×720."""
     width, height = 1280, 720
-
-    # Фон находится в папке assets рядом с chat.py.
     bg_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         "assets",
-        "loveis_bg.jpg",
-    )
+        "loveis_bg.jpg",)
 
     try:
         with Image.open(bg_path) as background:
             base = ImageOps.fit(
                 background.convert("RGBA"),
                 (width, height),
-                centering=(0.5, 0.5),
-            )
-
-        # Немного затемняем фон, чтобы текст был заметнее.
+                centering=(0.5, 0.5),)
         darken = Image.new("RGBA", (width, height), (0, 0, 0, 70))
         base = Image.alpha_composite(base, darken)
-
     except FileNotFoundError:
-        # Временный фон, пока ты не загрузила картинку.
         base = Image.new("RGBA", (width, height), (48, 22, 45, 255))
 
     except Exception:
         logger.exception("Не удалось загрузить фон Love is: %s", bg_path)
         base = Image.new("RGBA", (width, height), (48, 22, 45, 255))
-
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    # Подбираем размер текста, чтобы он помещался по ширине.
     def fit_text(text, max_width, start_size, min_size=18):
         text = str(text)
-
         for size in range(start_size, min_size - 1, -2):
             font = _get_font(size, bold=True)
             if draw.textlength(text, font=font) <= max_width:
                 return text, font
-
         font = _get_font(min_size, bold=True)
-
         while text and draw.textlength(text + "…", font=font) > max_width:
             text = text[:-1]
-
         return (text + "…" if text else "…"), font
 
     def centered_text(text, center_x, y, font, fill):
@@ -538,13 +428,10 @@ def build_loveis_card_image(
             (center_x - text_width / 2, y),
             text,
             font=font,
-            fill=fill,
-        )
+            fill=fill,)
 
-    # Аватар.
     av_d = 260
     av_x, av_y = 90, 80
-
     if avatar_bytes:
         try:
             with Image.open(BytesIO(avatar_bytes)) as avatar_image:
@@ -553,55 +440,41 @@ def build_loveis_card_image(
             avatar = Image.new("RGBA", (av_d, av_d), (90, 55, 80, 255))
     else:
         avatar = Image.new("RGBA", (av_d, av_d), (90, 55, 80, 255))
-
     avatar = ImageOps.fit(avatar, (av_d, av_d))
-
     mask = Image.new("L", (av_d, av_d), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, av_d - 1, av_d - 1), fill=255)
-
     base.paste(avatar, (av_x, av_y), mask)
-
-    # Розовые кольца и светлая обводка.
     for offset, alpha in [(16, 30), (10, 50), (5, 80)]:
         draw.ellipse(
             [
                 av_x - offset,
                 av_y - offset,
                 av_x + av_d + offset,
-                av_y + av_d + offset,
-            ],
+                av_y + av_d + offset,],
             outline=(255, 160, 225, alpha),
-            width=3,
-        )
-
+            width=3,)
     draw.ellipse(
         [av_x, av_y, av_x + av_d, av_y + av_d],
         outline=(255, 230, 250, 245),
-        width=4,
-    )
+        width=4, )
 
-    # Ник справа от аватара.
     nick_x = 410
     nick_text, nick_font = fit_text(
         (nickname or "Игрок").strip(),
         max_width=790,
         start_size=72,
-        min_size=30,
-    )
+        min_size=30,)
     draw.text(
         (nick_x, 115),
         nick_text,
         font=nick_font,
-        fill=(255, 255, 255, 255),
-    )
+        fill=(255, 255, 255, 255),)
 
-    # Плашка UID.
     uid_text, uid_font = fit_text(
         f"UID {uid_str}",
         max_width=700,
         start_size=32,
-        min_size=20,
-    )
+        min_size=20,)
     uid_width = draw.textlength(uid_text, font=uid_font)
     badge_y = 215
 
@@ -610,41 +483,33 @@ def build_loveis_card_image(
         radius=28,
         fill=(255, 210, 245, 45),
         outline=(255, 200, 240, 150),
-        width=2,
-    )
+        width=2,)
     draw.text(
         (nick_x + 24, badge_y + 10),
         uid_text,
         font=uid_font,
-        fill=(255, 255, 255, 245),
-    )
+        fill=(255, 255, 255, 245),)
 
-    # Звание под аватаркой.
     title_text, title_font = fit_text(
         title or "Без звания",
         max_width=360,
         start_size=30,
-        min_size=18,
-    )
+        min_size=18,)
     centered_text(
         title_text,
         av_x + av_d / 2,
         355,
         title_font,
-        (255, 205, 235, 255),
-    )
+        (255, 205, 235, 255),)
 
-    # Нижняя плашка.
     c_x1, c_y1 = 60, 420
     c_x2, c_y2 = width - 60, 650
-
     draw.rounded_rectangle(
         [c_x1, c_y1, c_x2, c_y2],
         radius=36,
         fill=(255, 220, 245, 42),
         outline=(255, 205, 240, 100),
-        width=2,
-    )
+        width=2,)
 
     col_width = (c_x2 - c_x1) / 3
     div1_x = c_x1 + col_width
@@ -654,18 +519,14 @@ def build_loveis_card_image(
         draw.line(
             [(x, c_y1 + 35), (x, c_y2 - 35)],
             fill=(255, 230, 250, 120),
-            width=2,
-        )
+            width=2,)
 
     columns = [
         (f"🔖 {cards_count}/{total_cards}", "карты", c_x1, div1_x),
         (f"🧧 {spins}", "жетоны", div1_x, div2_x),
-        (f"🧩 {crystals}", "фрагменты", div2_x, c_x2),
-    ]
-
+        (f"🧩 {crystals}", "фрагменты", div2_x, c_x2),]
 
     label_font = _get_font(36, bold=True)
-
     for value, label, left_x, right_x in columns:
         center_x = (left_x + right_x) / 2
 
@@ -673,26 +534,22 @@ def build_loveis_card_image(
             value,
             max_width=col_width - 35,
             start_size=72,
-            min_size=24,
-        )
+            min_size=24,)
 
         centered_text(
             value_text,
             center_x,
             c_y1 + 40,
             value_font,
-            (255, 255, 255, 255),
-        )
+            (255, 255, 255, 255),)
         centered_text(
             label,
             center_x,
             c_y1 + 130,
             label_font,
-            (255, 245, 252, 235),
-        )
+            (255, 245, 252, 235),)
 
     final_image = Image.alpha_composite(base, overlay).convert("RGB")
-
     output = BytesIO()
     final_image.save(output, format="JPEG", quality=95)
     output.seek(0)
@@ -708,78 +565,55 @@ def mark_star_payment_refunded(charge_id):
                 SET refunded = TRUE, refunded_at = NOW()
                 WHERE charge_id = %s AND refunded = FALSE
                 """,
-                (charge_id,),
-            )
+                (charge_id,),)
             updated = cur.rowcount == 1
         conn.commit()
         return updated
     finally:
         conn.close()
 
+async def ask_set_server_confirm(update: Update,
+        context: ContextTypes.DEFAULT_TYPE,):
 
-async def ask_set_server_confirm(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    """Спрашивает подтверждение добавления сервера с Rich-кнопками."""
     message = update.effective_message
     user = update.effective_user
-
     if not message or not message.text or not user:
         return
-
     user_id = user.id
     raw_text = message.text.strip()
-
     match = re.match(
         r"^мой\s+серв(?:ер)?(?:\s+(.+))?$",
         raw_text,
-        flags=re.IGNORECASE,
-    )
+        flags=re.IGNORECASE,)
     new_server = match.group(1).strip() if match and match.group(1) else ""
-
     if not (MIN_SERVER_LEN <= len(new_server) <= MAX_SERVER_LEN):
         await message.reply_text(
             f"<b>📍 Укажи свой сервер</b>\n"
             f"<blockquote>Длина от {MIN_SERVER_LEN} до {MAX_SERVER_LEN} символов\n"
             "Пример: мой серв европа</blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,)
         return
 
     user_data = await asyncio.to_thread(get_moba_user, user_id)
     if user_data is None:
         await message.reply_text(
-            "Произошла ошибка: не удалось найти ваш профиль."
-        )
-        logger.error(
-            "ask_set_server_confirm: профиль пользователя %s не найден",
-            user_id,
-        )
+            "Произошла ошибка: не удалось найти ваш профиль.")
+        logger.error("ask_set_server_confirm: профиль пользователя %s не найден",user_id,)
         return
-
     context.user_data["pending_server"] = new_server
-
     keyboard_rows = [
-        [
-            InlineKeyboardButton(
+        [InlineKeyboardButton(
                 "Добавить",
                 callback_data=f"server_confirm_yes:{user_id}",
-                api_kwargs={"style": "success"},
-            ),
+                api_kwargs={"style": "success"},),
             InlineKeyboardButton(
                 "Отмена",
-                callback_data=f"server_confirm_no:{user_id}",
-            ),
-        ]
-    ]
+                callback_data=f"server_confirm_no:{user_id}",),]]
 
     safe_server = html.escape(new_server, quote=True)
-
     rich_html = (
         f"<b>📍 Добавить сервер «{safe_server}» в аккаунт?</b>"
-        f"{inline_rows_to_rich_html(keyboard_rows)}"
-    )
+        f"{inline_rows_to_rich_html(keyboard_rows)}")
 
     try:
         sent = await send_rich_message(
@@ -787,91 +621,63 @@ async def ask_set_server_confirm(
             chat_id=message.chat_id,
             html_content=rich_html,
             reply_to_message_id=message.message_id,
-            message_thread_id=getattr(message, "message_thread_id", None),
-        )
+            message_thread_id=getattr(message, "message_thread_id", None),)
 
         if sent and sent.get("message_id"):
             NOTEBOOK_MENU_OWNERSHIP[
-                (message.chat_id, sent["message_id"])
-            ] = user_id
+                (message.chat_id, sent["message_id"])] = user_id
 
             logger.info(
                 "Rich-подтверждение сервера отправлено: user_id=%s, "
                 "chat_id=%s, message_id=%s",
                 user_id,
                 message.chat_id,
-                sent["message_id"],
-            )
+                sent["message_id"],)
         else:
             logger.warning(
                 "Rich-подтверждение сервера не отправлено: user_id=%s",
-                user_id,
-            )
+                user_id,)
 
     except Exception:
-        logger.exception(
-            "Ошибка отправки подтверждения сервера: user_id=%s",
-            user_id,
-        )
-
-
+        logger.exception("Ошибка отправки подтверждения сервера: user_id=%s",user_id,)
 
 async def set_server_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обрабатывает нажатие Да / Нет при установке сервера (только для автора)."""
     query = update.callback_query
     if not query or not query.from_user:
         return
-
     if ":" not in query.data:
         await query.answer("❌ Устаревшая кнопка.", show_alert=True)
         return
-
     action, owner_id_str = query.data.split(":", 1)
     owner_id = int(owner_id_str)
-
     if query.from_user.id != owner_id:
         await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
         return
-
     await query.answer()
-
     if action == "server_confirm_no":
         context.user_data.pop("pending_server", None)
         await query.edit_message_text("❌ Добавление сервера отменено.")
         return
-
     new_server = context.user_data.pop("pending_server", None)
     if not new_server:
         await query.edit_message_text(
             "⚠️ Запрос устарел. Напиши <code>мой серв ...</code> ещё раз.",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,)
         return
-
     user = await asyncio.to_thread(get_moba_user, owner_id)
     if user is None:
         await query.edit_message_text("❌ Не удалось найти ваш профиль.")
         return
-
     user["server"] = new_server
     await asyncio.to_thread(save_moba_user, user)
-
-
-
     safe_server = html.escape(new_server)
     await query.edit_message_text(
         f"<b>📍 Сервер изменен на {safe_server}</b>",
-        parse_mode=ParseMode.HTML,
-    )
+        parse_mode=ParseMode.HTML,)
     logger.info(f"set_server_confirm_callback: Сервер пользователя {owner_id} изменен на '{new_server}'.")
 
-
-
-
-
-
+    
 def ensure_broadcast_tables() -> None:
-    """Создаёт таблицы получателей и рассылок, не удаляя старые данные."""
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -881,45 +687,33 @@ def ensure_broadcast_tables() -> None:
                     chat_type TEXT NOT NULL,
                     title TEXT,
                     is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-            """)
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS broadcasts (
                     id BIGSERIAL PRIMARY KEY,
                     admin_user_id BIGINT NOT NULL,
                     body TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-            """)
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS broadcast_messages (
                     broadcast_id BIGINT NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
                     chat_id BIGINT NOT NULL,
                     message_id BIGINT NOT NULL,
                     delivery_status TEXT NOT NULL DEFAULT 'sent',
-                    PRIMARY KEY (broadcast_id, chat_id)
-                )
-            """)
+                    PRIMARY KEY (broadcast_id, chat_id))""")
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-
-
 _REMEMBERED_CHATS_CACHE: dict[int, str | None] = {}
 
-
 def remember_broadcast_chat(chat_id: int, chat_type: str, title: str | None) -> None:
-    """Запоминает личный чат/группу один раз без лишних запросов к БД."""
     if chat_type not in ("private", "group", "supergroup"):
         return
-
     if chat_id in _REMEMBERED_CHATS_CACHE and _REMEMBERED_CHATS_CACHE[chat_id] == title:
         return
-
     conn = None
     try:
         conn = get_db_connection()
@@ -944,15 +738,13 @@ def remember_broadcast_chat(chat_id: int, chat_type: str, title: str | None) -> 
             conn.close()
 
 
-
 def create_broadcast(admin_user_id: int, body: str) -> int:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO broadcasts (admin_user_id, body) VALUES (%s, %s) RETURNING id",
-                (admin_user_id, body),
-            )
+                (admin_user_id, body),)
             broadcast_id = cur.fetchone()[0]
         conn.commit()
         return broadcast_id
@@ -971,8 +763,7 @@ def get_broadcast_targets() -> list[dict]:
                 SELECT chat_id, chat_type, title
                 FROM broadcast_chats
                 WHERE is_active = TRUE
-                ORDER BY chat_id
-            """)
+                ORDER BY chat_id""")
             return [dict(row) for row in cur.fetchall()]
     finally:
         conn.close()
@@ -1004,8 +795,7 @@ def deactivate_broadcast_chat(chat_id: int) -> None:
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE broadcast_chats SET is_active = FALSE, updated_at = NOW() WHERE chat_id = %s",
-                (chat_id,),
-            )
+                (chat_id,),)
         conn.commit()
         _REMEMBERED_CHATS_CACHE.pop(chat_id, None)
     except Exception:
@@ -1015,6 +805,7 @@ def deactivate_broadcast_chat(chat_id: int) -> None:
     finally:
         if conn:
             conn.close()
+
 
 def get_broadcast_messages(broadcast_id: int) -> list[dict]:
     conn = get_db_connection()
@@ -1029,21 +820,18 @@ def get_broadcast_messages(broadcast_id: int) -> list[dict]:
             return [dict(row) for row in cur.fetchall()]
     finally:
         conn.close()
+
 async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if not message:
         return
-
     rich = message.to_dict().get("rich_message") or {}
     blocks = rich.get("blocks", []) if isinstance(rich, dict) else []
-
     for index, block in enumerate(blocks, start=1):
         if not isinstance(block, dict) or block.get("type") != "buttons":
             continue
-
         buttons = block.get("buttons") or []
         button_types = []
-
         for button in buttons:
             if not isinstance(button, dict):
                 button_types.append("unknown")
@@ -1055,32 +843,26 @@ async def debug_forwarded_message(update: Update, context: ContextTypes.DEFAULT_
                 button_types.append("disabled")
             else:
                 button_types.append("unknown")
-
         logger.info(
             "Rich buttons: блок=%s align=%r количество=%s типы=%s",
             index,
             block.get("align"),
             len(buttons),
-            button_types,
-        )
+            button_types,)
 
 
 def describe_rich_structure(value):
-    """Показывает форму данных и названия полей, но не значения."""
     if isinstance(value, dict):
         return {
             "type": "dict",
             "fields": {
                 key: describe_rich_structure(item)
-                for key, item in value.items()
-            },
-        }
+                for key, item in value.items() },}
     if isinstance(value, list):
         return {
             "type": "list",
             "length": len(value),
-            "first": describe_rich_structure(value[0]) if value else None,
-        }
+            "first": describe_rich_structure(value[0]) if value else None,}
     return type(value).__name__
 
 
@@ -1110,14 +892,12 @@ async def _send_one_broadcast(context, semaphore, broadcast_id: int, chat: dict,
                     chat_id=chat_id,
                     text=body,
                     parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True,
-                )
+                    disable_web_page_preview=True,)
                 await asyncio.to_thread(
                     save_broadcast_delivery,
                     broadcast_id,
                     chat_id,
-                    sent.message_id,
-                )
+                    sent.message_id,)
                 return "sent"
             except RetryAfter as exc:
                 wait_seconds = getattr(exc, "retry_after", 1)
@@ -1125,7 +905,6 @@ async def _send_one_broadcast(context, semaphore, broadcast_id: int, chat: dict,
                     wait_seconds = wait_seconds.total_seconds()
                 await asyncio.sleep(float(wait_seconds) + 0.2)
             except Forbidden:
-                # Бот заблокирован или удалён из чата — исключаем адресата.
                 await asyncio.to_thread(deactivate_broadcast_chat, chat_id)
                 return "unreachable"
             except (BadRequest, TelegramError):
@@ -1138,65 +917,46 @@ async def _send_one_broadcast(context, semaphore, broadcast_id: int, chat: dict,
 
 async def send_broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
-        await update.effective_message.reply_text(
-            "❌ Команда доступна только администратору."
-        )
+        await update.effective_message.reply_text("❌ Команда доступна только администратору.")
         return
-
     context.user_data["broadcast_mode"] = True
     context.user_data["broadcast_messages"] = []
-
     await update.effective_message.reply_text(
         "📣 Режим сбора рассылки включён.\n\n"
         "Отправляй мне сообщения по одному: текст с форматированием, "
         "фото, видео, стикеры и другие поддерживаемые материалы.\n\n"
         "Когда закончишь — отправь /offsendd.\n"
-        "Чтобы отменить — /offsendd отмена."
-    )
+        "Чтобы отменить — /offsendd отмена.")
 
-async def collect_broadcast_message(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+
+async def collect_broadcast_message(update: Update,
+        context: ContextTypes.DEFAULT_TYPE,):
     message = update.effective_message
     user = update.effective_user
-
-    if (
-        not message
-        or not user
-        or user.id != ADMIN_ID
-        or not context.user_data.get("broadcast_mode")
-    ):
+    if (not message
+            or not user
+            or user.id != ADMIN_ID
+            or not context.user_data.get("broadcast_mode")):
         return
-
-    # Сохраняем исходный Telegram Message для copy_message:
-    # это сохраняет форматирование, custom emoji, медиа и стикеры.
     messages = context.user_data.setdefault("broadcast_messages", [])
     messages.append(update.effective_message)
-
-
     await message.reply_text(
         f"Добавлено сообщений: {len(messages)}.\n"
-        "Продолжай отправлять или заверши сбор командой /offsendd."
-    )
+        "Продолжай отправлять или заверши сбор командой /offsendd.")
     logger.info(
         "Broadcast collector: user=%s active=%s message_id=%s",
         update.effective_user.id,
         context.user_data.get("broadcast_mode"),
-        update.effective_message.message_id,
-    )
+        update.effective_message.message_id,)
 
 
 async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Удаляет все сохранённые сообщения рассылки; в группах удаление зависит от прав бота."""
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         await update.effective_message.reply_text("❌ Команда доступна только администратору.")
         return
-
     if not context.args or not context.args[0].isdigit():
         await update.effective_message.reply_text("Использование: /delbroadcast ID_рассылки")
         return
-
     broadcast_id = int(context.args[0])
     try:
         messages = await asyncio.to_thread(get_broadcast_messages, broadcast_id)
@@ -1204,11 +964,9 @@ async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT
         logger.exception("Не удалось получить сообщения рассылки %s", broadcast_id)
         await update.effective_message.reply_text("❌ Не удалось получить список сообщений рассылки.")
         return
-
     if not messages:
         await update.effective_message.reply_text("Для этой рассылки не найдено отправленных сообщений.")
         return
-
     deleted = 0
     failed = 0
     for item in messages:
@@ -1231,86 +989,61 @@ async def delete_broadcast_command(update: Update, context: ContextTypes.DEFAULT
         except Exception:
             failed += 1
             logger.exception("Неожиданная ошибка удаления broadcast=%s chat=%s", broadcast_id, chat_id)
-
     await update.effective_message.reply_text(
         f"Удаление рассылки №{broadcast_id} завершено.\n"
         f"Удалено/уже отсутствует: {deleted}\nНе удалось удалить: {failed}\n\n"
-        "В личных чатах удаление возможно для сообщения бота. В группах оно зависит от прав бота и ограничений Telegram."
-    )
+        "В личных чатах удаление возможно для сообщения бота. В группах оно зависит от прав бота и ограничений Telegram.")
 
 
-async def stop_broadcast_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def stop_broadcast_command(update: Update,
+        context: ContextTypes.DEFAULT_TYPE,):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
-        await update.effective_message.reply_text(
-            "❌ Команда доступна только администратору."
-        )
+        await update.effective_message.reply_text("❌ Команда доступна только администратору.")
         return
-
-    # /offsendd отмена — очистить подготовленную рассылку.
     if context.args and context.args[0].lower() in {"отмена", "cancel"}:
         context.user_data.pop("broadcast_mode", None)
         context.user_data.pop("broadcast_messages", None)
         await update.effective_message.reply_text("Рассылка отменена.")
         return
-
     messages = context.user_data.get("broadcast_messages", [])
     if not messages:
         context.user_data.pop("broadcast_mode", None)
         await update.effective_message.reply_text(
-            "Рассылка не запущена: сообщений для отправки нет."
-        )
+            "Рассылка не запущена: сообщений для отправки нет.")
         return
-
-    # Выключаем сбор перед началом отправки.
     context.user_data["broadcast_mode"] = False
-
     try:
         targets = await asyncio.to_thread(get_broadcast_targets)
     except Exception:
         logger.exception("Не удалось получить адресатов рассылки")
         await update.effective_message.reply_text(
-            "❌ Не удалось получить список адресатов. Проверь логи и базу данных."
-        )
+            "❌ Не удалось получить список адресатов. Проверь логи и базу данных.")
         return
-
     if not targets:
         context.user_data.pop("broadcast_mode", None)
         context.user_data.pop("broadcast_messages", None)
         await update.effective_message.reply_text(
-            "Нет сохранённых адресатов. Пользователи должны сначала написать боту."
-        )
+            "Нет сохранённых адресатов. Пользователи должны сначала написать боту.")
         return
-
-    first_body = next(
-        (message.text or message.caption or "[рассылка с медиа]" for message in messages),
-        "[рассылка]",
-    )
-
+    first_body = next((message.text or message.caption or "[рассылка с медиа]" for message in messages),"[рассылка]",)
     try:
         broadcast_id = await asyncio.to_thread(
             create_broadcast,
             ADMIN_ID,
-            first_body[:4096],
-        )
+            first_body[:4096],)
     except Exception:
         logger.exception("Не удалось создать запись рассылки")
         await update.effective_message.reply_text(
-            "❌ Не удалось подготовить рассылку."
-        )
+            "❌ Не удалось подготовить рассылку.")
         return
-
     await update.effective_message.reply_text(
         f"Начинаю рассылку №{broadcast_id}: "
-        f"{len(messages)} сообщений для {len(targets)} чатов."
-    )
-
+        f"{len(messages)} сообщений для {len(targets)} чатов.")
     sent_count = 0
     failed_count = 0
     semaphore = asyncio.Semaphore(BROADCAST_CONCURRENCY)
 
+            
     async def copy_one(chat_id: int, source_message):
         async with semaphore:
             while True:
@@ -1318,14 +1051,12 @@ async def stop_broadcast_command(
                     copied = await context.bot.copy_message(
                         chat_id=chat_id,
                         from_chat_id=source_message.chat_id,
-                        message_id=source_message.message_id,
-                    )
+                        message_id=source_message.message_id,)
                     await asyncio.to_thread(
                         save_broadcast_delivery,
                         broadcast_id,
                         chat_id,
-                        copied.message_id,
-                    )
+                        copied.message_id,)
                     return True
                 except RetryAfter as exc:
                     delay = getattr(exc, "retry_after", 1)
@@ -1336,94 +1067,38 @@ async def stop_broadcast_command(
                     logger.exception(
                         "Ошибка копирования рассылки %s в чат %s",
                         broadcast_id,
-                        chat_id,
-                    )
+                        chat_id,)
                     return False
-
     for target in targets:
         chat_id = int(target["chat_id"])
-
         for source_message in messages:
             if await copy_one(chat_id, source_message):
                 sent_count += 1
             else:
                 failed_count += 1
-
     context.user_data.pop("broadcast_mode", None)
     context.user_data.pop("broadcast_messages", None)
-
     await update.effective_message.reply_text(
         f"Рассылка №{broadcast_id} завершена.\n"
         f"Успешных отправок: {sent_count}\n"
         f"Ошибок отправки: {failed_count}\n"
-        f"Удалить отправленные сообщения: /delbroadcast {broadcast_id}"
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        f"Удалить отправленные сообщения: /delbroadcast {broadcast_id}")
 
 
 def normalize_collection_name(name: Optional[str]) -> str:
     if not name: return ""
     return name.strip().upper()
 
+
 def decode_collection_short_token(token: str) -> str:
     return SHORT_TO_COLLECTION_MAP.get(token, token)
+
 NOTEBOOK_MENU_CAPTION = (
     "─────── ⋆⋅☆⋅⋆ ───────\n📙Блокнот с картами 📙\n➖➖➖➖➖➖➖➖➖➖\n👤 Профиль: {username}\n🔖 ID: {user_id}\n➖➖➖➖➖➖➖➖➖➖\n🧧 Жетоны: {token_count}\n🧩 Фрагменты: {fragment_count}\n─────── ⋆⋅☆⋅⋆ ───────\n")
-
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 if not TOKEN:
     raise ValueError("TELEGRAM_BOT_TOKEN не установлен в переменных окружения!")
 TOP_COMMAND_COOLDOWN_SECONDS = 30
-
 DATABASE_URL = os.environ.get("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL не установлен в переменных окружения!")
@@ -1478,22 +1153,17 @@ DIAMONDS_REWARD_BASE = {
     "limited": 250
 }
 
-# Бонус к базе, если карта состоит в коллекции
 COLLECTION_BONUS = 15
-# Множитель за повторку
 REPEAT_DIAMOND_MULTIPLIER = 5
-
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
                     level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
-   
-
 logger = logging.getLogger(__name__)
 
 COLLECTION_SHORT_MAP = {
     "KISHIN DENSETSU": "KD", "ATOMIC POP": "AP",
-    "ATTACK ON TITAN": "AOT","NEOBEASTS": "NB",
-    "SOUL VESSELS": "SV","EXORCIST": "EX",
+    "ATTACK ON TITAN": "AOT", "NEOBEASTS": "NB",
+    "SOUL VESSELS": "SV", "EXORCIST": "EX",
     "MYSTIC MEOW • ": "MM", "M-WORLD": "MW",
     "SANRIO CHARASTERS": "SC", "CLOUD": "CL",
     "LIMITED": "LTD", "STUN": "ST",
@@ -1501,19 +1171,18 @@ COLLECTION_SHORT_MAP = {
     "KUNG FU PANDA": "KFP", "SAINTS SERIES": "SS",
     "VENOM": "VM", "MISTBENDERS": "MB",
     "HUNTERxHUNTER": "HXH", "COVENANT": "CV",
-    "STAR WARS": "SW","LIGHTBORN": "LB",
-    "JUJUTSU KAISEN": "JK","TRANSFORMERS": "TF",
-    "LEGEND": "LG","SPARKLE": "SPK", " ": "NONE", }
-
+    "STAR WARS": "SW", "LIGHTBORN": "LB",
+    "JUJUTSU KAISEN": "JK", "TRANSFORMERS": "TF",
+    "LEGEND": "LG", "SPARKLE": "SPK", " ": "NONE", }
 
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
-# Меняет текст меню; повторное отображение того же текста допустимо.
+
 async def safe_edit_message_text(query, text, reply_markup=None):
     try:
         return await query.edit_message_text(
             text=text,
             reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML,        )
+            parse_mode=ParseMode.HTML, )
     except BadRequest as exc:
         if "message is not modified" in str(exc).lower():
             return None
@@ -1523,7 +1192,6 @@ async def safe_edit_message_text(query, text, reply_markup=None):
 def to_roman(num):
     if not isinstance(num, int) or not (0 < num < 4000):
         raise ValueError("Число должно быть целым от 1 до 3999")
-
     roman_map = OrderedDict()
     roman_map[1000] = "M"
     roman_map[900] = "CM"
@@ -1538,7 +1206,6 @@ def to_roman(num):
     roman_map[5] = "V"
     roman_map[4] = "IV"
     roman_map[1] = "I"
-
     roman_numeral = ""
     for value, symbol in roman_map.items():
         while num >= value:
@@ -1547,27 +1214,21 @@ def to_roman(num):
     return roman_numeral
 
 
-
-
 async def safe_delete_message(query, context):
-    """Возвращает True, только если сообщение действительно удалено."""
     try:
         await query.message.delete()
         return True
-
     except BadRequest as e:
         error_text = str(e).lower()
-
         if "message to delete not found" in error_text:
             logger.info("Сообщение уже удалено.")
         else:
             logger.warning("Не удалось удалить сообщение: %s", e)
-
         return False
-
     except Exception:
         logger.exception("Непредвиденная ошибка удаления сообщения")
         return False
+
 
 def format_first_card_date_iso(iso_str: Optional[str]) -> str:
     if not iso_str:
@@ -1581,11 +1242,11 @@ def format_first_card_date_iso(iso_str: Optional[str]) -> str:
     except Exception:
         return "—"
 
-PACK_PRICES = {"1": 1100, "2": 1300, "3": 1600, "4": 2100, "5": 3000, "ltd": 5000,}
 
+PACK_PRICES = {"1": 1100, "2": 1300, "3": 1600, "4": 2100, "5": 3000, "ltd": 5000, }
 PACK_RARITIES_MAP = {
     "1": ["regular card"], "2": ["rare card"], "3": ["exclusive card"],
-    "4": ["epic card"], "5": ["collectible card"], "ltd": ["LIMITED"],}
+    "4": ["epic card"], "5": ["collectible card"], "ltd": ["LIMITED"], }
 
 # Количество карт в каждом наборе
 CARDS_PER_PACK = 3
@@ -1597,7 +1258,7 @@ PHOTO_DETAILS = {
     5: {"path": os.path.join(PHOTO_BASE_PATH, "5 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…почувствовать легкое головокружение!"},
     6: {"path": os.path.join(PHOTO_BASE_PATH, "6 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…обнимашки!"},
     7: {"path": os.path.join(PHOTO_BASE_PATH, "7 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…не только сахар!"},
-    8: {"path": os.path.join(PHOTO_BASE_PATH, "8 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…понимать друг друга без слов!"},
+    8: {"path": os.path.join(PHOTO_BASE_PATH, "8 — копия.jpg"),"caption": "❤️‍🔥 LOVE IS…понимать друг друга без слов!"},
     9: {"path": os.path.join(PHOTO_BASE_PATH, "9 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…уметь успокоить!"},
     10: {"path": os.path.join(PHOTO_BASE_PATH, "10 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…суметь удержаться!"},
     11: {"path": os.path.join(PHOTO_BASE_PATH, "11 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…не дать себя запутать!"},
@@ -1636,13 +1297,13 @@ PHOTO_DETAILS = {
     44: {"path": os.path.join(PHOTO_BASE_PATH, "44 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…потрясать мир"},
     45: {"path": os.path.join(PHOTO_BASE_PATH, "45 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…когда он не ангел!"},
     46: {"path": os.path.join(PHOTO_BASE_PATH, "46 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…притягивать разных!"},
-    47: {"path": os.path.join(PHOTO_BASE_PATH, "47 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…тепло внутри, когда холодно снаружи"},
+    47: {"path": os.path.join(PHOTO_BASE_PATH, "47 — копия.jpg"),"caption": "❤️‍🔥 LOVE IS…тепло внутри, когда холодно снаружи"},
     48: {"path": os.path.join(PHOTO_BASE_PATH, "48 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…делать покупки друг друга"},
     49: {"path": os.path.join(PHOTO_BASE_PATH, "49 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…немного колкости"},
     50: {"path": os.path.join(PHOTO_BASE_PATH, "50 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…когда тянет магнитом"},
     51: {"path": os.path.join(PHOTO_BASE_PATH, "51 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…быть на седьмом небе!"},
     52: {"path": os.path.join(PHOTO_BASE_PATH, "52 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…ты и я"},
-    53: {"path": os.path.join(PHOTO_BASE_PATH, "53 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…когда купил самое необходимое!"},
+    53: {"path": os.path.join(PHOTO_BASE_PATH, "53 — копия.jpg"),"caption": "❤️‍🔥 LOVE IS…когда купил самое необходимое!"},
     54: {"path": os.path.join(PHOTO_BASE_PATH, "54 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…как первый день весны!"},
     55: {"path": os.path.join(PHOTO_BASE_PATH, "55 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…поздравить первым!"},
     56: {"path": os.path.join(PHOTO_BASE_PATH, "56 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…оставить след!"},
@@ -1686,36 +1347,51 @@ PREMIUM_RARITY_CHANCES = {"regular card": 12, "rare card": 12, "exclusive card":
                           "epic card": 20, "collectible card": 25, "LIMITED": 10}
 
 CARDS = {
-    1: {"name": "Angela", "collection": "KISHIN DENSETSU", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "1.jpg")},
-    2: {"name": "Karrie", "collection": "KISHIN DENSETSU", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "2.jpg")},
-    3: {"name": "Lancelot", "collection": "KISHIN DENSETSU", "points": 1500,"path": os.path.join(PHOTO_BASE_PATH, "3.jpg")},
+    1: {"name": "Angela", "collection": "KISHIN DENSETSU", "points": 1500,
+        "path": os.path.join(PHOTO_BASE_PATH, "1.jpg")},
+    2: {"name": "Karrie", "collection": "KISHIN DENSETSU", "points": 1500,
+        "path": os.path.join(PHOTO_BASE_PATH, "2.jpg")},
+    3: {"name": "Lancelot", "collection": "KISHIN DENSETSU", "points": 1500,
+        "path": os.path.join(PHOTO_BASE_PATH, "3.jpg")},
     4: {"name": "Miya", "collection": "ATOMIC POP", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "4.jpg")},
     5: {"name": "Eudora", "collection": "ATOMIC POP", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "5.jpg")},
     6: {"name": "Yin", "collection": "ATTACK ON TITAN", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "6.jpg")},
-    7: {"name": "Martis", "collection": "ATTACK ON TITAN", "points": 1500,"path": os.path.join(PHOTO_BASE_PATH, "7.jpg")},
-    8: {"name": "Fanny", "collection": "ATTACK ON TITAN", "points": 1500,"path": os.path.join(PHOTO_BASE_PATH, "8.jpg")},
+    7: {"name": "Martis", "collection": "ATTACK ON TITAN", "points": 1500,
+        "path": os.path.join(PHOTO_BASE_PATH, "7.jpg")},
+    8: {"name": "Fanny", "collection": "ATTACK ON TITAN", "points": 1500,
+        "path": os.path.join(PHOTO_BASE_PATH, "8.jpg")},
     9: {"name": "Balmond", "path": os.path.join(PHOTO_BASE_PATH, "9.jpg")},
     10: {"name": "Lylia", "collection": "NEOBEASTS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "10.jpg")},
     11: {"name": "Fasha", "collection": "NEOBEASTS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "11.jpg")},
     12: {"name": "Ling", "collection": "NEOBEASTS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "12.jpg")},
     13: {"name": "Brody", "collection": "NEOBEASTS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "13.jpg")},
-    14: {"name": "Fredrinn", "collection": "NEOBEASTS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "14.jpg")},
-    15: {"name": "Hanabi", "collection": "SOUL VESSELS", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "15.jpg")},
-    16: {"name": "Aamon", "collection": "SOUL VESSELS", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "16.jpg")},
+    14: {"name": "Fredrinn", "collection": "NEOBEASTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "14.jpg")},
+    15: {"name": "Hanabi", "collection": "SOUL VESSELS", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "15.jpg")},
+    16: {"name": "Aamon", "collection": "SOUL VESSELS", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "16.jpg")},
     17: {"name": "Hayabusa", "collection": "EXORCIST", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "17.jpg")},
     18: {"name": "Kagura", "collection": "EXORCIST", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "18.jpg")},
     19: {"name": "Granger", "collection": "EXORCIST", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "18.jpg")},
     20: {"name": "Chong", "collection": "EXORCIST", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "20.jpg")},
-    21: {"name": "Lesley", "collection": "MYSTIC MEOW", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "21.jpg")},
-    22: {"name": "Julian", "collection": "MYSTIC MEOW", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "22.jpg")},
-    23: {"name": "Silvanna", "collection": "MYSTIC MEOW", "points": 1000,"path": os.path.join(PHOTO_BASE_PATH, "23.jpg")},
+    21: {"name": "Lesley", "collection": "MYSTIC MEOW", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "21.jpg")},
+    22: {"name": "Julian", "collection": "MYSTIC MEOW", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "22.jpg")},
+    23: {"name": "Silvanna", "collection": "MYSTIC MEOW", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "23.jpg")},
     24: {"name": "Ling", "collection": "M-WORLD", "points": 800, "path": os.path.join(PHOTO_BASE_PATH, "24.jpg")},
     25: {"name": "Wanwan", "collection": "M-WORLD", "points": 800, "path": os.path.join(PHOTO_BASE_PATH, "25.jpg")},
     26: {"name": "Yin", "collection": "M-WORLD", "points": 800, "path": os.path.join(PHOTO_BASE_PATH, "26.jpg")},
-    27: {"name": "Chang'e", "collection": "SANRIO CHARASTERS", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "27.jpg")},
-    28: {"name": "Floryn", "collection": "SANRIO CHARASTERS", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "28.jpg")},
-    29: {"name": "Claude", "collection": "SANRIO CHARASTERS", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "29.jpg")},
-    30: {"name": "Angela", "collection": "SANRIO CHARASTERS", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "30.jpg")},
+    27: {"name": "Chang'e", "collection": "SANRIO CHARASTERS", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "27.jpg")},
+    28: {"name": "Floryn", "collection": "SANRIO CHARASTERS", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "28.jpg")},
+    29: {"name": "Claude", "collection": "SANRIO CHARASTERS", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "29.jpg")},
+    30: {"name": "Angela", "collection": "SANRIO CHARASTERS", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "30.jpg")},
     31: {"name": "Xavier", "collection": "CLOUD", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "31.jpg")},
     32: {"name": "Kagura", "collection": "CLOUD", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "32.jpg")},
     33: {"name": "Edith", "collection": "CLOUD", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "33.jpg")},
@@ -1735,14 +1411,22 @@ CARDS = {
     47: {"name": "Wanwan", "path": os.path.join(PHOTO_BASE_PATH, "47.jpg")},
     48: {"name": "Atlas", "path": os.path.join(PHOTO_BASE_PATH, "48.jpg")},
     49: {"name": "Bane", "path": os.path.join(PHOTO_BASE_PATH, "49.jpg")},
-    50: {"name": "Chang'e", "collection": "THE ASPIRANTS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "50.jpg")},
-    51: {"name": "Ruby", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "51.jpg")},
-    52: {"name": "Fanny", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "52.jpg")},
-    53: {"name": "Angela", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "53.jpg")},
-    54: {"name": "Lesley", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "54.jpg")},
-    55: {"name": "Layla", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "55.jpg")},
-    56: {"name": "Guinevere", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "56.jpg")},
-    57: {"name": "Vexana", "collection": "THE ASPIRANTS", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "57.jpg")},
+    50: {"name": "Chang'e", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "50.jpg")},
+    51: {"name": "Ruby", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "51.jpg")},
+    52: {"name": "Fanny", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "52.jpg")},
+    53: {"name": "Angela", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "53.jpg")},
+    54: {"name": "Lesley", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "54.jpg")},
+    55: {"name": "Layla", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "55.jpg")},
+    56: {"name": "Guinevere", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "56.jpg")},
+    57: {"name": "Vexana", "collection": "THE ASPIRANTS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "57.jpg")},
     58: {"name": "Lukas", "collection": "NARUTO", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "58.jpg")},
     59: {"name": "Hayabusa", "collection": "NARUTO", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "59.jpg")},
     60: {"name": "Suyou", "collection": "NARUTO", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "60.jpg")},
@@ -1750,14 +1434,20 @@ CARDS = {
     62: {"name": "Vale", "collection": "NARUTO", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "62.jpg")},
     63: {"name": "Chip", "path": os.path.join(PHOTO_BASE_PATH, "63.jpg")},
     64: {"name": "Rafaela", "path": os.path.join(PHOTO_BASE_PATH, "64.jpg")},
-    65: {"name": "Thamu", "collection": "KUNG FU PANDA", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "65.jpg")},
-    66: {"name": "Ling", "collection": "KUNG FU PANDA", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "66.jpg")},
-    67: {"name": "Akai", "collection": "KUNG FU PANDA", "points": 1500,"path": os.path.join(PHOTO_BASE_PATH, "67.jpg")},
+    65: {"name": "Thamu", "collection": "KUNG FU PANDA", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "65.jpg")},
+    66: {"name": "Ling", "collection": "KUNG FU PANDA", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "66.jpg")},
+    67: {"name": "Akai", "collection": "KUNG FU PANDA", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "67.jpg")},
     68: {"name": "Eudura", "path": os.path.join(PHOTO_BASE_PATH, "68.jpg")},
     69: {"name": "Natalia", "path": os.path.join(PHOTO_BASE_PATH, "69.jpg")},
-    70: {"name": "Valir", "collection": "SAINTS SERIES", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "70.jpg")},
-    71: {"name": "Chou", "collection": "SAINTS SERIES", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "71.jpg")},
-    72: {"name": "Badang", "collection": "SAINTS SERIES", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "72.jpg")},
+    70: {"name": "Valir", "collection": "SAINTS SERIES", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "70.jpg")},
+    71: {"name": "Chou", "collection": "SAINTS SERIES", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "71.jpg")},
+    72: {"name": "Badang", "collection": "SAINTS SERIES", "points": 1000,
+         "path": os.path.join(PHOTO_BASE_PATH, "72.jpg")},
     73: {"name": "Hano", "path": os.path.join(PHOTO_BASE_PATH, "73.jpg")},
     74: {"name": "Helcurt", "path": os.path.join(PHOTO_BASE_PATH, "74.jpg")},
     75: {"name": "Angela", "collection": "VENOM", "points": 1000, "path": os.path.join(PHOTO_BASE_PATH, "75.jpg")},
@@ -1770,12 +1460,18 @@ CARDS = {
     82: {"name": "Leomord", "collection": "LIMITED", "path": os.path.join(PHOTO_BASE_PATH, "82.jpg")},
     83: {"name": "Benedetta", "collection": "LIMITED", "path": os.path.join(PHOTO_BASE_PATH, "83.jpg")},
     84: {"name": "Nana", "collection": "MISTBENDERS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "84.jpg")},
-    85: {"name": "Aldous", "collection": "MISTBENDERS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "85.jpg")},
-    86: {"name": "Julian", "collection": "HUNTERxHUNTER", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "86.jpg")},
-    87: {"name": "Dyrroth", "collection": "HUNTERxHUNTER", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "87.jpg")},
-    88: {"name": "Harith", "collection": "HUNTERxHUNTER", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "88.jpg")},
-    89: {"name": "Cecilion", "collection": "HUNTERxHUNTER", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "89.jpg")},
-    90: {"name": "Benedetta", "collection": "COVENANT", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "90.jpg")},
+    85: {"name": "Aldous", "collection": "MISTBENDERS", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "85.jpg")},
+    86: {"name": "Julian", "collection": "HUNTERxHUNTER", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "86.jpg")},
+    87: {"name": "Dyrroth", "collection": "HUNTERxHUNTER", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "87.jpg")},
+    88: {"name": "Harith", "collection": "HUNTERxHUNTER", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "88.jpg")},
+    89: {"name": "Cecilion", "collection": "HUNTERxHUNTER", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "89.jpg")},
+    90: {"name": "Benedetta", "collection": "COVENANT", "points": 1500,
+         "path": os.path.join(PHOTO_BASE_PATH, "90.jpg")},
     91: {"name": "Lesley", "collection": "COVENANT", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "91.jpg")},
     92: {"name": "Thamuz", "path": os.path.join(PHOTO_BASE_PATH, "92.jpg")},
     93: {"name": "Valentine", "path": os.path.join(PHOTO_BASE_PATH, "93.jpg")},
@@ -1786,21 +1482,35 @@ CARDS = {
     98: {"name": "Kimmy", "collection": "STAR WARS", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "98.jpg")},
     99: {"name": "Obsidia", "path": os.path.join(PHOTO_BASE_PATH, "99.jpg")},
     100: {"name": "Fanny", "collection": "LIGHTBORN", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "100.jpg")},
-    101: {"name": "Harith", "collection": "LIGHTBORN", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "101.jpg")},
-    102: {"name": "Alucard", "collection": "LIGHTBORN", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "102.jpg")},
-    103: {"name": "Granger", "collection": "LIGHTBORN", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "103.jpg")},
-    104: {"name": "Tigreal", "collection": "LIGHTBORN", "points": 1500, "path": os.path.join(PHOTO_BASE_PATH, "104.jpg")},
-    105: {"name": "Xavier", "collection": "JUJUTSU KAISEN", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "105.jpg")},
-    106: {"name": "Julian", "collection": "JUJUTSU KAISEN", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "106.jpg")},
-    107: {"name": "Yin", "collection": "JUJUTSU KAISEN", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "107.jpg")},
-    108: {"name": "Melissa", "collection": "JUJUTSU KAISEN", "points": 1500,  "path": os.path.join(PHOTO_BASE_PATH, "108.jpg")},
+    101: {"name": "Harith", "collection": "LIGHTBORN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "101.jpg")},
+    102: {"name": "Alucard", "collection": "LIGHTBORN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "102.jpg")},
+    103: {"name": "Granger", "collection": "LIGHTBORN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "103.jpg")},
+    104: {"name": "Tigreal", "collection": "LIGHTBORN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "104.jpg")},
+    105: {"name": "Xavier", "collection": "JUJUTSU KAISEN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "105.jpg")},
+    106: {"name": "Julian", "collection": "JUJUTSU KAISEN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "106.jpg")},
+    107: {"name": "Yin", "collection": "JUJUTSU KAISEN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "107.jpg")},
+    108: {"name": "Melissa", "collection": "JUJUTSU KAISEN", "points": 1500,
+          "path": os.path.join(PHOTO_BASE_PATH, "108.jpg")},
     109: {"name": "Suyou", "path": os.path.join(PHOTO_BASE_PATH, "109.jpg")},
-    110: {"name": "Granger", "collection": "TRANSFORMERS", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "110.jpg")},
-    111: {"name": "Johnson", "collection": "TRANSFORMERS", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "111.jpg")},
-    112: {"name": "X.Borg", "collection": "TRANSFORMERS", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "112.jpg")},
-    113: {"name": "Roger", "collection": "TRANSFORMERS", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "113.jpg")},
-    114: {"name": "Popol and Kupa", "collection": "TRANSFORMERS", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "114.jpg")},
-    115: {"name": "Aldous", "collection": "TRANSFORMERS", "points": 1000,  "path": os.path.join(PHOTO_BASE_PATH, "115.jpg")},
+    110: {"name": "Granger", "collection": "TRANSFORMERS", "points": 1000,
+          "path": os.path.join(PHOTO_BASE_PATH, "110.jpg")},
+    111: {"name": "Johnson", "collection": "TRANSFORMERS", "points": 1000,
+          "path": os.path.join(PHOTO_BASE_PATH, "111.jpg")},
+    112: {"name": "X.Borg", "collection": "TRANSFORMERS", "points": 1000,
+          "path": os.path.join(PHOTO_BASE_PATH, "112.jpg")},
+    113: {"name": "Roger", "collection": "TRANSFORMERS", "points": 1000,
+          "path": os.path.join(PHOTO_BASE_PATH, "113.jpg")},
+    114: {"name": "Popol and Kupa", "collection": "TRANSFORMERS", "points": 1000,
+          "path": os.path.join(PHOTO_BASE_PATH, "114.jpg")},
+    115: {"name": "Aldous", "collection": "TRANSFORMERS", "points": 1000,
+          "path": os.path.join(PHOTO_BASE_PATH, "115.jpg")},
     116: {"name": "Novaria", "path": os.path.join(PHOTO_BASE_PATH, "116.jpg")},
     117: {"name": "Barats", "path": os.path.join(PHOTO_BASE_PATH, "117.jpg")},
     118: {"name": "Phoveus", "path": os.path.join(PHOTO_BASE_PATH, "118.jpg")},
@@ -1814,7 +1524,8 @@ CARDS = {
     126: {"name": "Alucard", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "126.jpg")},
     127: {"name": "Lesley", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "127.jpg")},
     128: {"name": "Valir", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "128.jpg")},
-    129: {"name": "Guinevere", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "129.jpg")},
+    129: {"name": "Guinevere", "collection": "LEGEND", "points": 2000,
+          "path": os.path.join(PHOTO_BASE_PATH, "129.jpg")},
     130: {"name": "Lunox", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "130.jpg")},
     131: {"name": "Freya", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "131.jpg")},
     132: {"name": "Alpha", "collection": "LEGEND", "points": 2000, "path": os.path.join(PHOTO_BASE_PATH, "132.jpg")},
@@ -1981,14 +1692,14 @@ FIXED_CARD_RARITIES = {
     68: "regular card", 69: "regular card",
     70: "collectible card", 71: "collectible card", 72: "collectible card",
     73: "regular card", 74: "regular card",
-    75: "collectible card", 76: "collectible card",77: "collectible card", 78: "collectible card",
+    75: "collectible card", 76: "collectible card", 77: "collectible card", 78: "collectible card",
     79: "collectible card", 80: "collectible card",
     81: "LIMITED", 82: "LIMITED", 83: "LIMITED",
     84: "collectible card",
     85: "collectible card", 86: "collectible card", 87: "collectible card", 88: "collectible card",
     89: "collectible card", 90: "collectible card", 91: "collectible card",
     92: "regular card", 93: "regular card", 94: "regular card",
-    95: "collectible card", 96: "collectible card",97: "collectible card", 98: "collectible card",
+    95: "collectible card", 96: "collectible card", 97: "collectible card", 98: "collectible card",
     99: "regular card",
     100: "collectible card", 101: "collectible card", 102: "collectible card", 103: "collectible card",
     104: "collectible card", 105: "collectible card", 106: "collectible card", 107: "collectible card",
@@ -2028,15 +1739,13 @@ FIXED_CARD_RARITIES = {
     254: "epic card", 255: "epic card", 256: "epic card", 257: "epic card", 258: "epic card", 259: "epic card",
     260: "epic card",
     261: "collectible card", 262: "collectible card", 263: "collectible card",
-    264: "rare card", 265: "rare card", 266: "rare card", 267: "rare card", 268: "rare card", 269: "rare card",}
+    264: "rare card", 265: "rare card", 266: "rare card", 267: "rare card", 268: "rare card", 269: "rare card", }
 
 season_data = {
     "start_date": datetime(2026, 6, 1),  # Год, Месяц, День начала сезона
-    "season_number": 1
-}
+    "season_number": 1}
 
 RANK_NAMES = ["Воин", "Эпик", "Легенда", "Мифический", "Мифическая Слава"]
-
 WIN_PHRASES = [
     " <b>MVP!</b> Ты затащил эту катку!",
     " Бог кустов! Враги боятся заходить в игру после твоих засад!",
@@ -2046,8 +1755,7 @@ WIN_PHRASES = [
     "Wiped Out! Ты снес их трон, пока они спорили в чате, кто виноват!",
     "Твой скилл — легенда! Тебя уже зовут в ONIC",
     "Твой скин за 5к гемов затащил! Красиво жить не запретишь!",
-    "Враги играли ногами? Другого объяснения нет!"
-]
+    "Враги играли ногами? Другого объяснения нет!"]
 
 LOSE_PHRASES = [
     " Твой мозг ушел в АФК вместе с лесником!",
@@ -2062,8 +1770,8 @@ LOSE_PHRASES = [
     "Купи телефон! Твой POCO скоро взорвется!",
     "Скрытопульный ТП от Лои на фантан врага!",
     "1% зарядки! Телефон вырубился в самый важный момент замеса!",
-    "Мама забрала телефон, вы слили катку! Тебе же говорили — «сначала уроки!»"
-]
+    "Мама забрала телефон, вы слили катку! Тебе же говорили — «сначала уроки!»"]
+
 
 def get_current_calendar_season_id(now: datetime) -> str:
     if now.month in (3, 4, 5):
@@ -2072,16 +1780,11 @@ def get_current_calendar_season_id(now: datetime) -> str:
         return f"{now.year}_SUMMER"
     if now.month in (9, 10, 11):
         return f"{now.year}_AUTUMN"
-
     winter_year = now.year if now.month == 12 else now.year - 1
     return f"{winter_year}_WINTER"
 
 
 def get_season_table_name(season_number: int) -> str:
-    """
-    Формирует безопасное имя таблицы сезона.
-    Например: season_1, season_2, season_3.
-    """
     season_number = int(season_number)
     if season_number < 1:
         raise ValueError("Номер сезона должен быть положительным")
@@ -2113,12 +1816,10 @@ def create_season_table(conn, season_number: int):
                 final_rank TEXT,
                 saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
-                UNIQUE (telegram_user_id)
-            )
-        """)
+                UNIQUE (telegram_user_id) )  """)
+
 
 def save_season_snapshot(conn, season_number: int):
-    """Создаёт season_N и сохраняет туда данные игроков."""
     table_name = get_season_table_name(season_number)
     create_season_table(conn, season_number)
     with conn.cursor() as cursor:
@@ -2179,20 +1880,19 @@ def save_season_snapshot(conn, season_number: int):
                 final_rank = EXCLUDED.final_rank,
                 saved_at = NOW()
         """)
+
+
 async def register_star_payment_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         await update.effective_message.reply_text("⛔️ Команда доступна только администратору.")
         return
-
     if len(context.args) != 4:
         await update.effective_message.reply_text(
             "Формат:\n"
             "/registerstar <user_id> <charge_id> <payload> <amount>\n"
-            "Пример: /registerstar 123456789 CHARGE_ID diamonds_50 10"
-        )
+            "Пример: /registerstar 123456789 CHARGE_ID diamonds_50 10" )
         return
 
     try:
@@ -2202,10 +1902,8 @@ async def register_star_payment_command(
         amount = int(context.args[3])
     except ValueError:
         await update.effective_message.reply_text(
-            "user_id и amount должны быть числами."
-        )
+            "user_id и amount должны быть числами." )
         return
-
     try:
         await asyncio.to_thread(
             save_star_payment,
@@ -2213,90 +1911,70 @@ async def register_star_payment_command(
             charge_id,
             payload,
             amount,
-            "XTR",
-        )
+            "XTR",  )
     except Exception:
         logger.exception("Не удалось вручную зарегистрировать Stars-платёж")
         await update.effective_message.reply_text(
-            "Не удалось сохранить платёж. Проверь, что таблица star_payments создана."
-        )
+            "Не удалось сохранить платёж. Проверь, что таблица star_payments создана.")
         return
-
     await update.effective_message.reply_text(
         "✅ Платёж записан. Теперь можно выполнить:\n"
-        f"/refundstars {charge_id}"
-    )
+        f"/refundstars {charge_id}" )
+
 
 async def refund_stars_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         await update.effective_message.reply_text("⛔️ Команда доступна только администратору.")
         return
-
     if not context.args:
         await update.effective_message.reply_text(
-            "Использование: /refundstars <telegram_payment_charge_id>"
-        )
+            "Использование: /refundstars <telegram_payment_charge_id>")
         return
-
     charge_id = context.args[0]
     payment_info = await asyncio.to_thread(get_star_payment, charge_id)
-
     if not payment_info:
         await update.effective_message.reply_text(
-            "Платёж не найден. Проверь charge ID: он должен быть сохранён ботом после успешной оплаты."
-        )
+            "Платёж не найден. Проверь charge ID: он должен быть сохранён ботом после успешной оплаты." )
         return
-
     user_id, payload, refunded = payment_info
-
     if refunded:
         await update.effective_message.reply_text("Этот платёж уже возвращён.")
         return
-
     url = f"https://api.telegram.org/bot{context.bot.token}/refundStarPayment"
-
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             response = await client.post(
                 url,
                 json={
                     "user_id": user_id,
-                    "telegram_payment_charge_id": charge_id,
-                },
-            )
+                    "telegram_payment_charge_id": charge_id, }, )
             result = response.json()
     except Exception as exc:
         logger.error("Ошибка запроса возврата Stars: %s", type(exc).__name__)
-        await update.effective_message.reply_text("Не удалось связаться с Telegram. Платёж не помечен как возвращённый.")
+        await update.effective_message.reply_text(
+            "Не удалось связаться с Telegram. Платёж не помечен как возвращённый.")
         return
-
     if not result.get("ok"):
         logger.error("Telegram отклонил возврат Stars: %s", result.get("description"))
         await update.effective_message.reply_text(
-            f"Telegram не выполнил возврат: {result.get('description', 'неизвестная ошибка')}"
-        )
+            f"Telegram не выполнил возврат: {result.get('description', 'неизвестная ошибка')}" )
         return
-
     marked = await asyncio.to_thread(mark_star_payment_refunded, charge_id)
     if not marked:
         logger.error("Stars returned, but payment status was not updated: charge_id=%s", charge_id)
         await update.effective_message.reply_text(
-            "Telegram подтвердил возврат, но не удалось обновить статус в базе. Не запускай возврат повторно; проверь запись вручную."
-        )
+            "Telegram подтвердил возврат, но не удалось обновить статус в базе. Не запускай возврат повторно; проверь запись вручную." )
         return
-
     logger.info(
         "Admin %s refunded Stars payment for user %s, payload=%s",
         update.effective_user.id,
         user_id,
-        payload,
-    )
+        payload,)
     await update.effective_message.reply_text(
-        f"✅ Возврат Stars выполнен.\nПользователь: {user_id}\nПлатёж: {charge_id}"
-    )
+        f"✅ Возврат Stars выполнен.\nПользователь: {user_id}\nПлатёж: {charge_id}" )
+
 
 async def check_season_reset(context=None):
-    """Сохраняет завершённый сезон и запускает следующий."""
     now = datetime.now(timezone.utc)
     conn = None
     try:
@@ -2314,7 +1992,6 @@ async def check_season_reset(context=None):
             """)
             row = cursor.fetchone()
             current_season = int(row[0]) if row and row[0] else 1
-
             cursor.execute("""
                 SELECT value
                 FROM system_settings
@@ -2322,10 +1999,7 @@ async def check_season_reset(context=None):
             """)
             row = cursor.fetchone()
             last_trigger = row[0] if row else None
-
             trigger_id = get_current_calendar_season_id(now)
-
-            # Первый запуск: только запоминаем текущий календарный сезон.
             if not last_trigger:
                 cursor.execute("""
                     INSERT INTO system_settings (key, value)
@@ -2333,46 +2007,34 @@ async def check_season_reset(context=None):
                     ON CONFLICT (key)
                     DO UPDATE SET value = EXCLUDED.value
                 """, (str(current_season),))
-
                 cursor.execute("""
                     INSERT INTO system_settings (key, value)
                     VALUES ('last_monthly_trigger_season', %s)
                     ON CONFLICT (key)
                     DO UPDATE SET value = EXCLUDED.value
                 """, (trigger_id,))
-
                 cursor.execute("""
                     INSERT INTO system_settings (key, value)
                     VALUES ('current_active_display_season_id', %s)
                     ON CONFLICT (key)
                     DO UPDATE SET value = EXCLUDED.value
                 """, (f"{current_season} сезон",))
-
                 conn.commit()
-
                 logger.info(
                     "Сезонная система инициализирована: сезон %s",
-                    current_season
-                )
+                    current_season )
                 return
 
-            # Этот календарный сезон уже обработан.
             if last_trigger == trigger_id:
                 conn.commit()
                 return
-
-            # Сначала сохраняем данные, затем сбрасываем показатели.
             save_season_snapshot(conn, current_season)
-
             cursor.execute("""
                 UPDATE moba_users
                 SET stars = 0,
                     vseregnyt = 0,
-                    season_reg_success = 0
-            """)
-
+                    season_reg_success = 0 """)
             next_season = current_season + 1
-
             cursor.execute("""
                 INSERT INTO system_settings (key, value)
                 VALUES ('season_number', %s)
@@ -2392,68 +2054,55 @@ async def check_season_reset(context=None):
                 VALUES ('current_active_display_season_id', %s)
                 ON CONFLICT (key)
                 DO UPDATE SET value = EXCLUDED.value
-            """, (   f"{int_to_roman(next_season)} SEASON",))
+            """, (f"{int_to_roman(next_season)} SEASON",))
 
-        # Сохранение, создание таблицы и сброс выполняются атомарно.
         conn.commit()
-
         logger.info(
             "Сезон %s сохранён в %s. Начался сезон %s",
             current_season,
             season_table_name(current_season),
-            next_season
-        )
-
+            next_season )
     except Exception:
         if conn:
             conn.rollback()
-
         logger.exception("Ошибка сохранения и сброса сезона")
-
     finally:
         if conn:
             conn.close()
+
+
 def get_next_season_reset(now: datetime | None = None) -> datetime:
-    """Возвращает дату ближайшего сброса по временам года (1 марта, 1 июня, 1 сентября, 1 декабря 00:00 UTC)."""
     if now is None:
         now = datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
-
     m = now.month
     if m == 12:
-        # Зима началась в декабре -> следующий сезон весна (1 марта следующего года)
         return datetime(now.year + 1, 3, 1, 0, 0, 0, tzinfo=timezone.utc)
     elif m in (1, 2):
-        # Зима (январь-февраль) -> весна 1 марта этого года
         return datetime(now.year, 3, 1, 0, 0, 0, tzinfo=timezone.utc)
     elif m in (3, 4, 5):
-        # Весна -> лето 1 июня
         return datetime(now.year, 6, 1, 0, 0, 0, tzinfo=timezone.utc)
     elif m in (6, 7, 8):
-        # Лето -> осень 1 сентября
         return datetime(now.year, 9, 1, 0, 0, 0, tzinfo=timezone.utc)
     else:
-        # Осень (9, 10, 11) -> зима 1 декабря
         return datetime(now.year, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
 
 
 def format_time_until_season_end() -> str:
-    """Форматирует оставшееся время до конца сезона."""
     now = datetime.now(timezone.utc)
     next_reset = get_next_season_reset(now)
     diff = next_reset - now
-
     total_seconds = max(0, int(diff.total_seconds()))
     days, remainder = divmod(total_seconds, 86400)
     hours, remainder = divmod(remainder, 3600)
     minutes = remainder // 60
-
     if days > 0:
         return f"{days} дн. {hours} ч. {minutes} мин."
     if hours > 0:
         return f"{hours} ч. {minutes} мин."
     return f"{minutes} мин."
+
 
 async def delete_message_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -2463,19 +2112,15 @@ async def delete_message_callback(update: Update, context: ContextTypes.DEFAULT_
     except Exception as e:
         logger.warning(f"Не удалось удалить сообщение: {e}")
 
-# /reset_season — сохраняет завершённый сезон и запускает следующий.
-async def manual_reset_season_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    user_id = update.effective_user.id
 
+async def manual_reset_season_command(
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,):
+    user_id = update.effective_user.id
     if user_id != ADMIN_ID:
         await update.effective_message.reply_text(
-            "❌ У вас нет прав для выполнения этой команды."
-        )
+            "❌ У вас нет прав для выполнения этой команды."  )
         return
-
     if not context.args or context.args[0].lower() != "подтверждаю":
         await update.effective_message.reply_text(
             "⚠️ <b>Ручной сброс сезона</b>\n\n"
@@ -2484,82 +2129,46 @@ async def manual_reset_season_command(
             "Общие звёзды, рекорды и карты останутся.\n\n"
             "Для подтверждения отправь:\n"
             "<code>/reset_season подтверждаю</code>",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
         return
-
     conn = None
     committed = False
-
     try:
         conn = get_db_connection()
-
         with conn.cursor() as cursor:
-            # Тот же ключ использует автоматический сброс.
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(%s)",
-                (92734125,),
-            )
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)",
+                (92734125,), )
 
-            cursor.execute(
-                "SELECT value FROM system_settings WHERE key = 'season_number'"
-            )
+            cursor.execute( "SELECT value FROM system_settings WHERE key = 'season_number'" )
             row = cursor.fetchone()
-
             if not row or not row[0]:
-                raise ValueError(
-                    "В system_settings не указан season_number. "
-                    "Сброс отменён."
-                )
-
+                raise ValueError( "В system_settings не указан season_number. "
+                    "Сброс отменён.")
             current_season = int(row[0])
             if current_season < 1:
                 raise ValueError("Некорректный номер сезона")
-
             table_name = f"season_{current_season}"
-
-            # Не перезаписываем ранее созданную историю.
             cursor.execute(
                 "SELECT to_regclass(%s)",
-                (f"public.{table_name}",),
-            )
-
-
-            # Снимок сохраняется в таблицу season_N.
-            # Эта функция НЕ должна вызывать conn.commit() сама.
+                (f"public.{table_name}",),)
             save_season_snapshot(conn, current_season)
-
-            # Убеждаемся, что функция действительно создала таблицу.
             cursor.execute(
                 "SELECT to_regclass(%s)",
-                (f"public.{table_name}",),
-            )
+                (f"public.{table_name}",),)
             if cursor.fetchone()[0] is None:
                 raise RuntimeError(
-                    f"Таблица {table_name} не была создана"
-                )
-
+                    f"Таблица {table_name} не была создана")
             cursor.execute("""
                 UPDATE moba_users
                 SET stars = 0,
                     vseregnyt = 0,
-                    season_reg_success = 0
-            """)
-
+                    season_reg_success = 0 """)
             next_season = current_season + 1
-
-            # Автоматическая проверка не сбросит сезон повторно
-            # в том же календарном периоде.
             trigger_id = get_current_calendar_season_id(
-                datetime.now(timezone.utc)
-            )
-
-            settings = (
-                ("season_number", str(next_season)),
+                datetime.now(timezone.utc)    )
+            settings = ( ("season_number", str(next_season)),
                 ("current_active_display_season_id", f"{next_season} сезон"),
-                ("last_monthly_trigger_season", trigger_id),
-            )
-
+                ("last_monthly_trigger_season", trigger_id), )
             for key, value in settings:
                 cursor.execute("""
                     INSERT INTO system_settings (key, value)
@@ -2567,48 +2176,36 @@ async def manual_reset_season_command(
                     ON CONFLICT (key)
                     DO UPDATE SET value = EXCLUDED.value
                 """, (key, value))
-
         conn.commit()
         committed = True
-
         logger.info(
             "Администратор %s сохранил сезон %s в %s и начал сезон %s",
-            user_id, current_season, table_name, next_season,
-        )
-
+            user_id, current_season, table_name, next_season, )
     except Exception:
         if conn and not committed:
             conn.rollback()
-
         logger.exception("Ошибка ручного сброса сезона")
         await update.effective_message.reply_text(
             "❌ Не удалось сохранить и сбросить сезон. "
-            "Проверь логи бота; повторно команду пока не запускай."
-        )
+            "Проверь логи бота; повторно команду пока не запускай." )
         return
-
     finally:
         if conn:
             conn.close()
-
-    # Отправляем ответ уже после успешного сохранения в БД.
     await update.effective_message.reply_text(
         f"✅ Сезон <b>{current_season}</b> сохранён "
         f"в таблицу <code>{table_name}</code>.\n"
         f"🏆 Начался сезон <b>{next_season}</b>.\n\n"
         "Сезонные звёзды, игры и победы сброшены; "
         "карты и общие рекорды сохранены.",
-        parse_mode=ParseMode.HTML,
-    )
-            
+        parse_mode=ParseMode.HTML, )
+
+
 async def reset_all_cards_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-
     if user_id != ADMIN_ID:
         await update.message.reply_text("❌ У вас нет прав для выполнения этой команды.")
         return
-
-    # Проверка на подтверждение
     if not context.args or context.args[0].lower() != "подтверждаю":
         await update.message.reply_text(
             "⚠️ <b>ВНИМАНИЕ! Вы собираетесь УДАЛИТЬ ВСЕ КАРТЫ у абсолютно ВСЕХ пользователей.</b>\n\n"
@@ -2616,32 +2213,22 @@ async def reset_all_cards_command(update: Update, context: ContextTypes.DEFAULT_
             "Его нельзя будет отменить!\n\n"
             "Если вы абсолютно уверены, отправьте команду строго в таком виде:\n"
             "<code>/reset_all_cards подтверждаю</code>",
-            parse_mode=ParseMode.HTML
-        )
+            parse_mode=ParseMode.HTML )
         return
-
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-
-        # 1. Удаляем все карты из инвентаря
         cursor.execute("TRUNCATE TABLE moba_inventory CASCADE;")
-
-        # 2. Обнуляем очки points у пользователей, так как карт больше нет
         cursor.execute("UPDATE moba_users SET points = 0;")
-
         conn.commit()
-
         await update.message.reply_text(
             "✅ <b>База данных успешно очищена!</b>\n\n"
             "• Все карты всех пользователей стерты.\n"
             "• Рейтинговые очки (points) сброшены в 0.\n"
             "• Игроки могут начать собирать новые, чистые карты!",
-            parse_mode=ParseMode.HTML
-        )
+            parse_mode=ParseMode.HTML )
         logger.info(f"Администратор {user_id} полностью очистил таблицу инвентаря moba_inventory.")
-
     except Exception as e:
         logger.error(f"Ошибка при полной очистке карт: {e}", exc_info=True)
         if conn:
@@ -2652,13 +2239,12 @@ async def reset_all_cards_command(update: Update, context: ContextTypes.DEFAULT_
             conn.close()
 
 
-
 def generate_card_stats(rarity: str, card_info: dict, is_repeat: bool = False) -> dict:
     stats_range = RARITY_STATS.get(rarity, RARITY_STATS["regular card"])
     gained_bo = random.randint(stats_range["min_bo"], stats_range["max_bo"])
     gained_points = card_info.get("points")
     if gained_points is None:
-        gained_points = stats_range["points"] 
+        gained_points = stats_range["points"]
     dia_reward = DIAMONDS_REWARD_BASE.get(rarity.lower(), 10)
     raw_collection_name = card_info.get("collection", "").strip()
     collection_name_lower = raw_collection_name.lower()
@@ -2678,7 +2264,6 @@ def is_recent_callback(user_id: int, key: str, window: float = DEBOUNCE_SECONDS)
     now = time.time()
     current = _CALLBACK_LAST_TS.get((user_id, key), 0.0)
     if now - current < window:
-        # обновим время, чтобы многократные нажатия продолжали отклоняться в этом окне
         _CALLBACK_LAST_TS[(user_id, key)] = now
         return True
     _CALLBACK_LAST_TS[(user_id, key)] = now
@@ -2701,7 +2286,6 @@ def check_menu_owner(func):
             await query.answer("Это не ваше меню!!!", show_alert=True)
             return
         return await func(update, context, *args, **kwargs)
-
     return wrapper
 
 
@@ -2714,8 +2298,7 @@ def get_rank_info(stars):
         ("Мастер", 4, 4),  # 22-37 звезды
         ("Грандмастер", 5, 5),  # 38-62 звезды
         ("Эпик", 5, 5),  # 63-87 звезды
-        ("Легенда", 5, 5)  # 88-112 звезды
-    ]
+        ("Легенда", 5, 5)   ]
     current_threshold = 0
     for name, divs, stars_per_div in rank_configs:
         rank_total_stars = divs * stars_per_div
@@ -2726,7 +2309,6 @@ def get_rank_info(stars):
             stars_left = ((stars_in_rank - 1) % stars_per_div) + 1
             return f"{name} {div_number}", f"{stars_left}⭐️"
         current_threshold += rank_total_stars
-
     mythic_stars = stars - 112
     if mythic_stars < 25:
         return "Мифический", f"{mythic_stars}⭐️"
@@ -2740,11 +2322,9 @@ def get_rank_info(stars):
 
 async def grant_premium_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-    # Проверяем, что команду вызывает именно админ
     if user_id != ADMIN_ID:
         await update.message.reply_text("❌ У вас нет прав для выполнения этой команды.")
         return
-
     if not context.args or len(context.args) < 1:
         await update.message.reply_text(
             "ℹ️ <b>Выдача Premium статуса:</b>\n"
@@ -2760,14 +2340,12 @@ async def grant_premium_command(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text("❌ ID пользователя должен состоять только из цифр.")
         return
     days_arg = context.args[1].lower() if len(context.args) > 1 else "30"
-    # Загружаем/создаем профиль целевого пользователя в БД
     target_user = await asyncio.to_thread(get_moba_user, target_id)
     if not target_user:
         await update.message.reply_text("❌ Не удалось найти или создать профиль для этого ID.")
         return
     now = datetime.now(timezone.utc)
     if days_arg in ("lifetime", "вечный", "вечно"):
-        # Устанавливаем дату окончания в далеком будущем (например, 2099 год)
         premium_until = datetime(2099, 1, 1, tzinfo=timezone.utc)
         display_duration = "навсегда (вечный) ♾️"
     else:
@@ -2778,36 +2356,27 @@ async def grant_premium_command(update: Update, context: ContextTypes.DEFAULT_TY
         except ValueError:
             await update.message.reply_text("❌ Количество дней должно быть целым положительным числом или 'lifetime'.")
             return
-        # Если у пользователя уже есть активный премиум, продлеваем его. Если нет — считаем от текущего момента.
         current_prem = target_user.get("premium_until")
         if current_prem and current_prem > now:
             premium_until = current_prem + timedelta(days=days)
         else:
             premium_until = now + timedelta(days=days)
         display_duration = f"{days} дней (до {premium_until.strftime('%d.%m.%Y %H:%M')} UTC)"
-    # Записываем изменения в БД
     target_user["premium_until"] = premium_until
     await asyncio.to_thread(save_moba_user, target_user)
-
-
-    # Отвечаем админу в чате
     target_nickname = html.escape(target_user.get('nickname', 'моблер'))
     await update.message.reply_text(
         f"✅ <b>Премиум успешно выдан!</b>\n\n"
         f"• Пользователь: <code>{target_id}</code> (Ник: <i>{target_nickname}</i>)\n"
         f"• Срок действия: <b>{display_duration}</b>",
-        parse_mode=ParseMode.HTML
-    )
-
-    # Пробуем отправить личное сообщение пользователю
+        parse_mode=ParseMode.HTML)
     try:
         await context.bot.send_message(
             chat_id=target_id,
             text=f"🚀 <b>Вам выдан Premium статус!</b>\n\n"
                  f"Срок действия: <b>{display_duration}</b>.\n"
                  f"Проверьте свой профиль в /account! Спасибо, что играете с нами! ❤️",
-            parse_mode=ParseMode.HTML
-        )
+            parse_mode=ParseMode.HTML)
     except Exception as e:
         logger.warning(f"Не удалось отправить уведомление пользователю {target_id} в личку: {e}")
 
@@ -2823,12 +2392,9 @@ def get_mastery_info(reg_total):
         (2000, ""),
         (3500, ""),
         (5000, ""),
-        (10000, ""),
-    ]
-
+        (10000, ""), ]
     current_title = ""
     next_threshold = 100
-
     for i in range(len(levels)):
         threshold, title = levels[i]
         if reg_total >= threshold:
@@ -2836,37 +2402,30 @@ def get_mastery_info(reg_total):
             if i + 1 < len(levels):
                 next_threshold = levels[i + 1][0]
             else:
-                next_threshold = None  # Максимальный уровень
+                next_threshold = None  
         else:
             break
-
     return current_title, next_threshold
 
 
 async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text: return
     if update.message.text.lower().strip() != "регнуть": return
-    
     user = get_moba_user(update.effective_user.id)
     now = time.time()
-
     if now - user.get("last_reg_time", 0) < 1200:
         wait = int(1200 - (now - user["last_reg_time"]))
         await update.message.reply_text(
             f"⏳ <b>Поиск матча</b>\n<blockquote>Катку можно регнуть через {wait // 60} мин {wait % 60} сек</blockquote>",
             parse_mode=ParseMode.HTML)
         return
-    
     user["last_reg_time"] = now
-
     win_chance = 100 if user["stars"] < 2 else (60 if user["stars"] < 38 else 50)
     win = random.randint(1, 100) <= win_chance
     coins = random.randint(42, 97)
-    
     user["coins"] += coins
     user["reg_total"] = user.get("reg_total", 0) + 1
     user["vseregnyt"] = user.get("vseregnyt", 0) + 1
-
     if win:
         user["stars"] += 1
         user["reg_success"] = user.get("reg_success", 0) + 1
@@ -2889,39 +2448,30 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             msg = random.choice(LOSE_PHRASES)
             change = "<b>💢 DEFEAT ! </b>"
             rank_change_text = "<b>Текущий ранг понижен!</b>"
-
     rank_name, star_info = get_rank_info(user["stars"])
     save_moba_user(user)
-
     res = (f"<b>{change} {msg}</b>\n\n"
            f"<blockquote>{rank_change_text}</blockquote>\n"
            f"<b><i>{rank_name} ({star_info})  💰 БО + {coins}! </i></b>\n")
     await update.message.reply_text(res, parse_mode=ParseMode.HTML)
 
+
 async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text or not update.effective_user:
         return
-
     user_id = update.effective_user.id
     text = update.message.text.strip()
     pattern = r"^\d{8,10}\s*\(\d{4,5}\)$"
-
     if re.match(pattern, text):
         logger.info(f"ID обнаружен: {text} от пользователя {user_id}")
         normalized_id = re.sub(r"\s*\(", " (", text)
         context.user_data["temp_mlbb_id"] = normalized_id
-
-        keyboard = [
-            [
-                InlineKeyboardButton("✅ Добавить", callback_data=f"confirm_add_id:{user_id}"),
-                InlineKeyboardButton("❌ Отмена", callback_data=f"cancel_add_id:{user_id}"),
-            ]
-        ]
+        keyboard = [ [ InlineKeyboardButton("✅ Добавить", callback_data=f"confirm_add_id:{user_id}"),
+                InlineKeyboardButton("❌ Отмена", callback_data=f"cancel_add_id:{user_id}"),]]
         await update.message.reply_text(
             f"<b>👾 Добавить айди {normalized_id} в профиль?</b>",
             reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,)
     else:
         logger.debug(f"Сообщение '{text}' не подошло под паттерн ID")
 
@@ -2930,54 +2480,41 @@ async def confirm_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query
     if not query or not query.from_user:
         return
-
     user_id = query.from_user.id
-
-    # Проверяем владельца меню
     if ":" in query.data:
         owner_id = int(query.data.split(":", 1)[1])
         if user_id != owner_id:
             await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
             return
-
     await query.answer()
-
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         await query.edit_message_text("Произошла ошибка: не удалось найти ваш профиль.")
         return
-
     new_game_id = context.user_data.get("temp_mlbb_id")
     if new_game_id:
         user["game_id"] = new_game_id
         await asyncio.to_thread(save_moba_user, user)
-
-
         await query.edit_message_text(
             "👾 <b>Твой GAME ID обновлен! Проверь профиль</b>",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
         context.user_data.pop("temp_mlbb_id", None)
     else:
         await query.edit_message_text(
-            "❌ Произошла ошибка. Не удалось найти GAME ID для сохранения. Попробуйте отправить ID еще раз."
-        )
+            "❌ Произошла ошибка. Не удалось найти GAME ID для сохранения. Попробуйте отправить ID еще раз.")
 
 
 async def cancel_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query or not query.from_user:
         return
-
     if ":" not in query.data:
         await query.answer("❌ Устаревшая кнопка.", show_alert=True)
         return
-
     owner_id = int(query.data.split(":", 1)[1])
     if query.from_user.id != owner_id:
         await query.answer("❌ Это меню открыл другой игрок.", show_alert=True)
         return
-
     await query.answer()
     context.user_data.pop("temp_mlbb_id", None)
     await query.edit_message_text("❌ Добавление GAME ID отменено.")
@@ -3001,12 +2538,10 @@ def get_moba_user(user_id):
         cursor = conn.cursor(cursor_factory=DictCursor)
         cursor.execute("SELECT * FROM moba_users WHERE user_id = %s", (user_id,))
         user_data = cursor.fetchone()
-
         if not user_data:
             cursor.execute("INSERT INTO moba_users (user_id) VALUES (%s) RETURNING *", (user_id,))
             user_data = cursor.fetchone()
             conn.commit()
-
         user_dict = dict(user_data)
         user_dict.setdefault('nickname', 'моблер')
         user_dict.setdefault('game_id', None)
@@ -3027,7 +2562,6 @@ def get_moba_user(user_id):
         user_dict.setdefault('protection_active', 0)
         user_dict.setdefault('luck_active', 0)
         user_dict.setdefault('pending_boosters', 0)
-
         user_dict['cards'] = get_user_inventory(user_id)
         return user_dict
     except Exception as e:
@@ -3038,27 +2572,23 @@ def get_moba_user(user_id):
 
 
 def get_moba_leaderboard_paged(
-    category: str,
-    limit: int = 20,
-    offset: int = 0,
-    chat_id: Optional[int] = None,
+        category: str,
+        limit: int = 20,
+        offset: int = 0,
+        chat_id: Optional[int] = None,
 ) -> List[dict]:
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=DictCursor)
-
         join_clause = ""
         where_clause = ""
         params = []
-
         if chat_id is not None:
             join_clause = "JOIN moba_chat_activity mca ON u.user_id = mca.user_id"
             where_clause = "WHERE mca.chat_id = %s"
             params.append(chat_id)
-
         nickname_expr = "NULLIF(NULLIF(BTRIM(u.nickname), ''), 'моблер')"
-
         if category == "points":
             points_where = "WHERE u.points > 0" if chat_id is None else f"{where_clause} AND u.points > 0"
             sql = f"""
@@ -3102,7 +2632,6 @@ def get_moba_leaderboard_paged(
             """
         else:
             return []
-
         params.extend([limit, offset])
         cursor.execute(sql, tuple(params))
         return [dict(r) for r in cursor.fetchall()]
@@ -3114,10 +2643,8 @@ def get_moba_leaderboard_paged(
             conn.close()
 
 
-
 async def _format_moba_global_page(context, rows: List[dict], page: int, per_page: int, category_label: str):
     target_chat_username = f"@{CHAT_USERNAME}"  # @CHAT_SUNRISE
-
     lines = []
     for idx, row in enumerate(rows, start=1 + (page - 1) * per_page):
         uid = row.get('user_id')
@@ -3126,27 +2653,20 @@ async def _format_moba_global_page(context, rows: List[dict], page: int, per_pag
         moon_emoji = ""
         if uid:
             try:
-                # Проверяем статус пользователя в целевом чате
                 member = await context.bot.get_chat_member(target_chat_username, uid)
                 if member.status in ('member', 'creator', 'administrator'):
                     moon_emoji = "🌙"
             except Exception:
-                # Если бот не в чате или ошибка доступа, смайлик не ставим
                 moon_emoji = ""
-
         lines.append(f"{idx}. {nickname}{moon_emoji} — {val}")
-
     body = "\n".join(lines) if lines else "Пока нет данных."
     message = f"🏆 {category_label}\n\n{body}"
     return message
 
 
-async def send_moba_global_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                                       category_token: str = "season", page: int = 1):
+async def send_moba_global_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE, category_token: str = "season", page: int = 1):
     per_page = 15
     offset = (page - 1) * per_page
-
-    # Определяем категорию для БД
     if category_token == "season":
         db_cat = "stars_season"
         label = "Моба — Топ сезона (Звезды)"
@@ -3162,43 +2682,27 @@ async def send_moba_global_leaderboard(update: Update, context: ContextTypes.DEF
     else:
         db_cat = "stars_season"
         label = "Рейтинг"
-
-    # Получаем 15 записей
     records = await asyncio.to_thread(get_moba_leaderboard_paged, db_cat, per_page, offset)
-
-    # Форматируем текст
     text = await _format_moba_global_page(context, records, page, per_page, label)
-
     keyboard = []
-    # Навигация (Назад | Стр | Вперед)
     nav_row = []
     if page > 1:
         nav_row.append(
             InlineKeyboardButton("<< Назад", callback_data=f"moba_top_global_{category_token}_page_{page - 1}"))
-
     nav_row.append(InlineKeyboardButton(f"стр. {page}", callback_data="moba_top_ignore"))
-
-    # Проверяем, есть ли данные на следующей странице, чтобы показать кнопку "Вперед"
     next_check = await asyncio.to_thread(get_moba_leaderboard_paged, db_cat, 1, offset + per_page)
     if next_check:
         nav_row.append(
             InlineKeyboardButton("Вперед >>", callback_data=f"moba_top_global_{category_token}_page_{page + 1}"))
-
     keyboard.append(nav_row)
-
-    # Кнопки переключения категорий
     keyboard.append([
         InlineKeyboardButton("🌟 Сезон", callback_data="moba_top_global_season_page_1"),
-        InlineKeyboardButton("🌍 Весь топ", callback_data="moba_top_global_all_page_1")
-    ])
+        InlineKeyboardButton("🌍 Весь топ", callback_data="moba_top_global_all_page_1")])
     keyboard.append([
         InlineKeyboardButton("✨ Очки", callback_data="moba_top_global_points_page_1"),
-        InlineKeyboardButton("🃏 Карты", callback_data="moba_top_global_cards_page_1")
-    ])
+        InlineKeyboardButton("🃏 Карты", callback_data="moba_top_global_cards_page_1")])
     keyboard.append([InlineKeyboardButton("< Назад в меню", callback_data="moba_top_cards_main")])
-
     kb = InlineKeyboardMarkup(keyboard)
-
     if update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
     else:
@@ -3206,11 +2710,9 @@ async def send_moba_global_leaderboard(update: Update, context: ContextTypes.DEF
 
 
 async def send_moba_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    keyboard = [
-        [InlineKeyboardButton("🌟 Топ сезона", callback_data="moba_top_chat_season_page_1"),
+    keyboard = [ [InlineKeyboardButton("🌟 Топ сезона", callback_data="moba_top_chat_season_page_1"),
          InlineKeyboardButton("🌍 Топ за все время", callback_data="moba_top_chat_all_page_1")],
-        [InlineKeyboardButton("❌ Закрыть", callback_data="delete_message")]
-    ]
+        [InlineKeyboardButton("❌ Закрыть", callback_data="delete_message")]]
     text = "🏆 MOBA — рейтинг по этому чату\n\nВыберите тип рейтинга:"
     if update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard),
@@ -3222,9 +2724,7 @@ async def send_moba_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def send_moba_chat_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE, category_token: str = "all"):
     db_cat = "stars_season" if category_token == "season" else "stars_all"
     label = "Рейтинг (сезон)" if category_token == "season" else "Рейтинг (за все время)"
-    rows = await asyncio.to_thread(get_moba_leaderboard_paged, db_cat, 20, 0)  # top20 for chat view
-
-    # Формат строк без глобальной звезды (поведение "всё остается таким же")
+    rows = await asyncio.to_thread(get_moba_leaderboard_paged, db_cat, 20, 0)  
     body_lines = []
     now = datetime.now(timezone.utc)
     for i, row in enumerate(rows, start=1):
@@ -3233,7 +2733,6 @@ async def send_moba_chat_leaderboard(update: Update, context: ContextTypes.DEFAU
         nickname = html.escape(row.get('nickname') or str(row.get('user_id')))
         val = row.get('val', 0)
         body_lines.append(f"{i}. {prem_icon}<b>{nickname}</b> — {val}")
-
     text = f"🏆 <b>{label}</b>\n\n" + ("\n".join(body_lines) if body_lines else "<i>Пока нет данных</i>")
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("< Назад", callback_data="top_main")]])
     if update.callback_query:
@@ -3247,39 +2746,28 @@ async def send_moba_chat_leaderboard(update: Update, context: ContextTypes.DEFAU
 
 
 async def handle_moba_top_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обрабатывает текстовые команды топа: «моба топ вся» и «моба топ»."""
     message = update.effective_message
     if not message or not message.text:
         return
-
     text_lower = message.text.strip().lower()
-
-    # 1. Глобальный рейтинг всех игроков
     if "вся" in text_lower or text_lower in ("/top", "/top@elytramlbot"):
         await moba_top_global_command(update, context)
         return
-
-    # 2. Локальный рейтинг участников чата
     await moba_top_chat_command(update, context)
-
 
 
 async def moba_top_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     data = query.data
-
     if data.startswith("moba_top_"):
         parts = data.split('_')
-        # parts[2] = scope (chat/global)
-        # parts[4] = page number
         if len(parts) >= 5:
             scope = parts[2]
             try:
                 page = int(parts[4])
             except ValueError:
                 page = 1
-
             await handle_moba_top_display(update, context, scope=scope, page=page)
             return
 
@@ -3289,17 +2777,13 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
         await query.answer()
     except Exception:
         pass
-
     user_id = query.from_user.id
-
     try:
         base = (query.data or "moba_filtered").rsplit("_", 1)[0]
     except Exception:
         base = query.data or "moba_filtered"
-
     if is_recent_callback(user_id, base):
         return
-
     if not cards:
         try:
             if query.message and getattr(query.message, "photo", None):
@@ -3309,30 +2793,23 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
                     pass
                 await context.bot.send_message(
                     chat_id=query.message.chat_id,
-                    text="У вас нет карт в этой категории."
-                )
+                    text="У вас нет карт в этой категории." )
             else:
                 await query.edit_message_text("У вас нет карт в этой категории.")
         except Exception:
             await context.bot.send_message(chat_id=user_id, text="У вас нет карт в этой категории.")
         return
-
     if index < 0:
         index = 0
     if index >= len(cards):
         index = len(cards) - 1
-
     card = cards[index]
     raw_card_id = card.get("card_id")
     card_id = int(raw_card_id) if raw_card_id is not None else None
-
-    photo_path = (
-        card.get("image_path")
-        or CARDS.get(card_id, {}).get("path")
-        or PHOTO_DETAILS.get(card_id, {}).get("path")
-    )
+    photo_path = (card.get("image_path")
+            or CARDS.get(card_id, {}).get("path")
+            or PHOTO_DETAILS.get(card_id, {}).get("path") )
     caption = _moba_card_caption(card, index, len(cards))
-
     if card_id is not None:
         is_fav = await asyncio.to_thread(is_card_favorite, user_id, "moba", card_id)
         heart_icon = "❤️" if is_fav else "🤍"
@@ -3340,30 +2817,21 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
     else:
         heart_icon = "🤍"
         heart_cb = "moba_ignore"
-
     nav = []
     if index > 0:
         nav.append(InlineKeyboardButton("<", callback_data=f"{base}_{index - 1}"))
     nav.append(InlineKeyboardButton(heart_icon, callback_data=heart_cb))
     if index < len(cards) - 1:
         nav.append(InlineKeyboardButton(">", callback_data=f"{base}_{index + 1}"))
-
-    keyboard = [
-        nav,
-        [
-            InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"),
-            InlineKeyboardButton("< В коллекцию", callback_data=back_cb),
-        ],
-    ]
-
+    keyboard = [nav,[InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"),
+            InlineKeyboardButton("< В коллекцию", callback_data=back_cb),],]
     msg = None
     try:
         if query.message and getattr(query.message, "photo", None):
             with open(photo_path, "rb") as ph:
                 await query.edit_message_media(
                     InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
-                    reply_markup=InlineKeyboardMarkup(keyboard),
-                )
+                    reply_markup=InlineKeyboardMarkup(keyboard), )
             msg = query.message
         else:
             try:
@@ -3376,8 +2844,7 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
                     photo=ph,
                     caption=caption,
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML,
-                )
+                    parse_mode=ParseMode.HTML,)
     except FileNotFoundError:
         logger.error(f"Photo not found for moba card: {photo_path}")
         try:
@@ -3390,39 +2857,33 @@ async def _moba_send_filtered_card(query, context, cards: List[dict], index: int
                     chat_id=query.message.chat_id,
                     text=caption + "\n\n⚠️ (Фото не найдено на сервере)",
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML,
-                )
+                    parse_mode=ParseMode.HTML, )
             else:
                 await query.edit_message_text(
                     text=caption + "\n\n⚠️ (Фото не найдено на сервере)",
                     reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML,
-                )
+                    parse_mode=ParseMode.HTML,)
                 msg = query.message
         except Exception:
             await context.bot.send_message(
                 chat_id=user_id,
                 text=caption + "\n\n⚠️ (Фото не найдено на сервере)",
                 reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode=ParseMode.HTML,
-            )
+                parse_mode=ParseMode.HTML,)
     except Exception as e:
         logger.exception("Ошибка при отправке отфильтрованной карты MOBA: %s", e)
-
     if msg:
         NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
+
 
 def log_moba_chat_activity(user_id: int, chat_id: int):
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('''
-            INSERT INTO gospel_chat_activity (user_id, chat_id, prayer_count, total_piety_score)
-            VALUES (%s, %s, 0, 0)
-            ON CONFLICT (user_id, chat_id) DO UPDATE SET
-                prayer_count = gospel_chat_activity.prayer_count
-        ''', (user_id, chat_id))
+        cursor.execute(''' INSERT INTO gospel_chat_activity (user_id, chat_id, prayer_count, total_piety_score)
+            VALUES (%s, %s, 0, 0) ON CONFLICT (user_id, chat_id) DO UPDATE SET
+                prayer_count = gospel_chat_activity.prayer_count''', (user_id, chat_id))
         conn.commit()
     except psycopg2.Error as e:
         logger.error(f"Ошибка при логировании чат-активности MOBA для {user_id} в чате {chat_id}: {e}", exc_info=True)
@@ -3431,7 +2892,6 @@ def log_moba_chat_activity(user_id: int, chat_id: int):
     finally:
         if conn:
             conn.close()
-
 
 
 def save_moba_user(user):
@@ -3492,21 +2952,16 @@ def save_moba_user(user):
             user.get('bought_protection_week', 0),
             user.get('last_daily_reset'),
             user.get('last_weekly_reset'),
-            user['user_id']
-        )
+            user['user_id'] )
         cursor.execute(sql, params)
-
         if cursor.rowcount != 1:
             raise RuntimeError(f"Профиль {user['user_id']} не найден при сохранении")
         conn.commit()
-
     except Exception:
         if conn:
             conn.rollback()
-
-        logger.exception("Ошибка сохранения пользователя %s",user.get("user_id"),)
+        logger.exception("Ошибка сохранения пользователя %s", user.get("user_id"), )
         raise
-
     finally:
         if conn:
             conn.close()
@@ -3518,11 +2973,8 @@ def add_card_to_inventory(user_id, card):
     cursor.execute("""
         INSERT INTO moba_inventory 
         (user_id, card_id, card_name, collection, rarity, bo, points, diamonds)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-    """, (
-        user_id, card['card_id'], card['name'], card['collection'],
-        card['rarity'], card['bo'], card['points'], card['diamonds']
-    ))
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", ( user_id, card['card_id'], card['name'], card['collection'],
+        card['rarity'], card['bo'], card['points'], card['diamonds']  ))
     conn.commit()
     conn.close()
 
@@ -3534,28 +2986,22 @@ def get_user_inventory(user_id):
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
-
-
 MIN_NICK_LEN = 3
 MAX_NICK_LEN = 25
+
+
 async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Смена ника сразу через команду /name <ник>."""
     message = update.effective_message
     user_id = update.effective_user.id
-
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         await message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
         logger.error(f"set_name: Профиль пользователя {user_id} не найден.")
         return
-
     new_name = " ".join(context.args).strip()
-
     if MIN_NICK_LEN <= len(new_name) <= MAX_NICK_LEN:
         user["nickname"] = new_name
         await asyncio.to_thread(save_moba_user, user)
-
-
         safe_name = html.escape(new_name)
         await message.reply_text(f"<b>👾 Ник изменен на {safe_name}</b>", parse_mode=ParseMode.HTML)
         logger.info(f"set_name: Ник пользователя {user_id} изменен на '{new_name}'.")
@@ -3564,140 +3010,100 @@ async def set_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"<b>👾 Придумай свой ник</b>\n"
             f"<blockquote>Длина от {MIN_NICK_LEN} до {MAX_NICK_LEN} символов\n"
             f"Пример: /name помидорка или мой ник 'ник' </blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
+
+
 async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Реагирует на «мой ник ...» и спрашивает подтверждение кнопками."""
     message = update.effective_message
     if not message or not message.text or not update.effective_user:
         return
-
     user_id = update.effective_user.id
     raw_text = message.text.strip()
-
     match = re.match(r"^мой\s+ник(?:\s+(.+))?$", raw_text, flags=re.IGNORECASE | re.DOTALL)
     new_name = match.group(1).strip() if match and match.group(1) else ""
-
-    # 1. Ник не указан (написали просто «мой ник»)
     if not new_name:
         await message.reply_text(
             f"<b>👾 Придумай свой ник</b>\n"
             f"<blockquote>Длина от {MIN_NICK_LEN} до {MAX_NICK_LEN} символов\n"
             f"Пример: мой ник ПРО100пушка</blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,)
         return
-
-    # 3. Слишком короткий
     if len(new_name) < MIN_NICK_LEN:
         await message.reply_text(
-            f"<b>👾 Ник слишком короткий</b> \n</blockquote>Минимум — {MIN_NICK_LEN} символа</blockquote>", parse_mode="HTML"
-        )
+            f"<b>👾 Ник слишком короткий</b> \n</blockquote>Минимум — {MIN_NICK_LEN} символа</blockquote>",
+            parse_mode="HTML"  )
         return
-
-    # 4. Слишком длинный
     if len(new_name) > MAX_NICK_LEN:
         await message.reply_text(
-            f"<b>👾 Ник слишком длинный</b> \n<blockquote>Максимум — {MAX_NICK_LEN} символов</blockquote>",parse_mode="HTML"
-        )
+            f"<b>👾 Ник слишком длинный</b> \n<blockquote>Максимум — {MAX_NICK_LEN} символов</blockquote>",
+            parse_mode="HTML" )
         return
-
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         await message.reply_text("Произошла ошибка: не удалось найти ваш профиль.")
         logger.error(f"ask_set_name_confirm: Профиль пользователя {user_id} не найден.")
         return
-
     context.user_data["pending_nickname"] = new_name
-
-
-    
-    keyboard = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("✅ Добавить", callback_data=f"nick_confirm_yes:{user_id}"),
-            InlineKeyboardButton("❌ Отмена", callback_data=f"nick_confirm_no:{user_id}"),
-        ]
-    ])
-
+    keyboard = InlineKeyboardMarkup([ [ InlineKeyboardButton("✅ Добавить", callback_data=f"nick_confirm_yes:{user_id}"),
+            InlineKeyboardButton("❌ Отмена", callback_data=f"nick_confirm_no:{user_id}"), ]])
     safe_name = html.escape(new_name)
     await message.reply_text(
         f"<b>🔖 Добавить ник «{safe_name}» в аккаунт?</b>",
         reply_markup=keyboard,
-        parse_mode=ParseMode.HTML,
-    )
+        parse_mode=ParseMode.HTML,)
 
 
 async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обрабатывает нажатие кнопок Да / Нет при смене ника."""
     query = update.callback_query
     action, owner_id_str = query.data.split(":", 1)
     owner_id = int(owner_id_str)
-
-    # В групповом чате чужой человек не должен нажать кнопку за автора
     if query.from_user.id != owner_id:
         await query.answer("❌ Подтвердить может только тот, кто вводил ник.", show_alert=True)
         return
-
     await query.answer()
-
     if action == "nick_confirm_no":
         context.user_data.pop("pending_nickname", None)
         await query.edit_message_text("❌ Изменение ника отменено.")
         return
-
     new_name = context.user_data.pop("pending_nickname", None)
     if not new_name:
         await query.edit_message_text(
             "⚠️ Запрос устарел. Напиши <code>мой ник ...</code> ещё раз.",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,  )
         return
-
     user = await asyncio.to_thread(get_moba_user, owner_id)
     if user is None:
         await query.edit_message_text("❌ Не удалось найти ваш профиль.")
         return
-
     user["nickname"] = new_name
     await asyncio.to_thread(save_moba_user, user)
-
-
-
     safe_name = html.escape(new_name)
     await query.edit_message_text(
         f"<b>👾 Ник изменен на {safe_name}</b>",
-        parse_mode=ParseMode.HTML,
-    )
+        parse_mode=ParseMode.HTML, )
     logger.info(f"set_name_confirm_callback: Ник пользователя {owner_id} изменен на '{new_name}'.")
+
 
 async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text: return
     if update.message.text.lower().strip() != "моба": return
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
-
     register_moba_chat_activity(user_id, chat_id)
-
     user_id = update.effective_user.id
     user = await asyncio.to_thread(get_moba_user, user_id)
     if not user: return
-
     now = time.time()
     is_premium = user["premium_until"] and user["premium_until"] > datetime.now(timezone.utc)
     base_cooldown = 14400  # 4 часа (нормальное значение)
     if is_premium: base_cooldown *= 0.75
-
     time_passed = now - user["last_mobba_time"]
     used_item_text = ""
-
     if time_passed < base_cooldown:
         if user.get("pending_boosters", 0) > 0:
             user["pending_boosters"] -= 1
             user["last_mobba_time"] -= 7200  # Срезаем 2 часа
             await asyncio.to_thread(save_moba_user, user)
-
-
-            # Перепроверяем кулдаун после бустера
             if (now - user["last_mobba_time"]) < base_cooldown:
                 wait = int(base_cooldown - (now - user["last_mobba_time"]))
                 await update.message.reply_text(f"<b>🃏 Вы уже получали карту</b>\n"
@@ -3712,14 +3118,11 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                             parse_mode=ParseMode.HTML)
             return
 
-    # ПРИМЕНЕНИЕ УДАЧИ
     if user.get("luck_active", 0) > 0:
         user["luck_active"] -= 1
         used_item_text += "🍀 <b>Использована 1 удача! Шанс повышен.</b>\n"
-        # Логика повышения шанса: если удача активна, мы будем роллить карту из пуска Rare+
-        # Для простоты в этом коде: если удача активна, перевыбираем карту, пока она не станет выше regular
         card_id = random.choice(list(CARDS.keys()))
-        for _ in range(5):  # 5 попыток найти крутую карту
+        for _ in range(5):  
             if FIXED_CARD_RARITIES.get(card_id) != "regular card": break
             card_id = random.choice(list(CARDS.keys()))
     else:
@@ -3733,28 +3136,23 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             wait_text += f"\n<b>🚀 Premium сократил время на 25% !</b>"
         await update.message.reply_text(wait_text, parse_mode=ParseMode.HTML)
         return
-
     card_info = CARDS[card_id]
     rarity = FIXED_CARD_RARITIES.get(card_id, "regular card")
     raw_collection_name = card_info.get("collection", "").strip()
     collection_name_lower = raw_collection_name.lower()
-    # Список названий, которые НЕ являются "настоящими" коллекциями для подсчета прогресса
     excluded_collection_names = ["", "common", "обычная", "none"]
     is_real_collection = raw_collection_name and collection_name_lower not in excluded_collection_names
     inventory = await asyncio.to_thread(get_user_inventory, user_id)
     is_repeat = any(c['card_id'] == card_id for c in inventory)
     dia_reward = DIAMONDS_REWARD_BASE.get(rarity.lower(), 10)
-
     if is_real_collection:
         dia_reward += COLLECTION_BONUS
-
     if is_repeat:
         dia_reward *= REPEAT_DIAMOND_MULTIPLIER
         msg_type = "<blockquote><b>Повторка! Алмазы Х5 !</b></blockquote>"
     else:
         if is_real_collection:
             total_in_col = sum(1 for c_id in CARDS if CARDS[c_id].get("collection", "").strip() == raw_collection_name)
-
             unique_owned_in_col = set(
                 c['card_id'] for c in inventory if c.get('collection', "").strip() == raw_collection_name)
             current_progress = len(unique_owned_in_col) + 1
@@ -3764,20 +3162,14 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 msg_type = "<blockquote><b>Новая карта добавлена в коллекцию!</b></blockquote>"
         else:
             msg_type = "<blockquote><b>Новая карта добавлена в коллекцию!</b></blockquote>"
-    # Параметры БО и Очков
     stats_range = RARITY_STATS.get(rarity, RARITY_STATS["regular card"])
     gained_bo = random.randint(stats_range["min_bo"], stats_range["max_bo"])
     gained_points = card_info.get("points", stats_range["points"])
-
-    # Обновление данных
     user["last_mobba_time"] = now
     user["points"] += gained_points
     user["diamonds"] += dia_reward
     user["coins"] += gained_bo
-
     await asyncio.to_thread(save_moba_user, user)
-
-
     await asyncio.to_thread(add_card_to_inventory, user_id, {
         "card_id": card_id,
         "name": card_info["name"],
@@ -3785,19 +3177,15 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "rarity": rarity,
         "bo": gained_bo,
         "points": gained_points,
-        "diamonds": dia_reward
-    })
+        "diamonds": dia_reward })
     display_collection_name = raw_collection_name if is_real_collection else "COMMON"
-    # Формирование сообщения
     caption = (
             f"🃏<b> {card_info.get('collection', 'COMMON')} • {card_info['name']}</b>\n"
             f"<blockquote><b>+ {gained_points} ОЧКОВ !</b></blockquote>\n\n"
             f"✨ <b>Редкость • </b>{rarity}\n"
             f"💰 <b>БО •</b> {gained_bo}\n"
             f"💎 <b>Алмазы •</b> {dia_reward}" + (" [x5 🔥]" if is_repeat else "") + "\n"
-                                                                                   f"\n{msg_type}"
-    )
-
+                                                                                   f"\n{msg_type}" )
     try:
         with open(card_info["path"], 'rb') as photo:
             await update.message.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
@@ -3808,7 +3196,7 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def get_unique_card_count_for_user(user_id):
-    conn = None  # <-- Добавлен отступ
+    conn = None  
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -3816,26 +3204,23 @@ async def get_unique_card_count_for_user(user_id):
         count = cursor.fetchone()[0]
         return count or 0
     except Exception as e:
-        # Убедитесь, что logger инициализирован
         if 'logger' in globals() or 'logger' in locals():
             logger.error(f"Ошибка подсчета уникальных карт для {user_id}: {e}", exc_info=True)
         else:
-            print(
-                f"Ошибка подсчета уникальных карт для {user_id}: {e}")  # Запасной вариант, если logger не инициализирован
+            print( f"Ошибка подсчета уникальных карт для {user_id}: {e}")  # Запасной вариант, если logger не инициализирован
         return 0
     finally:
         if conn:
             conn.close()
 
+
 def int_to_roman(num: int) -> str:
-    """Переводит номер сезона в римские цифры (1 -> I, 2 -> II, 4 -> IV)."""
     if not isinstance(num, int) or num <= 0:
         return str(num)
     roman_map = [
         (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
         (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
-        (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
-    ]
+        (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"), ]
     result = []
     for arabic, roman in roman_map:
         while num >= arabic:
@@ -3844,28 +3229,23 @@ def int_to_roman(num: int) -> str:
     return "".join(result)
 
 
-
 async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     user = await asyncio.to_thread(get_moba_user, user_id)
-
     if user is None:
         if update.message:
             await update.message.reply_text("Произошла ошибка загрузки профиля.")
         elif update.callback_query:
             await update.callback_query.answer("Произошла ошибка загрузки профиля.")
         return
-
     conn = get_db_connection()
     try:
         cursor = conn.cursor(cursor_factory=DictCursor)
         cursor.execute(
-            "SELECT key, value FROM system_settings WHERE key IN ('season_number', 'current_active_display_season_id');"
-        )
+            "SELECT key, value FROM system_settings WHERE key IN ('season_number', 'current_active_display_season_id');" )
         settings = {row['key']: row['value'] for row in cursor.fetchall()}
     finally:
         conn.close()
-
     season_num_raw = settings.get('season_number')
     if season_num_raw and str(season_num_raw).strip().isdigit():
         current_season_display_id = f"{int_to_roman(int(season_num_raw))} SEASON"
@@ -3876,7 +3256,6 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
             current_season_display_id = f"{int_to_roman(int(match.group(1)))} SEASON"
         else:
             current_season_display_id = raw_display or "Не определен"
-
     now = datetime.now(timezone.utc)
     premium_until = user.get("premium_until")
     if premium_until and premium_until.tzinfo is None:
@@ -3886,55 +3265,36 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         prem_status = f"🚀 Обладатель Premium до {date_str}"
     else:
         prem_status = "Не обладает Premium"
-
     curr_rank, curr_stars = get_rank_info(user.get("stars", 0))
     max_rank, _ = get_rank_info(user.get("stars_all_time", 0))
-
-    # Сезонные данные
     season_games = user.get("vseregnyt", 0)
     season_wins = user.get("season_reg_success", 0)
     season_winrate = (season_wins / season_games * 100) if season_games > 0 else 0.0
-
-    # Данные за всё время (проверь названия колонок в get_moba_user, если они называются иначе)
     all_time_games = user.get("reg_total") or user.get("total_games") or season_games
     all_time_wins = user.get("reg_success") or user.get("total_wins") or season_wins
     all_time_winrate = (all_time_wins / all_time_games * 100) if all_time_games > 0 else 0.0
-
-    # Количество собранных карт (из moba-профиля или из get_user_data)
     moba_cards = user.get("cards") or []
-
     moba_unique_ids = {
         int(card["card_id"])
         for card in moba_cards
         if isinstance(card, dict)
-        and card.get("card_id") is not None
-    }
-
-    username = (
-        update.effective_user.username
-        or update.effective_user.first_name
-        or str(user_id)
-    )
+           and card.get("card_id") is not None}
+    username = (update.effective_user.username
+            or update.effective_user.first_name
+            or str(user_id))
 
     love_user_data = await asyncio.to_thread(
         get_user_data,
         user_id,
-        username,
-    )
-
+        username, )
     love_cards = (love_user_data or {}).get("cards") or {}
-
     love_unique_ids = {
         int(card_id)
         for card_id, quantity in love_cards.items()
-        if str(card_id).isdigit() and int(quantity or 0) > 0
-    }
-
+        if str(card_id).isdigit() and int(quantity or 0) > 0 }
     total_card_count = len(moba_unique_ids) + len(love_unique_ids)
-
     display_id = user.get('game_id') if user.get('game_id') else "Не добавлен"
     display_server = html.escape(str(user.get('server'))) if user.get('server') else "Не указан"
-
     text = (
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n"
         f" <b>📍 SERVER •</b> <i>{display_server}</i>\n\n"
@@ -3946,17 +3306,12 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"<b>✨ Очки •</b> <i>{user['points']}</i>\n"
         f"<b>💰 БО • </b><i>{user['coins']}</i>\n"
         f"<b>💎 Алмазы • </b><i>{user['diamonds']}</i>\n\n"
-        f"<blockquote>{prem_status}</blockquote>"
-    )
+        f"<blockquote>{prem_status}</blockquote>" )
 
-    keyboard = [
-        [InlineKeyboardButton("🃏 Мои карты", callback_data="moba_my_cards"),
+    keyboard = [[InlineKeyboardButton("🃏 Мои карты", callback_data="moba_my_cards"),
          InlineKeyboardButton("👝 Сумка", callback_data="bag")],
-        [InlineKeyboardButton("Подробнее о игроке", callback_data="all_season_info")]
-    ]
+        [InlineKeyboardButton("Подробнее о игроке", callback_data="all_season_info")] ]
     reply_markup = InlineKeyboardMarkup(keyboard)
-
-    # Скачиваем аватарку пользователя в память
     avatar_bytes = None
     try:
         photos = await update.effective_user.get_profile_photos(limit=1)
@@ -3970,32 +3325,23 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 avatar_bytes = f.read()
     except Exception as av_err:
         logger.warning(f"Не удалось получить аватарку для карточки профиля: {av_err}")
-
-    # Генерируем картинку карточки
-    # UID: берём игровой GAME ID, а если его нет — Telegram ID
     bot_uid = user.get("bot_user_id")
     display_uid = str(bot_uid) if bot_uid is not None else "Не указан"
-
-    # Игры и винрейт за всё время (аккуратно приводим к числам)
     try:
         games_val = int(all_time_games)
     except (TypeError, ValueError):
         games_val = 0
-
     try:
         winrate_val = float(all_time_winrate)
     except (TypeError, ValueError):
         winrate_val = 0.0
     nickname = str(user.get("nickname") or "").strip()
-
     if not nickname:
         tg_user = update.effective_user
         nickname = (
             f"@{tg_user.username}"
             if tg_user.username
-            else tg_user.first_name or str(tg_user.id)
-        )
-
+            else tg_user.first_name or str(tg_user.id) )
     card_buffer = await asyncio.to_thread(
         build_profile_card_image,
         avatar_bytes=avatar_bytes,
@@ -4003,25 +3349,19 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         uid_str=display_uid,
         all_time_games=games_val,
         all_time_winrate=winrate_val,
-        cards_count=int(total_card_count),
-    )
-
-
-    # Кликнули на кнопку (CallbackQuery)
+        cards_count=int(total_card_count),)
     if update.callback_query:
         query = update.callback_query
         try:
             await query.answer()
         except Exception:
             pass
-
         if query.message.photo:
             try:
                 media = InputMediaPhoto(
                     media=card_buffer,
                     caption=text,
-                    parse_mode=ParseMode.HTML,
-                )
+                    parse_mode=ParseMode.HTML,)
                 await query.edit_message_media(media=media, reply_markup=reply_markup)
             except BadRequest as e:
                 if "Message is not modified" not in str(e):
@@ -4033,8 +3373,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         photo=card_buffer,
                         caption=text,
                         reply_markup=reply_markup,
-                        parse_mode=ParseMode.HTML,
-                    )
+                        parse_mode=ParseMode.HTML, )
                     NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
         else:
             if not await safe_delete_message(query, context):
@@ -4045,16 +3384,12 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     photo=card_buffer,
                     caption=text,
                     reply_markup=reply_markup,
-                    parse_mode=ParseMode.HTML,
-                )
+                    parse_mode=ParseMode.HTML,)
                 NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
             except Exception as e:
                 logger.error(f"Ошибка восстановления фото при возврате: {e}")
                 await safe_edit_message_text(query, text, reply_markup)
-
         NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
-
-    # Написали команду /account текстом
     else:
         try:
             msg = await context.bot.send_photo(
@@ -4062,8 +3397,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 photo=card_buffer,
                 caption=text,
                 reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
-            )
+                parse_mode=ParseMode.HTML, )
             NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
         except Exception as e:
             logger.error(f"Ошибка при отправке профиля: {e}")
@@ -4071,10 +3405,10 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chat_id=update.effective_chat.id,
                 text=text,
                 reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
-            )
+                parse_mode=ParseMode.HTML, )
             NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
             
+
 @check_menu_owner
 async def handle_all_season_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -4082,72 +3416,54 @@ async def handle_all_season_info(update: Update, context: ContextTypes.DEFAULT_T
         await query.answer()
     except:
         pass
-
     user_id = query.from_user.id
     user = await asyncio.to_thread(get_moba_user, user_id)
-
     conn = get_db_connection()
     cursor = conn.cursor(cursor_factory=DictCursor)
-
-    # Получаем текущий активный ID сезона
     cursor.execute("SELECT value FROM system_settings WHERE key = 'current_active_display_season_id';")
     active_season_row = cursor.fetchone()
     current_active_display_season_id = active_season_row['value'] if active_season_row else "—"
-
-    # История сезонов
     cursor.execute("SELECT * FROM moba_season_history WHERE user_id = %s ORDER BY id DESC", (user_id,))
     history = cursor.fetchall()
     conn.close()
-
-    # Общая игровая статистика
     total_all_games = user.get("reg_total", 0) if user else 0
     total_all_wins = user.get("reg_success", 0) if user else 0
     all_winrate = (total_all_wins / total_all_games * 100) if total_all_games > 0 else 0.0
     max_rank, _ = get_rank_info(user.get("stars_all_time", 0)) if user else ("—", "")
-
-    # --- 1. ЛОГИКА ЕДИНОЙ КОЛЛЕКЦИИ «МОБЛА» (269 карт) ---
     TOTAL_MOBA_CARDS = 269
     user_inventory = user.get("cards", [])
-    # Считаем только уникальные card_id, которые входят в диапазон Моблы (1-269)
-    user_unique_moba_ids = set(r['card_id'] for r in user_inventory if r.get('card_id') and 1 <= r['card_id'] <= TOTAL_MOBA_CARDS)
+    user_unique_moba_ids = set(
+        r['card_id'] for r in user_inventory if r.get('card_id') and 1 <= r['card_id'] <= TOTAL_MOBA_CARDS)
     moba_owned_count = len(user_unique_moba_ids)
 
-    # --- 2. ЛОГИКА КОЛЛЕКЦИИ «Love is…» (74 вкладыша) ---
     TOTAL_LOVE_CARDS = 74
     love_user_data = await asyncio.to_thread(get_user_data, user_id, user.get('nickname', 'моблер'))
     love_cards = love_user_data.get("cards", {}) if love_user_data else {}
-    # Ключи в love_cards - это ID вкладышей ("1", "2" и т.д.). Считаем уникальные в диапазоне 1..74
-    user_unique_love_ids = set(int(cid) for cid, qty in love_cards.items() if qty > 0 and cid.isdigit() and 1 <= int(cid) <= TOTAL_LOVE_CARDS)
+    user_unique_love_ids = set(
+        int(cid) for cid, qty in love_cards.items() if qty > 0 and cid.isdigit() and 1 <= int(cid) <= TOTAL_LOVE_CARDS)
     love_owned_count = len(user_unique_love_ids)
 
-    # Распределение по спискам
     completed_list = []
     in_progress_list = []
-
-    # Проверка "Мобла"
     if moba_owned_count >= TOTAL_MOBA_CARDS:
         completed_list.append(f" <b>Mobile Legends</b> (Все {TOTAL_MOBA_CARDS} карт собраны!)")
     elif moba_owned_count > 0:
         in_progress_list.append(f" <b>Mobile Legends</b> — {moba_owned_count}/{TOTAL_MOBA_CARDS}")
 
-    # Проверка "Love is..."
     if love_owned_count >= TOTAL_LOVE_CARDS:
         completed_list.append(f"<b>Love is…</b> (Все {TOTAL_LOVE_CARDS} вкладышей собраны!)")
     elif love_owned_count > 0:
         in_progress_list.append(f" <b>Love is…</b> — {love_owned_count}/{TOTAL_LOVE_CARDS}")
 
-    # --- ФОРМИРОВАНИЕ ТЕКСТА СООБЩЕНИЯ ---
     display_id = user.get('game_id') if user.get('game_id') else "Не добавлен"
-    text = (        f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
-        f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n\n")
+    text = (f"Ценитель <b>MOBILE LEGENDS\n\n«{html.escape(user['nickname'])}»</b>\n"
+            f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n\n")
 
     text += "🎗️ <b>Собранные коллекции:</b>\n"
     if completed_list:
         text += "\n".join(completed_list) + "\n\n"
     else:
         text += "<i><blockquote>Пока нет полностью собранных коллекций</blockquote></i>\n\n"
-
-    # 2. Текущие коллекции
     text += "<b>Текущие коллекции:</b>\n"
     if in_progress_list:
         text += f"<blockquote>"
@@ -4159,27 +3475,21 @@ async def handle_all_season_info(update: Update, context: ContextTypes.DEFAULT_T
         else:
             text += "<i><blockquote>Все коллекции собраны!</blockquote></i>\n"
 
-
-    text += (
-        f" \n<b>Игровая статистика:</b>\n"
+    text += ( f" \n<b>Игровая статистика:</b>\n"
         f"👾 Игры: {total_all_games}\n"
         f"🎗️ Винрейт: {all_winrate:.1f}%\n"
-        f"⚜️ Макс ранг: {max_rank}\n"
-    )
+        f"⚜️ Макс ранг: {max_rank}\n")
 
-    
     text += f"\n<b>История сезонов:</b> \n"
     text += f"<b>{current_active_display_season_id}</b>)\n"
     text += f"<blockquote>"
 
-    
     if not history:
         text += "<i>История прошлых сезонов пока пуста.</i>\n\n"
     else:
         for row in history:
             s_games = row['total_games'] or 0
             rank_val = row['final_rank']
-            # Безопасно обрабатываем ранг, если он записан числом или текстом
             if isinstance(rank_val, int) or (isinstance(rank_val, str) and rank_val.isdigit()):
                 rank_result = get_rank_info(int(rank_val))
                 r_name = rank_result[0] if isinstance(rank_result, tuple) and len(rank_result) > 0 else str(rank_result)
@@ -4189,29 +3499,20 @@ async def handle_all_season_info(update: Update, context: ContextTypes.DEFAULT_T
         text += "\n"
     text += f"</blockquote>"
 
-
-
-    # 1. Собранные коллекции
-
     keyboard = [[InlineKeyboardButton("< Назад", callback_data="back_to_moba_profile")]]
     reply_markup = InlineKeyboardMarkup(keyboard)
-
-    # Метод вывода на экран (удаление фото и отправка текста)
     if query.message.photo:
-    # Второе нажатие не отправит копию, если сообщение уже удалили.
         if not await safe_delete_message(query, context):
             return
-
         msg = await context.bot.send_message(
             chat_id=query.message.chat_id,
             text=text,
             reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
         NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
-    
     else:
         await safe_edit_message_text(query, text, reply_markup)
+
 
 async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -4248,7 +3549,7 @@ async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard = [[InlineKeyboardButton("🚀 Купить за 10 • ⭐️", url=invoice_link, api_kwargs={"style": "success"})]]
     await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
 
-#6.возвращает текущее время сервера
+
 def get_server_time():
     return datetime.now(timezone.utc).strftime("%H:%M:%S")
 
@@ -4259,21 +3560,16 @@ def get_moba_user_rank(user_id, field, chat_id=None):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=DictCursor)
-
         if field == "stars_all":
             db_field = "stars_all_time"
         else:
             db_field = field  # stars, points и т.д.
-
         if field == "cards":
-            # Текущее значение карт у пользователя
             cursor.execute("SELECT COUNT(id) AS cnt FROM moba_inventory WHERE user_id = %s", (user_id,))
             row = cursor.fetchone()
             current_val = row['cnt'] if row and row['cnt'] is not None else 0
-
             if current_val == 0:
                 return "1000+"
-
             if chat_id is None:
                 cursor.execute("""
                     SELECT COUNT(*) AS greater_cnt FROM (
@@ -4307,21 +3603,16 @@ def get_moba_user_rank(user_id, field, chat_id=None):
                 res = cursor.fetchone()
                 greater = res['greater_cnt'] if res and res['greater_cnt'] is not None else 0
                 return greater + 1
-
         cursor.execute(f"SELECT {db_field} FROM moba_users WHERE user_id = %s", (user_id,))
         user_stat = cursor.fetchone()
         current_val = None
         if user_stat:
-            # DictCursor: ключ - имя колонки
             current_val = user_stat.get(db_field)
         if current_val is None:
             current_val = 0
-
         if current_val == 0:
             return "1000+"
-
         if chat_id is None:
-            # Глобальный ранг: учитываем tie-breaker по user_id для стабильности
             cursor.execute(f"""
                 SELECT COUNT(u.user_id) AS cnt
                 FROM moba_users u
@@ -4331,7 +3622,6 @@ def get_moba_user_rank(user_id, field, chat_id=None):
             cnt = res['cnt'] if res and res['cnt'] is not None else 0
             return cnt + 1
         else:
-            # Локальный ранг: присоединяем moba_chat_activity и корректно ставим скобки
             cursor.execute(f"""
                 SELECT COUNT(u.user_id) AS cnt
                 FROM moba_users u
@@ -4342,10 +3632,8 @@ def get_moba_user_rank(user_id, field, chat_id=None):
             res = cursor.fetchone()
             cnt = res['cnt'] if res and res['cnt'] is not None else 0
             return cnt + 1
-
     except Exception as e:
-        logger.error(f"Error in get_moba_user_rank(user_id={user_id}, field={field}, chat_id={chat_id}): {e}",
-                     exc_info=True)
+        logger.error(f"Error in get_moba_user_rank(user_id={user_id}, field={field}, chat_id={chat_id}): {e}",exc_info=True)
         return "—"
     finally:
         try:
@@ -4358,35 +3646,29 @@ def get_moba_user_rank(user_id, field, chat_id=None):
                 conn.close()
         except Exception:
             pass
+
 MOBA_TOP_PAGE_SIZE = 20
 _TG_NAME_CACHE: dict[int, str] = {}
 
-
 def _get_moba_total_count(category: str, chat_id: Optional[int] = None) -> int:
-    """Возвращает общее количество активных игроков для подсчёта страниц."""
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-
         join_clause = ""
         where_clause = ""
         params = []
-
         if chat_id is not None:
             join_clause = "JOIN moba_chat_activity mca ON u.user_id = mca.user_id"
             where_clause = "WHERE mca.chat_id = %s"
             params.append(chat_id)
-
         if category == "points":
             cond = "WHERE u.points > 0" if chat_id is None else f"{where_clause} AND u.points > 0"
             sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
         elif category == "cards":
             cond = where_clause if chat_id is not None else ""
-            sql = (
-                f"SELECT COUNT(DISTINCT u.user_id) FROM moba_users u "
-                f"INNER JOIN moba_inventory i ON u.user_id = i.user_id {join_clause} {cond}"
-            )
+            sql = ( f"SELECT COUNT(DISTINCT u.user_id) FROM moba_users u "
+                f"INNER JOIN moba_inventory i ON u.user_id = i.user_id {join_clause} {cond}" )
         elif category == "stars_season":
             cond = "WHERE u.stars > 0" if chat_id is None else f"{where_clause} AND u.stars > 0"
             sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
@@ -4395,7 +3677,6 @@ def _get_moba_total_count(category: str, chat_id: Optional[int] = None) -> int:
             sql = f"SELECT COUNT(*) FROM moba_users u {join_clause} {cond}"
         else:
             return 0
-
         cursor.execute(sql, tuple(params))
         res = cursor.fetchone()
         return res[0] if res else 0
@@ -4408,7 +3689,6 @@ def _get_moba_total_count(category: str, chat_id: Optional[int] = None) -> int:
 
 
 def _get_name_from_db_sync(uid: int) -> str:
-    """Ищет имя или юзернейм пользователя в таблицах базы."""
     conn = None
     try:
         conn = get_db_connection()
@@ -4416,8 +3696,7 @@ def _get_name_from_db_sync(uid: int) -> str:
             try:
                 cur.execute(
                     "SELECT first_name, username FROM gospel_users WHERE user_id = %s",
-                    (uid,),
-                )
+                    (uid,),)
                 row = cur.fetchone()
                 if row:
                     if row[0] and str(row[0]).strip():
@@ -4430,8 +3709,7 @@ def _get_name_from_db_sync(uid: int) -> str:
             try:
                 cur.execute(
                     "SELECT telegram_username FROM moba_users WHERE user_id = %s",
-                    (uid,),
-                )
+                    (uid,),)
                 row = cur.fetchone()
                 if row and row[0] and str(row[0]).strip():
                     return str(row[0]).strip().lstrip("@")
@@ -4441,8 +3719,7 @@ def _get_name_from_db_sync(uid: int) -> str:
             try:
                 cur.execute(
                     "SELECT title FROM broadcast_chats WHERE chat_id = %s",
-                    (uid,),
-                )
+                    (uid,), )
                 row = cur.fetchone()
                 if row and row[0] and str(row[0]).strip():
                     return str(row[0]).strip()
@@ -4457,18 +3734,14 @@ def _get_name_from_db_sync(uid: int) -> str:
 
 
 async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[int]) -> str:
-    """Получает отображаемое имя: кэш -> БД -> Telegram API -> моблер XXXX."""
     if not uid:
         return "моблер"
-
     if uid in _TG_NAME_CACHE:
         return _TG_NAME_CACHE[uid]
-
     db_name = await asyncio.to_thread(_get_name_from_db_sync, uid)
     if db_name:
         _TG_NAME_CACHE[uid] = db_name
         return db_name
-
     try:
         chat = await context.bot.get_chat(uid)
         name = chat.first_name or ""
@@ -4481,7 +3754,6 @@ async def _get_telegram_name(context: ContextTypes.DEFAULT_TYPE, uid: Optional[i
             return name
     except Exception:
         pass
-
     last_4 = str(uid)[-4:]
     fallback = f'<a href="tg://user?id={uid}">моблер • {last_4}</a>'
     _TG_NAME_CACHE[uid] = fallback
@@ -4492,53 +3764,36 @@ _MOBA_TOP_COOLDOWN_TS: dict[int, float] = {}
 
 
 async def _check_moba_top_cooldown(update: Update) -> bool:
-    """Разрешает вызов топа не чаще одного раза в минуту на пользователя."""
     user = update.effective_user
     msg = update.effective_message
     if not user or not msg:
         return False
     if user.id == ADMIN_ID:
         return True
-
-
     now = time.time()
     last_ts = _MOBA_TOP_COOLDOWN_TS.get(user.id, 0.0)
     elapsed = now - last_ts
-
     if elapsed < MOBA_TOP_COOLDOWN_SECONDS:
         wait = max(1, int(MOBA_TOP_COOLDOWN_SECONDS - elapsed))
         await msg.reply_text(
             f"⏳ Топ можно вызывать раз в минуту.\n"
             f"Подождите ещё <b>{wait} сек.</b>",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,  )
         return False
-
     _MOBA_TOP_COOLDOWN_TS[user.id] = now
     return True
 
 
-async def _build_moba_leaderboard_message(
-    context: ContextTypes.DEFAULT_TYPE,
-    chat_id: int | None,
-    view: str,
-    scope: str,
-    page: int = 1,
-    current_user_id: int | None = None,
-    owner_id: int | None = None,
-) -> tuple[str, InlineKeyboardMarkup]:
-    """Строит текст и инлайн-клавиатуру топа MOBA (по 20 человек на страницу)."""
+async def _build_moba_leaderboard_message(  context: ContextTypes.DEFAULT_TYPE,   chat_id: int | None,  view: str, scope: str, page: int = 1,
+        current_user_id: int | None = None, owner_id: int | None = None,) -> tuple[str, InlineKeyboardMarkup]:
     filter_chat = chat_id if scope == "chat" else None
     menu_owner_id = owner_id if owner_id is not None else current_user_id
     owner_suffix = f"_u:{menu_owner_id}" if menu_owner_id else ""
-
     metric_map = {
         "season": "stars_season",
         "all": "stars_all",
-        "cards": "cards",
-    }
+        "cards": "cards", }
     order_by = metric_map.get(view, "stars_season")
-
     total_count = await asyncio.to_thread(_get_moba_total_count, order_by, filter_chat)
     total_pages = max(1, (total_count + MOBA_TOP_PAGE_SIZE - 1) // MOBA_TOP_PAGE_SIZE)
     page = max(1, min(page, total_pages))
@@ -4549,21 +3804,18 @@ async def _build_moba_leaderboard_message(
         order_by,
         MOBA_TOP_PAGE_SIZE,
         offset,
-        chat_id=filter_chat,
-    )
+        chat_id=filter_chat, )
 
     user_rank = None
     if current_user_id:
         rank_metric = "stars" if view == "season" else ("stars_all_time" if view == "all" else "cards")
         user_rank = await asyncio.to_thread(
-            get_moba_user_rank, current_user_id, rank_metric, chat_id=filter_chat
-        )
+            get_moba_user_rank, current_user_id, rank_metric, chat_id=filter_chat)
 
     view_titles = {
         "season": "👾 MOBA.GAMES Текущий сезон",
         "all": "👾 MOBA.GAMES За все время",
-        "cards": "🃏 MOBA.CARDS",
-    }
+        "cards": "🃏 MOBA.CARDS", }
     scope_title = "Рейтинг чата" if scope == "chat" else "Глобальный рейтинг"
     title = f"🏆 <b>MOBA • {scope_title}</b>\n{view_titles.get(view, '')}"
     message_text = f"{title}\n\n"
@@ -4581,9 +3833,7 @@ async def _build_moba_leaderboard_message(
                 tg_name_tasks.append(_get_telegram_name(context, uid))
             else:
                 tg_name_tasks.append(asyncio.sleep(0, result=raw_nick))
-
         resolved_names = await asyncio.gather(*tg_name_tasks)
-
         now = datetime.now(timezone.utc)
         start_rank = offset + 1
         lines = []
@@ -4592,10 +3842,8 @@ async def _build_moba_leaderboard_message(
             nick = resolved_names[idx]
             if not nick.startswith("<a href="):
                 nick = html.escape(nick)
-
             is_prem = bool(r.get("premium_until") and r["premium_until"] > now)
             prem_icon = "🚀 " if is_prem else ""
-
             val = r.get("val", 0)
             if view in ("season", "all"):
                 rank_res = get_rank_info(val)
@@ -4603,53 +3851,38 @@ async def _build_moba_leaderboard_message(
                 star_info = (
                     f" [{rank_res[1]}]"
                     if isinstance(rank_res, (tuple, list)) and len(rank_res) > 1 and rank_res[1]
-                    else ""
-                )
+                    else "" )
                 score_str = f"{rank_name}{star_info}"
             else:
                 score_str = f"<b>{val}</b> шт."
-
             lines.append(f"<code>{rank}.</code> {prem_icon}{nick} — {score_str}")
-
         message_text += f"<blockquote>{chr(10).join(lines)}</blockquote>"
-
         if user_rank:
             message_text += f"\n<i>— Вы на {user_rank} месте</i>"
-
     keyboard_buttons = []
     mode_row = []
-
     if view != "season":
         mode_row.append(
-            InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1{owner_suffix}")
-        )
+            InlineKeyboardButton("⚡️ Сезон", callback_data=f"mobatop_v:season_s:{scope}_p:1{owner_suffix}"))
     if view != "all":
         mode_row.append(
-            InlineKeyboardButton("🪐 За всё время", callback_data=f"mobatop_v:all_s:{scope}_p:1{owner_suffix}")
-        )
+            InlineKeyboardButton("🪐 За всё время", callback_data=f"mobatop_v:all_s:{scope}_p:1{owner_suffix}"))
     if view != "cards":
         mode_row.append(
-            InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1{owner_suffix}")
-        )
-
+            InlineKeyboardButton("🃏 По картам", callback_data=f"mobatop_v:cards_s:{scope}_p:1{owner_suffix}"))
     if mode_row:
         keyboard_buttons.append(mode_row)
-
     if total_pages > 1:
         nav_row = []
         if page > 1:
             nav_row.append(
-                InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}{owner_suffix}")
-            )
+                InlineKeyboardButton("< Назад", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page - 1}{owner_suffix}") )
         nav_row.append(
-            InlineKeyboardButton(f"{page}/{total_pages}", callback_data=f"mobatop_ignore{owner_suffix}")
-        )
+            InlineKeyboardButton(f"{page}/{total_pages}", callback_data=f"mobatop_ignore{owner_suffix}"))
         if page < total_pages:
             nav_row.append(
-                InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}{owner_suffix}")
-            )
+                InlineKeyboardButton("Вперед >", callback_data=f"mobatop_v:{view}_s:{scope}_p:{page + 1}{owner_suffix}"))
         keyboard_buttons.append(nav_row)
-
     return message_text, InlineKeyboardMarkup(keyboard_buttons)
 
 
@@ -4657,13 +3890,11 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
     query = update.callback_query
     if not query or not query.from_user:
         return
-
     data = query.data or ""
     owner_id = None
     view = "season"
     scope = "global"
     page = 1
-
     try:
         for token in data.replace("mobatop_", "").split("_"):
             if token.startswith("v:"):
@@ -4676,24 +3907,18 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
                 owner_id = int(token.split(":", 1)[1])
     except Exception as parse_err:
         logger.warning("Ошибка парсинга callback топа (%s): %s", data, parse_err)
-
     if owner_id is None and query.message:
         owner_id = NOTEBOOK_MENU_OWNERSHIP.get((query.message.chat_id, query.message.message_id))
-
     if owner_id is not None and query.from_user.id != owner_id:
         await query.answer("⛔️ Эти кнопки может нажимать только тот, кто вызвал топ!", show_alert=True)
         return
-
     await query.answer()
-
     if data.startswith("mobatop_ignore"):
         return
-
     target_chat_id = None
     if scope == "chat" and query.message and query.message.chat:
         if query.message.chat.type in ("group", "supergroup"):
             target_chat_id = query.message.chat.id
-
     msg_text, markup = await _build_moba_leaderboard_message(
         context=context,
         chat_id=target_chat_id,
@@ -4701,9 +3926,7 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
         scope=scope,
         page=page,
         current_user_id=query.from_user.id,
-        owner_id=owner_id or query.from_user.id,
-    )
-
+        owner_id=owner_id or query.from_user.id,)
     try:
         await query.edit_message_text(text=msg_text, reply_markup=markup, parse_mode=ParseMode.HTML)
         if query.message:
@@ -4713,14 +3936,11 @@ async def moba_top_callback_handler(update: Update, context: ContextTypes.DEFAUL
             logger.warning("mobatop_callback_handler edit error: %s", e)
 
 
-
 async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Глобальный рейтинг всех игроков («моба топ вся» и /top)."""
     user_id = update.effective_user.id
     if not update.callback_query:
         if not await _check_moba_top_cooldown(update):
             return
-
     msg_text, markup = await _build_moba_leaderboard_message(
         context=context,
         chat_id=None,
@@ -4728,48 +3948,41 @@ async def moba_top_global_command(update: Update, context: ContextTypes.DEFAULT_
         scope="global",
         page=1,
         current_user_id=user_id,
-        owner_id=user_id,
-    )
+        owner_id=user_id, )
     if update.callback_query:
         await update.callback_query.answer()
         await update.callback_query.edit_message_text(
             text=msg_text,
             reply_markup=markup,
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,)
         if update.callback_query.message:
-            NOTEBOOK_MENU_OWNERSHIP[(update.callback_query.message.chat_id, update.callback_query.message.message_id)] = user_id
+            NOTEBOOK_MENU_OWNERSHIP[
+                (update.callback_query.message.chat_id, update.callback_query.message.message_id)] = user_id
     else:
         sent = await update.effective_message.reply_text(
             text=msg_text,
             reply_markup=markup,
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
         NOTEBOOK_MENU_OWNERSHIP[(sent.chat_id, sent.message_id)] = user_id
 
 
 async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Рейтинг участников текущего чата («моба топ»)."""
     chat = update.effective_chat
     user_id = update.effective_user.id
 
     if not chat or chat.type == "private":
-        text = (
-            "❗️ <b>Эта команда работает только в беседах и группах.</b>\n\n"
+        text = ( "❗️ <b>Эта команда работает только в беседах и группах.</b>\n\n"
             "<blockquote>Чтобы посмотреть общий рейтинг всех игроков, "
-            "используйте команду <code>/top</code> или напишите <b>«моба топ вся»</b>.</blockquote>"
-        )
+            "используйте команду <code>/top</code> или напишите <b>«моба топ вся»</b>.</blockquote>"  )
         if update.callback_query:
             await update.callback_query.answer()
             await update.callback_query.edit_message_text(text=text, parse_mode=ParseMode.HTML)
         else:
             await update.effective_message.reply_text(text=text, parse_mode=ParseMode.HTML)
         return
-
     if not update.callback_query:
         if not await _check_moba_top_cooldown(update):
             return
-
     msg_text, markup = await _build_moba_leaderboard_message(
         context=context,
         chat_id=chat.id,
@@ -4777,33 +3990,25 @@ async def moba_top_chat_command(update: Update, context: ContextTypes.DEFAULT_TY
         scope="chat",
         page=1,
         current_user_id=user_id,
-        owner_id=user_id,
-    )
+        owner_id=user_id, )
     if update.callback_query:
         await update.callback_query.answer()
         await update.callback_query.edit_message_text(
             text=msg_text,
             reply_markup=markup,
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML,)
         if update.callback_query.message:
-            NOTEBOOK_MENU_OWNERSHIP[(update.callback_query.message.chat_id, update.callback_query.message.message_id)] = user_id
+            NOTEBOOK_MENU_OWNERSHIP[
+                (update.callback_query.message.chat_id, update.callback_query.message.message_id)] = user_id
     else:
         sent = await update.effective_message.reply_text(
             text=msg_text,
             reply_markup=markup,
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
         NOTEBOOK_MENU_OWNERSHIP[(sent.chat_id, sent.message_id)] = user_id
 
 
-async def handle_moba_top_display(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    scope: str = "chat",
-    page: int = 1,
-):
-    """Мост для старых вызовов handle_moba_top_display."""
+async def handle_moba_top_display(update: Update, context: ContextTypes.DEFAULT_TYPE, scope: str = "chat",page: int = 1,):
     if scope == "global":
         await moba_top_global_command(update, context)
     else:
@@ -4811,24 +4016,20 @@ async def handle_moba_top_display(
 
 
 async def moba_top_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Псевдоним для совместимости с /top."""
     await moba_top_global_command(update, context)
 
 
 async def get_cards_for_pack(rarity):
-    card_names = {
-        "1": ["Обычная карта 1", "Обычная карта 2", "Обычная карта 3"],
+    card_names = {"1": ["Обычная карта 1", "Обычная карта 2", "Обычная карта 3"],
         "2": ["Редкая карта 1", "Редкая карта 2", "Редкая карта 3"],
         "3": ["Эпическая карта 1", "Эпическая карта 2", "Эпическая карта 3"],
         "4": ["Легендарная карта 1", "Легендарная карта 2", "Легендарная карта 3"],
         "5": ["Мифическая карта 1", "Мифическая карта 2", "Мифическая карта 3"],
-        "ltd": ["Эксклюзивная карта 1", "Эксклюзивная карта 2", "Эксклюзивная карта 3"]
-    }
+        "ltd": ["Эксклюзивная карта 1", "Эксклюзивная карта 2", "Эксклюзивная карта 3"] }
     return card_names.get(rarity, [])
 
 
 def as_utc(value):
-    """Приводит datetime к UTC; старые даты без зоны считаются UTC."""
     if value is None:
         return None
     if value.tzinfo is None:
@@ -4839,33 +4040,22 @@ def as_utc(value):
 async def check_shop_reset(user):
     if user is None:
         raise ValueError("Профиль пользователя не загружен")
-
     now = datetime.now(timezone.utc)
-
-    # Сбрасываем дневной лимит, если дата последнего сброса не сегодняшняя.
     last_daily = user.get("last_daily_reset")
     if last_daily and last_daily.tzinfo is None:
         last_daily = last_daily.replace(tzinfo=timezone.utc)
-
     today_utc = now.date()
     if last_daily is None or last_daily.astimezone(timezone.utc).date() < today_utc:
         user["bought_booster_today"] = 0
         user["last_daily_reset"] = now
-
-    # Сбрасываем недельные лимиты, если последняя запись была до понедельника этой недели.
     last_weekly = user.get("last_weekly_reset")
     if last_weekly and last_weekly.tzinfo is None:
         last_weekly = last_weekly.replace(tzinfo=timezone.utc)
-
     monday_utc = (now - timedelta(days=now.weekday())).date()
-    if (
-        last_weekly is None
-        or last_weekly.astimezone(timezone.utc).date() < monday_utc
-    ):
+    if (last_weekly is None or last_weekly.astimezone(timezone.utc).date() < monday_utc):
         user["bought_luck_week"] = 0
         user["bought_protection_week"] = 0
         user["last_weekly_reset"] = now
-
     return user
 
 
@@ -4883,34 +4073,27 @@ async def create_shop_keyboard(user, bot):
             currency="XTR",
             prices=[LabeledPrice("Цена", 10)])
         premium_btn = InlineKeyboardButton("🚀 Premium", url=premium_invoice_link)
-    keyboard = [
-        [InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item"),
-        InlineKeyboardButton("💎 Алмазы", callback_data="diamond_item")],
-        [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item"), 
-        InlineKeyboardButton("💰 БО", callback_data="coins_item")], 
-        [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}", callback_data="protect_item"),
-        InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
-
+    keyboard = [[InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item"),
+         InlineKeyboardButton("💎 Алмазы", callback_data="diamond_item")],
+        [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item"),
+         InlineKeyboardButton("💰 БО", callback_data="coins_item")],
+        [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}",callback_data="protect_item"),
+         InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
         [premium_btn]]
     return keyboard
-
-
 from datetime import datetime, timedelta, timezone
 
 
 def _next_midnight_utc(now: datetime) -> datetime:
     if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
         now = now.replace(tzinfo=timezone.utc)
-
     tomorrow = now.date() + timedelta(days=1)
     return datetime.combine(tomorrow, datetime.min.time(), tzinfo=timezone.utc)
 
 
 def _next_monday_utc(now: datetime) -> datetime:
-    """Возвращает datetime следующего понедельника (00:00:00) UTC."""
     if now.tzinfo is None or now.tzinfo.utcoffset(now) is None:
         now = now.replace(tzinfo=timezone.utc)
-
     days_until_monday = (7 - now.weekday()) % 7
     if days_until_monday == 0:
         days_until_monday = 7
@@ -4919,28 +4102,20 @@ def _next_monday_utc(now: datetime) -> datetime:
 
 
 def _format_timedelta_short(td: timedelta) -> str:
-    """Показывает оставшееся время, включая секунды."""
     total = max(0, int(td.total_seconds()))
     days, remainder = divmod(total, 86400)
     hours, remainder = divmod(remainder, 3600)
     minutes, seconds = divmod(remainder, 60)
-
     parts = []
-    for value, suffix in (
-        (days, "д"),
-        (hours, "ч"),
-        (minutes, "м"),
-        (seconds, "с"),
-    ):
+    for value, suffix in ( (days, "д"),  (hours, "ч"), (minutes, "м"),(seconds, "с"),):
         if value:
             parts.append(f"{value}{suffix}")
-
     return " ".join(parts[:3]) or "0с"
+
 
 async def get_moon_status(user_id, context, current_chat_id):
     if not CHAT_ISSUE_USERNAME:
         return ""
-
     try:
         chat_member = await context.bot.get_chat_member(f"@{CHAT_ISSUE_USERNAME}", user_id)
         if chat_member.status in ('member', 'creator', 'administrator'):
@@ -4948,7 +4123,6 @@ async def get_moon_status(user_id, context, current_chat_id):
     except Exception as e:
         logger.debug(f"Ошибка проверки членства в @{CHAT_ISSUE_USERNAME} для {user_id}: {e}")
         pass
-
     return ""
 
 
@@ -4957,7 +4131,6 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)
     await asyncio.to_thread(save_moba_user, user)
-
     now = datetime.now(timezone.utc)
     logger.info(
         "Лимиты магазина user=%s: booster=%s luck=%s protect=%s daily_reset=%s weekly_reset=%s",
@@ -4966,12 +4139,10 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user.get("bought_luck_week"),
         user.get("bought_protection_week"),
         user.get("last_daily_reset"),
-        user.get("last_weekly_reset"),
-    )
+        user.get("last_weekly_reset"),)
 
     keyboard_rows = await create_shop_keyboard(user, context.bot)
     rich_html = _build_shop_rich_html(user, now, keyboard_rows)
-
     if update.callback_query:
         query = update.callback_query
         if query.message:
@@ -4979,8 +4150,7 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 bot_token=context.bot.token,
                 chat_id=query.message.chat_id,
                 message_id=query.message.message_id,
-                html_content=rich_html,
-            )
+                html_content=rich_html, )
             NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
     else:
         chat_id = update.effective_chat.id
@@ -4988,76 +4158,49 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
             bot_token=context.bot.token,
             chat_id=chat_id,
             html_content=rich_html,
-            reply_to_message_id=update.message.message_id if update.message else None,
-        )
+            reply_to_message_id=update.message.message_id if update.message else None,  )
         if sent and "message_id" in sent:
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
-
-
 
 
 async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, pack_type: str):
     user_id = user['user_id']
     is_admin = (user_id == ADMIN_ID)  # Проверка на админа
-    
     price = PACK_PRICES.get(pack_type)
     if not price:
-        return "💢 <b>Неизвестный тип набора</b>" # Удалил "style", он не нужен здесь
+        return "💢 <b>Неизвестный тип набора</b>"  # Удалил "style", он не нужен здесь
     if not is_admin and user["diamonds"] < price:
         return f"<b>💢 Покупка не совершена</b>\n<blockquote>💎 Не хватает алмазов!</blockquote>"
     if not is_admin:
         user["diamonds"] -= price
     await asyncio.to_thread(save_moba_user, user)
-
-
     gained_cards_info = []
-    
-    # Получаем инвентарь пользователя ОДИН РАЗ до цикла
     inventory = await asyncio.to_thread(get_user_inventory, user_id)
-    # Создаем сет из ID карт, которые УЖЕ БЫЛИ у пользователя до открытия этого пака
     initial_owned_card_ids = {c['card_id'] for c in inventory}
-    # Создаем копию, которую будем обновлять внутри цикла для учета карт, выпавших в текущем паке
     current_pack_owned_card_ids = initial_owned_card_ids.copy()
-
     for _ in range(CARDS_PER_PACK):
         possible_card_ids = [
             card_id for card_id, rarity_name in FIXED_CARD_RARITIES.items()
-            if rarity_name in PACK_RARITIES_MAP.get(pack_type, [])
-        ]
+            if rarity_name in PACK_RARITIES_MAP.get(pack_type, []) ]
 
         if not possible_card_ids:
             chosen_card_id = random.choice(list(CARDS.keys()))
         else:
-            chosen_card_id = random.choice(possible_card_ids) # Первая попытка выбора
-            
-            # Флаг, который покажет, была ли карта изначально повторкой
+            chosen_card_id = random.choice(possible_card_ids)  # Первая попытка выбора
             was_initially_repeat = chosen_card_id in current_pack_owned_card_ids
-            
-            # --- ЛОГИКА СНИЖЕНИЯ ШАНСА ПОВТОРКИ (40% реролл) ---
             if was_initially_repeat:
                 if random.random() < 0.40:  # 40% шанс на замену повторки
-                    # Ищем карты этой же редкости, которых у игрока еще НЕТ (с учетом выпавших в этом же паке)
                     unowned_of_this_rarity = [
-                        cid for cid in possible_card_ids 
-                        if cid not in current_pack_owned_card_ids
-                    ]
+                        cid for cid in possible_card_ids
+                        if cid not in current_pack_owned_card_ids ]
                     if unowned_of_this_rarity:
-                        # Успешный реролл! Заменяем повторку на уникальную карту
                         chosen_card_id = random.choice(unowned_of_this_rarity)
-                        was_initially_repeat = False # Теперь эта карта не повторка
-            # --------------------------------------------------
-
-        # Определяем, является ли карта повторкой ПОСЛЕ всех рероллов
-        # Это важно для финального сообщения и начисления алмазов
-        is_repeat = chosen_card_id in current_pack_owned_card_ids # Проверка с учетом уже выпавших в этом паке
-
-        # Добавляем выбранную (возможно, реролленную) карту в сет для следующих проверок в этом паке
-        current_pack_owned_card_ids.add(chosen_card_id) 
-
+                        was_initially_repeat = False  # Теперь эта карта не повторка
+        is_repeat = chosen_card_id in current_pack_owned_card_ids  # Проверка с учетом уже выпавших в этом паке
+        current_pack_owned_card_ids.add(chosen_card_id)
         chosen_rarity = FIXED_CARD_RARITIES.get(chosen_card_id, "regular card")
         card_info = CARDS[chosen_card_id]
         card_stats = generate_card_stats(chosen_rarity, card_info, is_repeat=is_repeat)
-
         await asyncio.to_thread(add_card_to_inventory, user_id, {
             "card_id": chosen_card_id,
             "name": card_info["name"],
@@ -5065,30 +4208,21 @@ async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAU
             "rarity": chosen_rarity,
             "bo": card_stats["bo"],
             "points": card_stats["points"],
-            "diamonds": card_stats["diamonds"]
-        })
-        
+            "diamonds": card_stats["diamonds"]})
+
         gained_cards_info.append({
             "name": card_info["name"],
             "rarity": chosen_rarity,
             "diamonds_gained": card_stats["diamonds"],
-            "is_repeat": is_repeat # Добавляем флаг, чтобы использовать его в выводе
-        })
-        
-        # Начисление алмазов за повторку, если это ДЕЙСТВИТЕЛЬНО повторка
+            "is_repeat": is_repeat   })
         if is_repeat:
             user["diamonds"] += card_stats["diamonds"]
             await asyncio.to_thread(save_moba_user, user)
-
-
-
     result_message = f"<b>🧧 Набор приобретен!</b>\n\n"
     result_message += "Вы получили:\n"
     for card_data in gained_cards_info:
-        # Теперь используем флаг is_repeat из card_data
         repeat_text = f" <i>Повторка +{card_data['diamonds_gained']} 💎</i>" if card_data['is_repeat'] else ""
         result_message += f"<blockquote>• <b>{card_data['name']}</b> ({card_data['rarity']}){repeat_text}</blockquote>\n"
-        
     price_text = "0 💎 (Бесплатно для Создателя 🎁)" if is_admin else f"{price} 💎"
     result_message += f"\n<b>Списано: {price_text}</b>"
     return result_message
@@ -5102,14 +4236,12 @@ async def _edit_or_send_rich(query, context, text_html: str, rows) -> None:
             context.bot.token,
             query.message.chat_id,
             query.message.message_id,
-            rich_html,
-        )
+            rich_html, )
     else:
         await send_rich_message(
             context.bot.token,
             query.from_user.id,
-            rich_html,
-        )
+            rich_html,)
 
 
 @check_menu_owner
@@ -5119,82 +4251,60 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     data = query.data
     user = await asyncio.to_thread(get_moba_user, user_id)
     logger.info(f"Callback data received: {data} from user {user_id}")
-
     if data and data.startswith("admin_free_"):
         if user_id != ADMIN_ID:
             await query.answer("❌ Эта функция доступна только Создателю бота!", show_alert=True)
             return
-
         await query.answer()
         payload = data.replace("admin_free_", "")
         back_kb = [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]
-
-        # 1. Бесплатные алмазы
         if payload.startswith("diamonds_"):
             try:
                 amount = int(payload.split("_")[1])
                 user["diamonds"] += amount
                 await asyncio.to_thread(save_moba_user, user)
-
                 text = (
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💎</b> за 0 ⭐️ (Привилегия Создателя).\n"
-                    f"Ваш баланс: <b>{user['diamonds']} 💎</b>"
-                )
+                    f"Ваш баланс: <b>{user['diamonds']} 💎</b>")
                 await _edit_or_send_rich(query, context, text, back_kb)
             except Exception:
                 await query.answer("Ошибка начисления", show_alert=True)
 
-        # 2. Бесплатное БО
         elif payload.startswith("coins_"):
             try:
                 amount = int(payload.split("_")[1])
                 user["coins"] += amount
                 await asyncio.to_thread(save_moba_user, user)
-                text = (
-                    f"🎁 <b>Успешно зачислено!</b>\n\n"
+                text = ( f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
-                    f"Ваш баланс: <b>{user['coins']} БО</b>"
-                )
+                    f"Ваш баланс: <b>{user['coins']} БО</b>" )
                 await _edit_or_send_rich(query, context, text, back_kb)
             except Exception:
                 await query.answer("Ошибка начисления", show_alert=True)
 
-        # 3. Бесплатный премиум
         elif payload == "premium_30":
             current_time_utc = datetime.now(timezone.utc)
-            if (
-                user.get("premium_until")
-                and user["premium_until"] > current_time_utc
-            ):
+            if ( user.get("premium_until")and user["premium_until"] > current_time_utc):
                 user["premium_until"] += timedelta(days=30)
             else:
                 user["premium_until"] = current_time_utc + timedelta(days=30)
             await asyncio.to_thread(save_moba_user, user)
-
-
-            success_text = (
-                "🚀 <b>Premium активирован бесплатно!</b>\n\n"
-                "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️."
-            )
+            success_text = (  "🚀 <b>Premium активирован бесплатно!</b>\n\n"
+                "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️." )
             await _edit_or_send_rich(query, context, success_text, back_kb)
         return
 
-    # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
-
-    # --- БЛОК ПОДТВЕРЖДЕНИЯ ПОКУПКИ НАБОРОВ ---
     if data and data.startswith("confirm_pack_"):
         await query.answer()
         pack_type = data.split("_")[-1]
-
         pack_info = {
             "1": {"name": "Regular pack (1★)", "price": 1100},
             "2": {"name": "Rare pack (2★)", "price": 1300},
             "3": {"name": "Exclusive pack (3★)", "price": 1600},
             "4": {"name": "Epic pack (4★)", "price": 2100},
             "5": {"name": "Collectible pack (5★)", "price": 3000},
-            "ltd": {"name": "LIMITED pack (Эксклюзив)", "price": 5000},
-        }
+            "ltd": {"name": "LIMITED pack (Эксклюзив)", "price": 5000},}
         info = pack_info.get(pack_type, {"name": "Неизвестный набор", "price": 0})
         is_admin = (user_id == ADMIN_ID)
         price_display = "0 💎 (Бесплатно для Создателя 🎁)" if is_admin else f"{info['price']} 💎"
@@ -5202,68 +4312,45 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             f"<b>🛍 Подтверждение покупки набора</b>\n"
             f"<blockquote>• Набор: <b>{info['name']}</b></blockquote>\n"
             f"<blockquote>• Стоимость: <b>{price_display}</b></blockquote>\n"
-            f"<i>Карты будут мгновенно добавлены в ваш инвентарь!</i>"
-        )
-
-        kb = [[
-            InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"}),
-            InlineKeyboardButton("Отмена", callback_data="shop_packs"),
-        ]]
+            f"<i>Карты будут мгновенно добавлены в ваш инвентарь!</i>")
+        kb = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"}),
+            InlineKeyboardButton("Отмена", callback_data="shop_packs"), ]]
         await _edit_or_send_rich(query, context, confirm_text, kb)
         return
 
-    # --- КОНЕЦ БЛОКА ПОДТВЕРЖДЕНИЯ НАБОРОВ ---
-
-    # --- ОБРАБОТКА ФАКТИЧЕСКОЙ ПОКУПКИ НАБОРА ---
     if data and data.startswith("do_buy_pack_"):
         await query.answer()
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
-
         keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
         await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
-    # --------------------------------------------
 
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)  # Обновляем лимиты магазина
     await asyncio.to_thread(save_moba_user, user)
-
-# Сохраняем обновленные лимиты
     await query.answer()
     item_type = None
-
     if data == "booster_item":
         item_type = "booster"
         booster_limit = SHOP_BOOSTER_DAILY_LIMIT
         bought_booster_today = user.get("bought_booster_today", 0)
-
-        text = (
-            f"<b>⚡️Бустер [2500 бО ]</b>\n"
+        text = ( f"<b>⚡️Бустер [2500 бО ]</b>\n"
             f"<blockquote><b>MOBA.</b>Сокращает время ожидания карты на 2 часа. Суммируется с Premium</blockquote>\n"
-            f"<b>Куплено сегодня {bought_booster_today}/{booster_limit}</b>"
-        )
-        keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
-        ]
+            f"<b>Куплено сегодня {bought_booster_today}/{booster_limit}</b>")
+        keyboard = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, text, keyboard)
         return
-
     if data == "luck_item":
         item_type = "luck"
         luck_limit = SHOP_LUCK_WEEKLY_LIMIT
         bought_luck_week = user.get("bought_luck_week", 0)
-
-        text = (
-            f"<b>🍀 Удача [5000 бО ]</b>\n"
+        text = (f"<b>🍀 Удача [5000 бО ]</b>\n"
             f"<blockquote><b>MOBA.</b> Повышает шанс выпадения карты редкости epic и выше на 10 %  </blockquote>\n"
-            f"<b>Куплено на этой неделе {bought_luck_week}/{luck_limit}</b>"
-        )
-        keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
-        ]
+            f"<b>Куплено на этой неделе {bought_luck_week}/{luck_limit}</b>")
+        keyboard = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")], ]
         await _edit_or_send_rich(query, context, text, keyboard)
         return
 
@@ -5271,19 +4358,14 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         item_type = "protect"
         protect_limit = SHOP_PROTECT_WEEKLY_LIMIT
         bought_protection_week = user.get("bought_protection_week", 0)
-
-        text = (
-            f"<b>🛡 Защита [5000 бО ]</b>\n"
+        text = (f"<b>🛡 Защита [5000 бО ]</b>\n"
             f"<blockquote><b>MOBA.</b> При проигрыше вы не потеряете звезду!</blockquote>\n"
-            f"<b>Куплено на этой неделе {bought_protection_week}/{protect_limit}</b>"
-        )
-        keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
-        ]
+            f"<b>Куплено на этой неделе {bought_protection_week}/{protect_limit}</b>")
+        keyboard = [ [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, text, keyboard)
         return
-
+        
     if data == "coins_item":
         try:
             await buy_coins_menu(query, context, user)
@@ -5292,27 +4374,21 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             text = (
                 "💰 <b>Покупка БО за Звезды Telegram</b>\n"
                 f"<b>Время сервера: {datetime.now(timezone.utc).strftime('%H:%M:%S')}</b>\n\n"
-                "Нажмите на кнопку ниже, чтобы перейти к оплате:\n"
-            )
+                "Нажмите на кнопку ниже, чтобы перейти к оплате:\n" )
             coins_pack_1_link = await context.bot.create_invoice_link(
                 title="100 БО", description="Игровые боевые очки", payload="coins_100",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 1)]
-            )
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 1)])
             coins_pack_2_link = await context.bot.create_invoice_link(
                 title="500 БО", description="Игровые боевые очки", payload="coins_500",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 4)]
-            )
-            kb = [
-                [InlineKeyboardButton("100 БО (1 ⭐️)", url=coins_pack_1_link)],
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 4)] )
+            kb = [[InlineKeyboardButton("100 БО (1 ⭐️)", url=coins_pack_1_link)],
                 [InlineKeyboardButton("500 БО (4 ⭐️)", url=coins_pack_2_link)],
-                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
-            ]
+                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")], ]
             target_chat_id = query.message.chat_id if query.message else user_id
             await send_rich_message(
                 context.bot.token,
                 target_chat_id,
-                f"{text}{inline_rows_to_rich_html(kb)}",
-            )
+                f"{text}{inline_rows_to_rich_html(kb)}", )
         return
 
     if data == "shop_packs":
@@ -5320,8 +4396,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             await shop_packs_diamonds(query, user)
         except BadRequest as e:
             logger.warning(f"Failed to edit shop_packs menu for user {user_id}: {e}")
-            text = (
-                "📦 <b>Магазин наборов карт</b>\n"
+            text = ("📦 <b>Магазин наборов карт</b>\n"
                 "Карты выпадают случайным образом из соответствующей редкости и добавляются в инвентарь!\n\n"
                 f"💎 Ваш баланс: {user['diamonds']}\n\n"
                 "<b>Наборы за Алмазы:</b>\n"
@@ -5330,23 +4405,19 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 "3★ (3 шт) — 3400 💎\n"
                 "4★ (3 шт) — 5700 💎\n"
                 "5★ (3 шт) — 7500 💎\n"
-                "LTD (3 шт) — 15000 💎 (Эксклюзивные карты)"
-            )
-            kb = [
-                [InlineKeyboardButton("Regular\n1800💎", callback_data="buy_pack_1"),
+                "LTD (3 шт) — 15000 💎 (Эксклюзивные карты)")
+            kb = [[InlineKeyboardButton("Regular\n1800💎", callback_data="buy_pack_1"),
                  InlineKeyboardButton("RARE", callback_data="buy_pack_2")],
                 [InlineKeyboardButton("EXCLUSIVE", callback_data="buy_pack_3"),
                  InlineKeyboardButton("EPIC", callback_data="buy_pack_4")],
                 [InlineKeyboardButton("COLLECTIBLE", callback_data="buy_pack_5"),
                  InlineKeyboardButton("LIMITED", callback_data="buy_pack_ltd")],
-                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
-            ]
+                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],]
             target_chat_id = query.message.chat_id if query.message else user_id
             await send_rich_message(
                 context.bot.token,
                 target_chat_id,
-                f"{text}{inline_rows_to_rich_html(kb)}",
-            )
+                f"{text}{inline_rows_to_rich_html(kb)}", )
         return
 
     if data == "diamond_item":
@@ -5354,30 +4425,23 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             await buy_diamonds_menu(query, context, user)
         except BadRequest as e:
             logger.warning(f"Failed to edit diamond_item menu for user {user_id}: {e}")
-            text = (
-                "💎 <b>Покупка Алмазов за Звезды Telegram</b>\n"
+            text = ("💎 <b>Покупка Алмазов за Звезды Telegram</b>\n"
                 f"<b>Время сервера: {datetime.now(timezone.utc).strftime('%H:%M:%S')}</b>\n\n"
-                "Нажмите на кнопку ниже, чтобы перейти к оплате:\n"
-            )
+                "Нажмите на кнопку ниже, чтобы перейти к оплате:\n" )
             diamond_pack_1_link = await context.bot.create_invoice_link(
                 title="1000 Алмазов", description="Игровые алмазы", payload="diamonds_1000",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 5)]
-            )
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 5)] )
             diamond_pack_2_link = await context.bot.create_invoice_link(
                 title="5000 Алмазов", description="Игровые алмазы", payload="diamonds_5000",
-                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 20)]
-            )
-            kb = [
-                [InlineKeyboardButton("1000 Алмазов (5 ⭐️)", url=diamond_pack_1_link)],
+                provider_token="", currency="XTR", prices=[LabeledPrice("Цена", 20)])
+            kb = [[InlineKeyboardButton("1000 Алмазов (5 ⭐️)", url=diamond_pack_1_link)],
                 [InlineKeyboardButton("5000 Алмазов (20 ⭐️)", url=diamond_pack_2_link)],
-                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],
-            ]
+                [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],]
             target_chat_id = query.message.chat_id if query.message else user_id
             await send_rich_message(
                 context.bot.token,
                 target_chat_id,
-                f"{text}{inline_rows_to_rich_html(kb)}",
-            )
+                f"{text}{inline_rows_to_rich_html(kb)}",)
         return
 
     if data.startswith("confirm_buy_"):
@@ -5406,10 +4470,8 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         currency_safe = html.escape(currency)
         name_safe = html.escape(name)
         confirm_text = f"🛍 Подтверждение покупки\n {name_safe} • Цена [💰{price_safe} {currency_safe}]"
-        keyboard = [
-            [InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("< Назад", callback_data=f"{item_type}_item")],
-        ]
+        keyboard = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("< Назад", callback_data=f"{item_type}_item")],]
         await _edit_or_send_rich(query, context, confirm_text, keyboard)
         return
 
@@ -5431,19 +4493,16 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
         await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
-
     await query.answer("Неизвестное действие.", show_alert=True)
 
 
 async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     user_id = query.from_user.id
-    is_admin = (user_id == ADMIN_ID)  # Проверка на админа
-    text = (
-        "<b>💰 Магазин БО </b>\n"
+    is_admin = (user_id == ADMIN_ID)  
+    text = ("<b>💰 Магазин БО </b>\n"
         "<blockquote>Используются для полезных покупок. Защита, Удача, Бустер — приятные бонусы за БО!</blockquote>"
         f"<b>Баланс: 💰 {user.get('coins', 0)} БО</b>\n")
-    packages = [
-        (1000, 7),
+    packages = [(1000, 7),
         (5000, 34),
         (10000, 66),
         (15000, 98),
@@ -5469,64 +4528,46 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     if row:
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton(" 🛍 В МАГАЗИН", callback_data="back_to_shop")])
-    await edit_rich_message( context.bot.token, query.message.chat_id,
-    query.message.message_id, f"{text}{inline_rows_to_rich_html(keyboard)}", )
+    await edit_rich_message(context.bot.token, query.message.chat_id,
+                            query.message.message_id, f"{text}{inline_rows_to_rich_html(keyboard)}", )
+
 
 def inline_rows_to_rich_html(rows) -> str:
-    """Преобразует ряды inline-кнопок в ряды Rich-кнопок."""
     parts = []
     allowed_styles = {"success", "danger", "primary", "link"}
-
     for row in rows:
         buttons_html = []
-
         for btn in row:
             label = html.escape(btn.text, quote=True)
             extra = getattr(btn, "api_kwargs", None) or {}
             btn_style = extra.get("style")
             style_attr = f' style="{btn_style}"' if btn_style in allowed_styles else ""
-
             if btn.callback_data:
                 data = html.escape(btn.callback_data, quote=True)
                 button_html = (
                     f'<tg-button type="callback_data" data="{data}"{style_attr}>'
-                    f'{label}</tg-button>'
-                )
+                    f'{label}</tg-button>' )
             elif btn.url:
                 url = html.escape(btn.url, quote=True)
                 button_html = (
                     f'<tg-button type="url" url="{url}"{style_attr}>'
-                    f'{label}</tg-button>'
-                )
+                    f'{label}</tg-button>' )
             else:
                 continue
-
             buttons_html.append(button_html)
-
         if buttons_html:
             parts.append(
-                f'<tg-button-row>{"".join(buttons_html)}</tg-button-row>'
-            )
-
+                f'<tg-button-row>{"".join(buttons_html)}</tg-button-row>'  )
     return "".join(parts)
 
-async def edit_rich_message(
-    bot_token: str,
-    chat_id: int | str,
-    message_id: int,
-    html_content: str,
-) -> dict | bool | None:
-    """Редактирует сообщение в формат Rich Message через Telegram Bot API (editMessageText)."""
-    url = f"https://api.telegram.org/bot{bot_token}/editMessageText"
-    payload = {
-        "chat_id": chat_id,
-        "message_id": message_id,
-        "rich_message": {"html": html_content},
-    }
 
+async def edit_rich_message( bot_token: str, chat_id: int | str, message_id: int,  html_content: str,) -> dict | bool | None:
+    url = f"https://api.telegram.org/bot{bot_token}/editMessageText"
+    payload = { "chat_id": chat_id,
+        "message_id": message_id,
+        "rich_message": {"html": html_content}, }
     async with httpx.AsyncClient(timeout=20.0) as client:
         resp = await client.post(url, json=payload)
-
     data = resp.json()
     if not data.get("ok"):
         desc = str(data.get("description", ""))
@@ -5542,39 +4583,30 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     luck_limit = SHOP_LUCK_WEEKLY_LIMIT
     protect_count = user.get('bought_protection_week', 0)
     protect_limit = SHOP_PROTECT_WEEKLY_LIMIT
-
     time_to_daily = _next_midnight_utc(now) - now
     time_to_weekly = _next_monday_utc(now) - now
     time_str = now.strftime("%H:%M:%S")
-
     coins = user.get('coins', 0)
     diamonds = user.get('diamonds', 0)
     buttons_html = inline_rows_to_rich_html(keyboard_rows)
-
-    return (
-        f"<b>🛍 Магазин</b>"
+    return ( f"<b>🛍 Магазин</b>"
         f"<table>"
         f"<tr><th>💰 БО •  {coins}</th><th>💎 Алмазы •  {diamonds}</th></tr>"
         f"</table>"
         f" <b>Время сервера: {time_str} </b>\n"
-
-        f"{buttons_html}"
-    )
+        f"{buttons_html}" )
 
 
-async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, now: datetime,
-                            premium_invoice_link, bo_invoice_link):
+async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, now: datetime,premium_invoice_link, bo_invoice_link):
     now = datetime.now(timezone.utc)
     keyboard_rows = await create_shop_keyboard(user, context.bot)
     rich_html = _build_shop_rich_html(user, now, keyboard_rows)
-
     try:
         await edit_rich_message(
             bot_token=context.bot.token,
             chat_id=query.message.chat_id,
             message_id=query.message.message_id,
-            html_content=rich_html,
-        )
+            html_content=rich_html, )
         NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user['user_id']
     except Exception as e:
         logger.error(f"Error editing rich shop message: {e}", exc_info=True)
@@ -5582,7 +4614,7 @@ async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_
 
 async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     user_id = query.from_user.id
-    is_admin = (user_id == ADMIN_ID)  # Проверка на админа
+    is_admin = (user_id == ADMIN_ID)  
     text = "<b>💎 Магазин алмазов </b>\n"
     packages = [
         (50, 10),
@@ -5611,7 +4643,9 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     if row:
         keyboard.append(row)
     keyboard.append([InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")])
-    await edit_rich_message( context.bot.token,  query.message.chat_id, query.message.message_id, f"{text}{inline_rows_to_rich_html(keyboard)}", )
+    await edit_rich_message(context.bot.token, query.message.chat_id, query.message.message_id,
+                            f"{text}{inline_rows_to_rich_html(keyboard)}", )
+
 
 async def start_payment_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -5633,8 +4667,6 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_booster_today"] += 1
         user["pending_boosters"] = user.get("pending_boosters", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
-
-
         return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>⚡️Бустер • [{user['pending_boosters']} шт] в сумке</blockquote><b>Списано : 💰 2500 БО</b>"
     elif item_type == "luck":
         price = 5000
@@ -5645,7 +4677,6 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_luck_week"] += 1
         user["luck_active"] = user.get("luck_active", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
-
         return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🍀 Удача • [{user['luck_active']} шт] в сумке</blockquote><b>Списано : 💰 5000 БО</b>"
     elif item_type == "protect":
         price = 5000
@@ -5656,8 +4687,6 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_protection_week"] += 1
         user["protection_active"] = user.get("protection_active", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
-
-
         return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🛡️Защита • [{user['protection_active']} шт ]  в сумке</blockquote><b>Списано : 💰 5000 БО</b>"
     return "❌ Ошибка: предмет не найден."
 
@@ -5667,61 +4696,46 @@ async def shop_packs_diamonds(query, user):
     message_id = query.message.message_id
     user_id = user["user_id"]
     diamonds = user.get("diamonds", 0)
-
-    text = (
-        "<b>🧧 Наборы</b>\n"
+    text = ("<b>🧧 Наборы</b>\n"
         "<blockquote><i>Каждый набор содержит 3 карточки определенной редкости. Шанс на повторки снижен на 40%</i></blockquote>\n\n"
-        f"<b>Текущий баланс • {user['diamonds']}💎</b>"
-    )
-    keyboard_rows = [
-        [InlineKeyboardButton("Regular pack • [1100💎]", callback_data="confirm_pack_1")],
-         [InlineKeyboardButton("Rare pack • [1300💎]", callback_data="confirm_pack_2")],
-         [InlineKeyboardButton("Exclusive pack • [1600💎]", callback_data="confirm_pack_3")],
+        f"<b>Текущий баланс • {user['diamonds']}💎</b>")
+    keyboard_rows = [[InlineKeyboardButton("Regular pack • [1100💎]", callback_data="confirm_pack_1")],
+        [InlineKeyboardButton("Rare pack • [1300💎]", callback_data="confirm_pack_2")],
+        [InlineKeyboardButton("Exclusive pack • [1600💎]", callback_data="confirm_pack_3")],
         [InlineKeyboardButton("Epic pack • [2100💎]", callback_data="confirm_pack_4")],
-        [ InlineKeyboardButton("Collectible pack •[3000💎]", callback_data="confirm_pack_5")],
-        [ InlineKeyboardButton("LIMITED pack • [5000💎]", callback_data="confirm_pack_ltd")],
-        [InlineKeyboardButton("< Назад", callback_data="back_to_shop")]
-    ]
-
+        [InlineKeyboardButton("Collectible pack •[3000💎]", callback_data="confirm_pack_5")],
+        [InlineKeyboardButton("LIMITED pack • [5000💎]", callback_data="confirm_pack_ltd")],
+        [InlineKeyboardButton("< Назад", callback_data="back_to_shop")] ]
     buttons_html = inline_rows_to_rich_html(keyboard_rows)
     rich_html = f"{text}{buttons_html}"
-
     try:
-        # Если открыто Rich- или текстовое сообщение — редактируем на месте
         if not getattr(query.message, "photo", None):
             result = await edit_rich_message(
                 bot_token=query.get_bot().token,
                 chat_id=chat_id,
                 message_id=message_id,
-                html_content=rich_html,
-            )
+                html_content=rich_html, )
             if result is not None and result is not False:
                 NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
                 return
 
-        # Если сообщение было с фото или editMessageText не сработал
         sent = await send_rich_message(
             bot_token=query.get_bot().token,
             chat_id=chat_id,
             html_content=rich_html,
-            message_thread_id=getattr(query.message, "message_thread_id", None),
-        )
+            message_thread_id=getattr(query.message, "message_thread_id", None),)
         if sent and sent.get("message_id"):
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
             try:
                 await query.message.delete()
             except Exception:
                 pass
-
     except Exception as e:
         logger.exception("Ошибка обновления меню shop_packs_diamonds: %s", e)
 
-# --- ОБРАБОТКА ПЛАТЕЖЕЙ (STARS) ---
 async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-
-    # Параметры платежа (те же, что были)
     if query.data == "buy_prem":
         title = "Премиум подписка"
         description = "Доступ к премиум функциям на 30 дней"
@@ -5735,160 +4749,112 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         return
 
-    # 1. Генерируем прямую ссылку на оплату (Stars)
     invoice_link = await context.bot.create_invoice_link(
         title=title,
         description=description,
         payload=payload,
-        provider_token="",  # Для Stars пусто
+        provider_token="", 
         currency="XTR",
         prices=[LabeledPrice("Цена", price)])
     keyboard = [
         [InlineKeyboardButton(f"💳 Подтвердить оплату ({price} ⭐️)", url=invoice_link)],
-        [InlineKeyboardButton("< Отмена", callback_data="back_to_shop")] ]
+        [InlineKeyboardButton("< Отмена", callback_data="back_to_shop")]]
     await query.edit_message_text(
         text=f"{title}\n\n{description}\n\nНажмите на кнопку ниже для перехода к оплате:",
         reply_markup=InlineKeyboardMarkup(keyboard),
         parse_mode=ParseMode.HTML)
+
 
 @check_menu_owner
 async def handle_bag(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query or not query.message:
         return
-
     await query.answer()
-
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     message_id = query.message.message_id
-
     user = await asyncio.to_thread(get_moba_user, user_id)
-
     if user is None:
         logger.error("handle_bag: не удалось загрузить пользователя %s", user_id)
         return
-
     boosters = user.get("pending_boosters", 0) or 0
     lucks = user.get("luck_active", 0) or 0
     protects = user.get("protection_active", 0) or 0
-
     items = []
-
     if boosters > 0:
-        items.append(
-            f"<blockquote>⚡️ Бустер: [ {boosters} шт ]</blockquote>"
-        )
-
+        items.append(f"<blockquote>⚡️ Бустер: [ {boosters} шт ]</blockquote>")
     if lucks > 0:
-        items.append(
-            f"<blockquote>🍀 Удача: [ {lucks} шт ]</blockquote>"
-        )
-
+        items.append( f"<blockquote>🍀 Удача: [ {lucks} шт ]</blockquote>"  )
     if protects > 0:
-        items.append(
-            f"<blockquote>🛡 Защита: [ {protects} шт ]</blockquote>"
-        )
-
+        items.append(f"<blockquote>🛡 Защита: [ {protects} шт ]</blockquote>" )
     if not items:
-        msg_text = (
-            "<b>👝 Сумка</b>"
-            "<blockquote>Ваша сумка пока пуста</blockquote>"
-        )
+        msg_text = ( "<b>👝 Сумка</b>"
+            "<blockquote>Ваша сумка пока пуста</blockquote>" )
     else:
         msg_text = "<b>👝 Сумка</b>" + "".join(items)
-
-    keyboard_rows = [
-        [InlineKeyboardButton("🛍 Магазин",callback_data="back_to_shop",)],
-        [InlineKeyboardButton("< Назад",callback_data="back_to_moba_profile", )]]
-
+    keyboard_rows = [[InlineKeyboardButton("🛍 Магазин", callback_data="back_to_shop", )],
+        [InlineKeyboardButton("< Назад", callback_data="back_to_moba_profile", )]]
     rich_html = msg_text + inline_rows_to_rich_html(keyboard_rows)
-
     if query.message.photo:
-        # Из обычного фото нельзя сделать Rich-сообщение через
-        # editMessageText. Сначала отправляем новое сообщение.
         sent = await send_rich_message(
             bot_token=context.bot.token,
             chat_id=chat_id,
-            html_content=rich_html,
-        )
-
+            html_content=rich_html,)
         if sent and sent.get("message_id"):
             NOTEBOOK_MENU_OWNERSHIP[
-                (chat_id, sent["message_id"])
-            ] = user_id
-
-            # Удаляем старое фото только после успешной отправки сумки.
+                (chat_id, sent["message_id"]) ] = user_id
             try:
                 await query.message.delete()
             except Exception:
                 logger.exception(
-                    "handle_bag: не удалось удалить старое сообщение с фото"
-                )
+                    "handle_bag: не удалось удалить старое сообщение с фото"  )
     else:
-        # Текстовое или Rich-сообщение обновляем на месте.
         result = await edit_rich_message(
             bot_token=context.bot.token,
             chat_id=chat_id,
             message_id=message_id,
-            html_content=rich_html,
-        )
-
+            html_content=rich_html, )
         if result is not None and result is not False:
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
 
 
-
 async def precheckout_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.pre_checkout_query
-    # Всегда отвечаем True для Stars
     await query.answer(ok=True)
-
 STARS_LOG_CHAT_ID = 2123680656
 
 
-async def notify_admin_star_payment(
-    context: ContextTypes.DEFAULT_TYPE,
-    tg_user,
-    payment,
-    status_text: str,
-) -> None:
-    """Отправляет уведомление о покупке за Telegram Stars в указанный чат."""
+async def notify_admin_star_payment(   context: ContextTypes.DEFAULT_TYPE,  tg_user, payment, status_text: str,) -> None:
     if getattr(payment, "currency", None) != "XTR":
         return
-
     full_name = html.escape((tg_user.full_name if tg_user else None) or "Без имени")
     username = f"@{html.escape(tg_user.username)}" if (tg_user and tg_user.username) else "нет"
     tg_user_id = tg_user.id if tg_user else "неизвестен"
     payload_safe = html.escape(str(payment.invoice_payload))
     charge_id_safe = html.escape(str(payment.telegram_payment_charge_id))
     status_safe = html.escape(status_text)
-
-    text = (
-        f"⭐️ <b>Покупка за Звёзды</b>\n"
+    text = (f"⭐️ <b>Покупка за Звёзды</b>\n"
         f"• Статус: <b>{status_safe}</b>\n"
         f"• Пользователь: {full_name} ({username})\n"
         f"• ID: <code>{tg_user_id}</code>\n"
         f"• Товар: <code>{payload_safe}</code>\n"
         f"• Сумма: <b>{payment.total_amount} ⭐️</b>\n"
-        f"• ID платежа: <code>{charge_id_safe}</code>"
-    )
-
+        f"• ID платежа: <code>{charge_id_safe}</code>" )
     try:
         await context.bot.send_message(
             chat_id=STARS_LOG_CHAT_ID,
             text=text,
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML, )
     except Exception as e:
         logger.error("Не удалось отправить уведомление о покупке Stars: %s", e)
+
 
 async def successful_payment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     payment = update.message.successful_payment
     user_id = update.effective_user.id
     payload = payment.invoice_payload
     charge_id = payment.telegram_payment_charge_id
-
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         logger.error(f"Successful payment for unknown user {user_id}. Payload: {payload}")
@@ -5896,126 +4862,90 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
             context,
             tg_user,
             payment,
-            "❌ Ошибка: профиль не найден (товар не выдан)",
-        )
+            "❌ Ошибка: профиль не найден (товар не выдан)",  )
         await update.message.reply_text(
             "❌ Произошла ошибка при начислении средств. Ваш профиль не найден. "
-            "Пожалуйста, свяжитесь с администратором."
-        )
+            "Пожалуйста, свяжитесь с администратором." )
         return
-
-    # Обработка покупки алмазов (универсальная для любого количества)
     if payload.startswith("diamonds_"):
         try:
             amount = int(payload.split("_")[1])
             user["diamonds"] += amount
             await asyncio.to_thread(save_moba_user, user)
             await asyncio.to_thread(
-    save_star_payment,
-    user_id,
-    charge_id,
-    payload,
-    payment.total_amount,
-    payment.currency,
-)
+                save_star_payment,
+                user_id,
+                charge_id,
+                payload,
+                payment.total_amount,
+                payment.currency,   )
 
             await notify_admin_star_payment(
                 context,
                 tg_user,
                 payment,
-                f"✅ Начислено: {amount} 💎",
-            )
+                f"✅ Начислено: {amount} 💎", )
             await update.message.reply_text(
                 f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💎</blockquote>\n"
                 f"Ваш текущий баланс: <b>{user['diamonds']} 💎</b>",
-                parse_mode=ParseMode.HTML,
-            )
+                parse_mode=ParseMode.HTML,  )
         except (IndexError, ValueError) as e:
             logger.error(f"Error parsing diamond amount from payload '{payload}': {e}", exc_info=True)
             await notify_admin_star_payment(
                 context,
                 tg_user,
                 payment,
-                "❌ Ошибка начисления алмазов",
-            )
+                "❌ Ошибка начисления алмазов",  )
             await update.message.reply_text("❌ Ошибка при начислении алмазов. Пожалуйста, свяжитесь с администратором.")
-
     elif payload == "premium_30":
         current_time_utc = datetime.now(timezone.utc)
         if user.get("premium_until") and user["premium_until"] > current_time_utc:
             user["premium_until"] += timedelta(days=30)
         else:
             user["premium_until"] = current_time_utc + timedelta(days=30)
-
         await asyncio.to_thread(save_moba_user, user)
         await asyncio.to_thread(
-    save_star_payment,
-    user_id,
-    charge_id,
-    payload,
-    payment.total_amount,
-    payment.currency,
-)
-
+            save_star_payment,
+            user_id,
+            charge_id,
+            payload,
+            payment.total_amount,
+            payment.currency,  )
         await notify_admin_star_payment(
             context,
             tg_user,
             payment,
-            "✅ Активирован Premium на 30 дней",
-        )
+            "✅ Активирован Premium на 30 дней",    )
         await update.message.reply_text("🚀 <b>Premium активирован на 30 дней!</b>", parse_mode=ParseMode.HTML)
-
     elif payload.startswith("coins_"):
         try:
             amount = int(payload.split("_")[1])
             user["coins"] += amount
             await asyncio.to_thread(save_moba_user, user)
             await asyncio.to_thread(
-    save_star_payment,
-    user_id,
-    charge_id,
-    payload,
-    payment.total_amount,
-    payment.currency,
-)
+                save_star_payment,
+                user_id,
+                charge_id,
+                payload,
+                payment.total_amount,
+                payment.currency,  )
 
-            await notify_admin_star_payment(
-                context,
-                tg_user,
-                payment,
-                f"✅ Начислено: {amount} 💰 БО",
-            )
-            await update.message.reply_text(
-                f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💰 БО</blockquote>\n"
-                f"Ваш текущий баланс: <b>{user['coins']} 💰 БО</b>",
-                parse_mode=ParseMode.HTML,
-            )
+            await notify_admin_star_payment( context, tg_user,payment, f"✅ Начислено: {amount} 💰 БО", )
+            await update.message.reply_text( f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💰 БО</blockquote>\n"
+                                            f"Ваш текущий баланс: <b>{user['coins']} 💰 БО</b>",parse_mode=ParseMode.HTML, )
         except (IndexError, ValueError) as e:
             logger.error(f"Error parsing coin amount from payload '{payload}': {e}", exc_info=True)
-            await notify_admin_star_payment(
-                context,
-                tg_user,
-                payment,
-                "❌ Ошибка начисления БО",
-            )
+            await notify_admin_star_payment(context, tg_user,payment, "❌ Ошибка начисления БО", )
             await update.message.reply_text("❌ Ошибка при начислении БО. Пожалуйста, свяжитесь с администратором.")
     else:
         logger.warning(f"Unhandled successful payment payload: {payload} for user {user_id}")
-        await notify_admin_star_payment(
-            context,
-            tg_user,
-            payment,
-            "⚠️ Неизвестный товар (товар не выдан)",
-        )
-        await update.message.reply_text(
-            "✅ Оплата прошла успешно, но не удалось определить, что именно было куплено. "
-            "Пожалуйста, свяжитесь с администратором, предоставив скриншот чека."
-        )
+        await notify_admin_star_payment( context,  tg_user, payment, "⚠️ Неизвестный товар (товар не выдан)", )
+        await update.message.reply_text( "✅ Оплата прошла успешно, но не удалось определить, что именно было куплено. "
+            "Пожалуйста, свяжитесь с администратором, предоставив скриншот чека.")
 
 async def show_specific_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-
     data = query.data
     cat = "season"
     if data == "top_points":
@@ -6028,64 +4958,53 @@ async def show_specific_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
         cat = "all"
     await send_moba_global_leaderboard(update, context, category_token=cat, page=1)
 
+
 @check_menu_owner
 async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
-    username = (
-        update.effective_user.username
-        or update.effective_user.first_name
-        or str(user_id))
-
+    username = (update.effective_user.username
+            or update.effective_user.first_name
+            or str(user_id))
     if query:
         await query.answer()
         if is_recent_callback(user_id, query.data or "moba_my_cards"):
             return
-
     moba_cards = await asyncio.to_thread(get_user_inventory, user_id)
     love_user_data = await asyncio.to_thread(get_user_data, user_id, username)
     love_cards = (love_user_data or {}).get("cards", {})
     fav_count = await asyncio.to_thread(get_user_favorites_count, user_id)
-
     moba_count = len(moba_cards)
     love_count = len(love_cards)
-
     keyboard_layout = [[InlineKeyboardButton(
-                f"❤️ Избранное ({fav_count})",
-                callback_data="cards_favorites_0",
-                api_kwargs={"style": "danger"},)]]
-
+        f"❤️ Избранное ({fav_count})",
+        callback_data="cards_favorites_0",
+        api_kwargs={"style": "danger"}, )]]
     if moba_count > 0:
         keyboard_layout.append([InlineKeyboardButton(f"⚔️ Mobile Legends ({moba_count}/269)",
-                callback_data="cards_col_moba",)])
-
+                                                     callback_data="cards_col_moba", )])
     if love_count > 0:
         keyboard_layout.append([
             InlineKeyboardButton(
                 f"❤️‍🔥 Love is... ({love_count}/{NUM_PHOTOS})",
-                callback_data="cards_col_loveis_0_from_cards",
-            )
-        ])
-
+                callback_data="cards_col_loveis_0_from_cards",  )])
     if moba_count == 0 and love_count == 0:
         msg_text = ("🃏 <b>У тебя пока нет карт</b>"
-            "<blockquote>Получи карту командой «моба» или «лав иска»</blockquote>"        )
+                    "<blockquote>Получи карту командой «моба» или «лав иска»</blockquote>")
     else:
         msg_text = ("🗂 <b>Ваши коллекции</b>"
-            "<blockquote>Выберите коллекцию, чтобы посмотреть карты</blockquote>"        )
+                    "<blockquote>Выберите коллекцию, чтобы посмотреть карты</blockquote>")
     rich_html = msg_text + inline_rows_to_rich_html(keyboard_layout)
     if query:
         if not query.message:
             logger.warning("handle_moba_my_cards: сообщение кнопки недоступно")
             return
-
         if query.message.photo:
             sent = await send_rich_message(
                 bot_token=context.bot.token,
                 chat_id=chat_id,
-                html_content=rich_html,)
-
+                html_content=rich_html, )
             if sent and sent.get("message_id"):
                 NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
                 try:
@@ -6097,25 +5016,23 @@ async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYP
                 bot_token=context.bot.token,
                 chat_id=chat_id,
                 message_id=query.message.message_id,
-                html_content=rich_html,)
-
+                html_content=rich_html, )
             if result is not None:
                 NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
     else:
         sent = await send_rich_message(
             bot_token=context.bot.token,
             chat_id=chat_id,
-            html_content=rich_html,)
+            html_content=rich_html, )
         if sent and sent.get("message_id"):
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
 
+
 @check_menu_owner
 async def toggle_favorite_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Переключает 🤍 <-> ❤️ прямо под карточкой без переотправки фото."""
     query = update.callback_query
     if not query or not query.from_user:
         return
-
     user_id = query.from_user.id
     try:
         _, col_type, card_id_str = query.data.split(":", 2)
@@ -6123,10 +5040,8 @@ async def toggle_favorite_callback(update: Update, context: ContextTypes.DEFAULT
     except Exception:
         await query.answer("❌ Ошибка данных карты.", show_alert=True)
         return
-
     is_now_fav = await asyncio.to_thread(toggle_favorite_card, user_id, col_type, card_id)
     new_heart = "❤️" if is_now_fav else "🤍"
-
     old_markup = query.message.reply_markup
     if old_markup and old_markup.inline_keyboard:
         new_rows = []
@@ -6143,34 +5058,27 @@ async def toggle_favorite_callback(update: Update, context: ContextTypes.DEFAULT
         except BadRequest as e:
             if "Message is not modified" not in str(e):
                 logger.warning(f"toggle_favorite_callback: {e}")
-
     await query.answer("❤️ Добавлено в избранное" if is_now_fav else "🤍 Убрано из избранного")
 
 
 @check_menu_owner
 async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Показывает карты из раздела «Избранное» (Mobile Legends + Love is...)."""
     query = update.callback_query
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     username = query.from_user.username or query.from_user.first_name or str(user_id)
-
     await query.answer()
     if is_recent_callback(user_id, "cards_favorites"):
         return
-
     try:
         index = int(query.data.rsplit("_", 1)[-1])
     except Exception:
         index = 0
-
     raw_favs = await asyncio.to_thread(get_user_favorites, user_id)
     moba_rows = await asyncio.to_thread(get_user_inventory, user_id)
     love_data = await asyncio.to_thread(get_user_data, user_id, username)
-
     moba_by_id = {int(c["card_id"]): c for c in moba_rows if c.get("card_id") is not None}
     love_cards = (love_data or {}).get("cards", {})
-
     items = []
     for fav in raw_favs:
         col_type = fav["collection_type"]
@@ -6179,80 +5087,50 @@ async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_T
             items.append(("moba", cid, moba_by_id[cid]))
         elif col_type == "love" and str(cid) in love_cards and cid in PHOTO_DETAILS:
             items.append(("love", cid, love_cards[str(cid)]))
-
     if not items:
-        empty_text = (
-            "❤️ <b>Избранное пусто</b>\n"
-            "<blockquote>Нажимай 🤍 под любой картой, чтобы добавить её сюда.</blockquote>"
-        )
-        back_kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards")]
-        ])
+        empty_text = ( "❤️ <b>Избранное пусто</b>\n"
+            "<blockquote>Нажимай 🤍 под любой картой, чтобы добавить её сюда.</blockquote>" )
+        back_kb = InlineKeyboardMarkup([ [InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards")] ])
         if query.message.photo:
             try:
                 await query.message.delete()
             except Exception:
                 pass
-            msg = await context.bot.send_message(
-                chat_id=chat_id,
-                text=empty_text,
-                reply_markup=back_kb,
-                parse_mode=ParseMode.HTML,
-            )
+            msg = await context.bot.send_message( chat_id=chat_id,  text=empty_text, reply_markup=back_kb,  parse_mode=ParseMode.HTML,)
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
         else:
-            await query.edit_message_text(
-                text=empty_text,
-                reply_markup=back_kb,
-                parse_mode=ParseMode.HTML,
-            )
+            await query.edit_message_text( text=empty_text,reply_markup=back_kb,  parse_mode=ParseMode.HTML, )
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, query.message.message_id)] = user_id
         return
-
     index = max(0, min(index, len(items) - 1))
     col_type, card_id, payload = items[index]
-
     if col_type == "moba":
         card = payload
         photo_path = (
-            card.get("image_path")
-            or CARDS.get(card_id, {}).get("path")
-            or PHOTO_DETAILS.get(card_id, {}).get("path")
-        )
+                card.get("image_path")
+                or CARDS.get(card_id, {}).get("path")
+                or PHOTO_DETAILS.get(card_id, {}).get("path") )
         caption = _moba_card_caption(card, index, len(items))
     else:
         photo_path = PHOTO_DETAILS[card_id]["path"]
         raw_caption = html.escape(PHOTO_DETAILS[card_id]["caption"])
-        caption = (
-            f"❤️‍🔥 <b>Love is...</b>\n"
+        caption = (f"❤️‍🔥 <b>Love is...</b>\n"
             f"{raw_caption}\n"
             f"<blockquote>Таких карт у вас — {payload}\n"
-            f"Карта {index + 1} из {len(items)}</blockquote>"
-        )
-
+            f"Карта {index + 1} из {len(items)}</blockquote>" )
     nav = []
     if index > 0:
         nav.append(InlineKeyboardButton("<", callback_data=f"cards_favorites_{index - 1}"))
     nav.append(InlineKeyboardButton("❤️", callback_data=f"fav_t:{col_type}:{card_id}"))
     if index < len(items) - 1:
         nav.append(InlineKeyboardButton(">", callback_data=f"cards_favorites_{index + 1}"))
-
-    keyboard = InlineKeyboardMarkup([
-        nav,
-        [
-            InlineKeyboardButton(f"{index + 1}/{len(items)}", callback_data="moba_ignore"),
-            InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards"),
-        ],
-    ])
-
+    keyboard = InlineKeyboardMarkup([nav, [ InlineKeyboardButton(f"{index + 1}/{len(items)}", callback_data="moba_ignore"),
+            InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards"),],])
     msg = None
     try:
         if query.message.photo:
             with open(photo_path, "rb") as ph:
-                await query.edit_message_media(
-                    InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
-                    reply_markup=keyboard,
-                )
+                await query.edit_message_media( InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML), reply_markup=keyboard,)
             msg = query.message
         else:
             try:
@@ -6260,89 +5138,49 @@ async def handle_cards_favorites(update: Update, context: ContextTypes.DEFAULT_T
             except Exception:
                 pass
             with open(photo_path, "rb") as ph:
-                msg = await context.bot.send_photo(
-                    chat_id=chat_id,
-                    photo=ph,
-                    caption=caption,
-                    reply_markup=keyboard,
-                    parse_mode=ParseMode.HTML,
-                )
+                msg = await context.bot.send_photo( chat_id=chat_id, photo=ph,  caption=caption,   reply_markup=keyboard, parse_mode=ParseMode.HTML, )
     except FileNotFoundError:
         logger.error(f"Photo not found for favorite card: {photo_path}")
-        msg = await context.bot.send_message(
-            chat_id=chat_id,
-            text=caption + "\n\n(Фото не найдено)",
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
-        )
+        msg = await context.bot.send_message( chat_id=chat_id, text=caption + "\n\n(Фото не найдено)", reply_markup=keyboard, parse_mode=ParseMode.HTML, )
     except BadRequest as e:
         logger.warning(f"BadRequest in handle_cards_favorites: {e}", exc_info=True)
         with open(photo_path, "rb") as ph:
-            msg = await context.bot.send_photo(
-                chat_id=chat_id,
-                photo=ph,
-                caption=caption,
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML,
-            )
-
+            msg = await context.bot.send_photo(  chat_id=chat_id,     photo=ph,  caption=caption,  reply_markup=keyboard, parse_mode=ParseMode.HTML, )
     if msg:
         NOTEBOOK_MENU_OWNERSHIP[(chat_id, msg.message_id)] = user_id
+
+
 @check_menu_owner
 async def handle_cards_col_moba(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Открывает меню карт Mobile Legends из списка коллекций с Rich-кнопками."""
     query = update.callback_query
     if not query or not query.message:
         return
-
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
     message_id = query.message.message_id
-
     await query.answer()
     if is_recent_callback(user_id, query.data or "cards_col_moba"):
         return
-
     user_cards = await asyncio.to_thread(get_user_inventory, user_id)
     total_cards_count = len(user_cards)
-
     if total_cards_count == 0:
-        msg_text = (
-            "🃏 <b>У тебя нет карт Mobile Legends</b>\n"
-            "<blockquote>Получи карту командой «моба»</blockquote>"
-        )
-        keyboard_rows = [
-            [InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards")]
-        ]
+        msg_text = ("🃏 <b>У тебя нет карт Mobile Legends</b>\n"
+            "<blockquote>Получи карту командой «моба»</blockquote>")
+        keyboard_rows = [[InlineKeyboardButton("< К коллекциям", callback_data="moba_my_cards")]]
     else:
-        msg_text = (
-            f"⚔️ <b>Mobile Legends</b>\n"
-            f"<blockquote>Всего {total_cards_count}/269 карт</blockquote>"
-        )
-        keyboard_rows = [
-            [InlineKeyboardButton("❤️‍🔥 Коллекции", callback_data="moba_show_collections")],
+        msg_text = (f"⚔️ <b>Mobile Legends</b>\n"
+            f"<blockquote>Всего {total_cards_count}/269 карт</blockquote>")
+        keyboard_rows = [ [InlineKeyboardButton("❤️‍🔥 Коллекции", callback_data="moba_show_collections")],
             [InlineKeyboardButton("🪬 LIMITED", callback_data="moba_show_cards_rarity_LIMITED_0")],
             [InlineKeyboardButton("🃏 Все карты", callback_data="moba_show_cards_all_0")],
-            [InlineKeyboardButton("< Назад", callback_data="moba_my_cards")],
-        ]
-
+            [InlineKeyboardButton("< Назад", callback_data="moba_my_cards")],]
     rich_html = f"{msg_text}{inline_rows_to_rich_html(keyboard_rows)}"
-
-    result = await edit_rich_message(
-        bot_token=context.bot.token,
-        chat_id=chat_id,
-        message_id=message_id,
-        html_content=rich_html,
-    )
-
+    result = await edit_rich_message( bot_token=context.bot.token,   chat_id=chat_id, message_id=message_id, html_content=rich_html, )
     if result is not None:
         NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
     else:
-        logger.warning(
-            "handle_cards_col_moba: не удалось обновить Rich Message для чата %s сообщения %s",
-            chat_id,
-            message_id,
-        )
+        logger.warning( "handle_cards_col_moba: не удалось обновить Rich Message для чата %s сообщения %s", chat_id, message_id,)
+
 
 def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
     name = card_row.get('card_name') or CARDS.get(card_row.get('card_id'), {}).get('name', 'Карта')
@@ -6358,6 +5196,7 @@ def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
                f"<blockquote>Карта из твоей коллекции! Помнишь как выбил ее?</blockquote>")
     return caption
 
+
 async def moba_get_sorted_user_cards_list(user_id: int) -> List[dict]:
     rows = get_user_inventory(user_id)  # возвращает list[dict] из БД
     try:
@@ -6365,6 +5204,7 @@ async def moba_get_sorted_user_cards_list(user_id: int) -> List[dict]:
     except Exception:
         sorted_rows = rows[:]
     return sorted_rows
+
 
 @check_menu_owner
 async def moba_show_cards_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6383,301 +5223,150 @@ async def moba_show_cards_all(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not cards:
         try:
             await query.edit_message_text(
-                "У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'."
-            )
+                "У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'."  )
         except BadRequest:
             await query.bot.send_message(
                 chat_id=user_id,
-                text="У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'.",
-            )
+                text="У вас пока нет карт, полученных командой 'моба'. Попробуйте написать 'моба'.", )
         return
-
     if index < 0:
         index = 0
     if index >= len(cards):
         index = len(cards) - 1
-
     card = cards[index]
     card_id = int(card.get("card_id"))
     photo_path = (
-        card.get("image_path")
-        or CARDS.get(card_id, {}).get("path")
-        or PHOTO_DETAILS.get(card_id, {}).get("path")
-    )
+            card.get("image_path")
+            or CARDS.get(card_id, {}).get("path")
+            or PHOTO_DETAILS.get(card_id, {}).get("path"))
     caption = _moba_card_caption(card, index, len(cards))
-
     is_fav = await asyncio.to_thread(is_card_favorite, user_id, "moba", card_id)
     heart_icon = "❤️" if is_fav else "🤍"
-
     nav = []
     if index > 0:
         nav.append(InlineKeyboardButton("<", callback_data=f"moba_show_cards_all_{index - 1}"))
     nav.append(InlineKeyboardButton(heart_icon, callback_data=f"fav_t:moba:{card_id}"))
     if index < len(cards) - 1:
         nav.append(InlineKeyboardButton(">", callback_data=f"moba_show_cards_all_{index + 1}"))
-
-    keyboard = [
-        nav,
-        [
-            InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"),
-            InlineKeyboardButton("< В коллекцию", callback_data="moba_show_collections"),
-        ],
-    ]
-
+    keyboard = [  nav, [  InlineKeyboardButton(f"{index + 1}/{len(cards)}", callback_data="moba_ignore"),
+            InlineKeyboardButton("< В коллекцию", callback_data="moba_show_collections"),  ], ]
     msg = None
     try:
         if query.message.photo:
             with open(photo_path, "rb") as ph:
-                await query.edit_message_media(
-                    InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
-                    reply_markup=InlineKeyboardMarkup(keyboard),
-                )
+                await query.edit_message_media(  InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),  reply_markup=InlineKeyboardMarkup(keyboard), )
             msg = query.message
         else:
             await query.message.delete()
             with open(photo_path, "rb") as ph:
-                msg = await context.bot.send_photo(
-                    chat_id=query.message.chat_id,
-                    photo=ph,
-                    caption=caption,
-                    reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML,
-                )
+                msg = await context.bot.send_photo( chat_id=query.message.chat_id, photo=ph,  caption=caption, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML, )
     except FileNotFoundError:
         logger.error(f"Photo not found for moba card: {photo_path}")
         try:
-            await query.edit_message_text(
-                caption + "\n\n(Фото не найдено)",
-                reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode=ParseMode.HTML,
-            )
+            await query.edit_message_text(  caption + "\n\n(Фото не найдено)",   reply_markup=InlineKeyboardMarkup(keyboard),parse_mode=ParseMode.HTML, )
         except Exception:
-            msg = await query.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=caption + "\n\n(Фото не найдено)",
-                reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode=ParseMode.HTML,
-            )
+            msg = await query.bot.send_message(  chat_id=query.message.chat_id,   text=caption + "\n\n(Фото не найдено)", reply_markup=InlineKeyboardMarkup(keyboard),    parse_mode=ParseMode.HTML, )
     except BadRequest as e:
         logger.warning(f"BadRequest in moba_show_cards_all: {e}", exc_info=True)
         try:
             with open(photo_path, "rb") as ph:
-                msg = await context.bot.send_photo(
-                    chat_id=query.message.chat_id,
-                    photo=ph,
-                    caption=caption,
-                    reply_markup=InlineKeyboardMarkup(keyboard),
-                    parse_mode=ParseMode.HTML,
-                )
+                msg = await context.bot.send_photo(   chat_id=query.message.chat_id,  photo=ph,   caption=caption,  reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML, )
         except Exception as e2:
             logger.error(f"Failed to fallback send photo in moba_show_cards_all: {e2}", exc_info=True)
             await context.bot.send_message(chat_id=query.message.chat_id, text=caption, parse_mode=ParseMode.HTML)
-
     if msg:
         NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
+
 
 async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query or not query.message:
         return
-
     await query.answer()
-
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     message_id = query.message.message_id
-
     if query.data == "ignore_me":
         return
-
     cb_base = (query.data or "moba_my_cards").rsplit("_", 1)[0]
     if is_recent_callback(user_id, cb_base):
         return
-
     current_page = 0
-
     if query.data and query.data.startswith("moba_collections_page_"):
         try:
             current_page = int(query.data.split("_")[-1])
         except ValueError:
             current_page = 0
-
     rows = await asyncio.to_thread(get_user_inventory, user_id)
-
     if not rows:
-        text = (
-            "<b>🃏 У тебя нет карт</b>"
-            "<blockquote>Получи карту командой «моба»</blockquote>"
-        )
-        keyboard = [
-            [
-                InlineKeyboardButton(
-                    "< Назад к картам",
-                    callback_data="moba_my_cards",
-                )
-            ]
-        ]
-
+        text = ("<b>🃏 У тебя нет карт</b>"
+            "<blockquote>Получи карту командой «моба»</blockquote>"  )
+        keyboard = [ [InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards", ) ]]
         rich_html = text + inline_rows_to_rich_html(keyboard)
-
         result = await edit_rich_message(
             bot_token=context.bot.token,
             chat_id=chat_id,
             message_id=message_id,
-            html_content=rich_html,
-        )
-
+            html_content=rich_html, )
         if result is not None:
             NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
-
         return
 
-    excluded_names = {
-        "",
-        " ",
-        "z",
-        "common",
-        "обычная",
-        "none",
-        "common card",
-        "regular card",
-    }
-
+    excluded_names = {"",  " ", "z", "common", "обычная","none",  "common card","regular card", }
     collections_data = {}
-
     for r in rows:
         col = r.get("collection")
         if not col:
             continue
-
         col_stripped = col.strip()
         col_lower = col_stripped.lower()
-
-        # Игнорируем технические заглушки.
         if not col_stripped or col_lower in excluded_names:
             continue
-
-        total_in_col = sum(
-            1
-            for cid, cdata in CARDS.items()
-            if (cdata.get("collection") or "").strip() == col_stripped
-        )
-
-        # Если такой коллекции нет в каталоге, пропускаем её.
+        total_in_col = sum(1 for cid, cdata in CARDS.items()
+            if (cdata.get("collection") or "").strip() == col_stripped)
         if total_in_col == 0:
             continue
-
         collections_data.setdefault(col_stripped, set()).add(r.get("card_id"))
-
     sorted_collection_names = sorted(collections_data.keys())
-
     if not sorted_collection_names:
-        text = (
-            "<b>❤️‍🔥 Ваши коллекции</b>"
+        text = ( "<b>❤️‍🔥 Ваши коллекции</b>"
             "<blockquote>"
             "У вас пока нет карт, принадлежащих к тематическим коллекциям.\n\n"
             "Все имеющиеся у вас обычные карты можно посмотреть "
             "в разделе <b>«Все карты»</b>!"
-            "</blockquote>"
-        )
-        keyboard = [
-            [
-                InlineKeyboardButton(
-                    "< Назад к картам",
-                    callback_data="moba_my_cards",
-                )
-            ]
-        ]
+            "</blockquote>")
+        keyboard = [  [InlineKeyboardButton( "< Назад к картам",  callback_data="moba_my_cards",  )  ] ]
     else:
         total_collections = len(sorted_collection_names)
-        total_pages = (
-            total_collections + COLLECTIONS_PER_PAGE - 1
-        ) // COLLECTIONS_PER_PAGE
-
-        # Не выходим за границы списка страниц.
+        total_pages = ( total_collections + COLLECTIONS_PER_PAGE - 1) // COLLECTIONS_PER_PAGE
         current_page = max(0, min(current_page, total_pages - 1))
-
         start_index = current_page * COLLECTIONS_PER_PAGE
-        end_index = min(
-            start_index + COLLECTIONS_PER_PAGE,
-            total_collections,
-        )
+        end_index = min( start_index + COLLECTIONS_PER_PAGE, total_collections,)
         collections_on_page = sorted_collection_names[start_index:end_index]
-
         keyboard = []
-
         for col_name in collections_on_page:
             ids = collections_data[col_name]
-            total_in_col = sum(
-                1
-                for cid, cdata in CARDS.items()
-                if (cdata.get("collection") or "").strip() == col_name
-            )
+            total_in_col = sum( 1 for cid, cdata in CARDS.items() if (cdata.get("collection") or "").strip() == col_name)
             owned_unique = len(ids)
             btn_text = f"{col_name} ({owned_unique}/{total_in_col})"
             short_token = COLLECTION_SHORT_MAP.get(col_name, col_name)
             callback_data_for_button = f"moba_view_col_{short_token}_0"
-
-            keyboard.append([
-                InlineKeyboardButton(
-                    btn_text,
-                    callback_data=callback_data_for_button,
-                )
-            ])
-
+            keyboard.append([  InlineKeyboardButton(  btn_text, callback_data=callback_data_for_button, )])
         pagination_buttons = []
-
         if current_page > 0:
-            pagination_buttons.append(
-                InlineKeyboardButton(
-                    "< Назад",
-                    callback_data=f"moba_collections_page_{current_page - 1}",
-                )
-            )
-
+            pagination_buttons.append( InlineKeyboardButton("< Назад",  callback_data=f"moba_collections_page_{current_page - 1}", ) )
         if total_pages > 1:
-            pagination_buttons.append(
-                InlineKeyboardButton(
-                    f"{current_page + 1}/{total_pages}",
-                    callback_data="ignore_me",
-                )
-            )
-
+            pagination_buttons.append(  InlineKeyboardButton(  f"{current_page + 1}/{total_pages}",  callback_data="ignore_me",  )  )
         if current_page < total_pages - 1:
-            pagination_buttons.append(
-                InlineKeyboardButton(
-                    "Вперед >",
-                    callback_data=f"moba_collections_page_{current_page + 1}",
-                )
-            )
-
+            pagination_buttons.append( InlineKeyboardButton(  "Вперед >", callback_data=f"moba_collections_page_{current_page + 1}", ) )
         if pagination_buttons:
             keyboard.append(pagination_buttons)
-
-        keyboard.append([
-            InlineKeyboardButton(
-                "< Назад к картам",
-                callback_data="moba_my_cards",
-            )
-        ])
-
-        text = (
-            "❤️‍🔥 <b>Ваши коллекции</b>"
-            "<blockquote>Выберите коллекцию для просмотра</blockquote>"
-        )
-
+        keyboard.append([ InlineKeyboardButton(  "< Назад к картам", callback_data="moba_my_cards", ) ])
+        text = (    "❤️‍🔥 <b>Ваши коллекции</b>"   "<blockquote>Выберите коллекцию для просмотра</blockquote>" )
         if total_pages > 1:
             text += f"<i>Страница {current_page + 1} из {total_pages}</i>"
-
     rich_html = text + inline_rows_to_rich_html(keyboard)
-
-    result = await edit_rich_message(
-        bot_token=context.bot.token,
-        chat_id=chat_id,
-        message_id=message_id,
-        html_content=rich_html,
-    )
-
+    result = await edit_rich_message( bot_token=context.bot.token,  chat_id=chat_id,  message_id=message_id,  html_content=rich_html, )
     if result is not None:
         NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
 
@@ -6718,15 +5407,11 @@ async def top_category_callback(update: Update, context: ContextTypes.DEFAULT_TY
     keyboard_buttons = []
     if query.data == "top_category_cards":
         text = "🏆 <b>Рейтинг коллекционеров</b>"
-        keyboard_buttons = [
-            [InlineKeyboardButton("✨ По очкам", callback_data="top_points"),
-             InlineKeyboardButton("🃏 По количеству карт", callback_data="top_cards")],
+        keyboard_buttons = [ [InlineKeyboardButton("✨ По очкам", callback_data="top_points"), InlineKeyboardButton("🃏 По количеству карт", callback_data="top_cards")],
             [InlineKeyboardButton("< Назад", callback_data="top_main")]]
     elif query.data == "top_category_game":
         text = "🏆 <b>Рейтинг игроков (Ранг)</b>"
-        keyboard_buttons = [
-            [InlineKeyboardButton("🌟 Топ сезона", callback_data="top_stars_season"),
-             InlineKeyboardButton("🌍 За все время", callback_data="top_stars_all")],
+        keyboard_buttons = [[InlineKeyboardButton("🌟 Топ сезона", callback_data="top_stars_season"), InlineKeyboardButton("🌍 За все время", callback_data="top_stars_all")],
             [InlineKeyboardButton("< Назад", callback_data="top_main")]]
     if not text:
         return
@@ -6738,8 +5423,7 @@ async def top_category_callback(update: Update, context: ContextTypes.DEFAULT_TY
             return
         logger.warning(f"Failed to edit top_category_callback: {e}. Sending new message.")
         try:
-            await context.bot.send_message(chat_id=query.from_user.id, text=text, reply_markup=reply_markup,
-                                           parse_mode=ParseMode.HTML)
+            await context.bot.send_message(chat_id=query.from_user.id, text=text, reply_markup=reply_markup,parse_mode=ParseMode.HTML)
         except Exception as send_e:
             logger.error(f"Critical error in top_category_callback: {send_e}")
 
@@ -6758,8 +5442,7 @@ async def moba_show_cards_by_rarity(update: Update, context: ContextTypes.DEFAUL
     rows = await asyncio.to_thread(get_user_inventory, user_id)
     filtered = [r for r in rows if (r.get('rarity') or "").upper() == rarity.upper()]
     if not filtered:
-        text = (
-            f"🪬 <b>Карты редкости {rarity}</b>\n\n"
+        text = (f"🪬 <b>Карты редкости {rarity}</b>\n\n"
             f"<blockquote>У вас пока нет ни одной карты этой редкости.\n\n"
             f"Вы можете выбить их с помощью команды «<code>моба</code>» или "
             f"приобрести соответствующий набор в магазине «<code>/shop</code>»!</blockquote>")
@@ -6771,33 +5454,25 @@ async def moba_show_cards_by_rarity(update: Update, context: ContextTypes.DEFAUL
                 await query.message.delete()
             except Exception:
                 pass
-            await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=text,
-                reply_markup=InlineKeyboardMarkup(keyboard),
-                parse_mode=ParseMode.HTML)
+            await context.bot.send_message(  chat_id=query.message.chat_id,  text=text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
         return
     await _moba_send_filtered_card(query, context, filtered, index, back_cb="moba_my_cards")
-
 
 
 def access_required(func):
     @wraps(func)
     async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
         return await func(update, context, *args, **kwargs)
-
     return wrapper
 
-#7.красиво форматирует время
+
 async def format_duration(start_date_obj: datetime) -> str:
     try:
         now = datetime.now(timezone.utc)
         duration = now - start_date_obj
-
         days = duration.days
         hours = duration.seconds // 3600
         minutes = (duration.seconds % 3600) // 60
-
         parts = []
         if days > 0:
             parts.append(f"{days} дн")
@@ -6805,14 +5480,12 @@ async def format_duration(start_date_obj: datetime) -> str:
             parts.append(f"{hours} ч")
         if minutes > 0:
             parts.append(f"{minutes} мин")
-
         if not parts:
             return "меньше минуты"
         return ", ".join(parts)
     except Exception as e:
         logger.error(f"Ошибка форматирования длительности для {start_date_obj}: {e}")
         return "неизвестно"
-
 
 def get_db_connection():
     max_attempts = 6
@@ -6823,11 +5496,7 @@ def get_db_connection():
             err_text = str(e).lower()
             is_waking_up = "starting up" in err_text or "connection refused" in err_text
             if is_waking_up and attempt < max_attempts:
-                logger.warning(
-                    "БД просыпается/перезапускается (попытка %s/%s), жду 1 сек...",
-                    attempt,
-                    max_attempts,
-                )
+                logger.warning( "БД просыпается/перезапускается (попытка %s/%s), жду 1 сек...", attempt,  max_attempts,  )
                 time.sleep(1)
                 continue
             logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
@@ -6835,70 +5504,37 @@ def get_db_connection():
         except Error as e:
             logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
             raise
+
+
 def swap_my_bot_user_id():
-    """Разовая миграция: назначает Создателю bot_user_id = 1 (с рокировкой, если занят)."""
     target_admin_tg_id = 2123680656
     desired_id = 1
     my_fallback_old_id = 30
-
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            # 1. Узнаем текущий bot_user_id админа
-            cur.execute(
-                "SELECT bot_user_id FROM moba_users WHERE user_id = %s;",
-                (target_admin_tg_id,)
-            )
+            cur.execute( "SELECT bot_user_id FROM moba_users WHERE user_id = %s;",(target_admin_tg_id,) )
             row = cur.fetchone()
             if not row:
                 logger.warning("swap_my_bot_user_id: Профиль создателя не найден в moba_users.")
                 return
-
             current_admin_bot_id = row[0]
             if current_admin_bot_id == desired_id:
                 logger.info("swap_my_bot_user_id: У создателя уже установлен bot_user_id = 1.")
                 return
-
-            # Если у админа в базе было пусто или другое число, берем его или fallback 30
             old_id_to_give = current_admin_bot_id if current_admin_bot_id is not None else my_fallback_old_id
-
-            # 2. Проверяем, кто сейчас занимает bot_user_id = 1
-            cur.execute(
-                "SELECT user_id FROM moba_users WHERE bot_user_id = %s;",
-                (desired_id,)
-            )
+            cur.execute("SELECT user_id FROM moba_users WHERE bot_user_id = %s;", (desired_id,) )
             occupant = cur.fetchone()
-
             if occupant:
                 occupant_tg_id = occupant[0]
                 if occupant_tg_id != target_admin_tg_id:
-                    logger.info(
-                        "swap_my_bot_user_id: ID 1 занят пользователем %s. Выполняем обмен на %s.",
-                        occupant_tg_id, old_id_to_give
-                    )
-                    # Временный сдвиг во избежание UNIQUE конфликта
-                    cur.execute(
-                        "UPDATE moba_users SET bot_user_id = -999 WHERE user_id = %s;",
-                        (occupant_tg_id,)
-                    )
-                    # Ставим админу 1
-                    cur.execute(
-                        "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;",
-                        (desired_id, target_admin_tg_id)
-                    )
-                    # Отдаем освобожденный ID предыдущему владельцу
-                    cur.execute(
-                        "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;",
-                        (old_id_to_give, occupant_tg_id)
-                    )
+                    logger.info( "swap_my_bot_user_id: ID 1 занят пользователем %s. Выполняем обмен на %s.",  occupant_tg_id, old_id_to_give  )
+                    cur.execute( "UPDATE moba_users SET bot_user_id = -999 WHERE user_id = %s;",   (occupant_tg_id,) )
+                    cur.execute( "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;", (desired_id, target_admin_tg_id)  )
+                    cur.execute(  "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;", (old_id_to_give, occupant_tg_id))
             else:
-                # Номер 1 свободен — просто забираем его
                 logger.info("swap_my_bot_user_id: ID 1 свободен. Назначаем создателю.")
-                cur.execute(
-                    "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;",
-                    (desired_id, target_admin_tg_id)
-                )
-
+                cur.execute( "UPDATE moba_users SET bot_user_id = %s WHERE user_id = %s;", (desired_id, target_admin_tg_id) )
         conn.commit()
         logger.info("swap_my_bot_user_id: Успешно применен bot_user_id = 1 для создателя.")
     except Exception as e:
@@ -6907,17 +5543,13 @@ def swap_my_bot_user_id():
     finally:
         conn.close()
 
+
 def init_db():
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-
-        # 1. Создаем базовые таблицы пользователей
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS moba_users (
-                
+        cursor.execute("""CREATE TABLE IF NOT EXISTS moba_users (
                 nickname TEXT DEFAULT 'моблер',
                 game_id TEXT,
                 points INTEGER DEFAULT 0,
@@ -6929,7 +5561,7 @@ def init_db():
                 vseregnyt INTEGER DEFAULT 0,
                 reg_total INTEGER DEFAULT 0,
                 reg_success INTEGER DEFAULT 0,
-                
+
                 season_reg_success INTEGER DEFAULT 0,
                 premium_until TIMESTAMP WITH TIME ZONE,
                 last_mobba_time DOUBLE PRECISION DEFAULT 0,
@@ -6942,49 +5574,33 @@ def init_db():
                 bought_protection_week INTEGER DEFAULT 0,
                 last_daily_reset TIMESTAMP WITH TIME ZONE,
                 user_id BIGINT PRIMARY KEY,
-                last_weekly_reset TIMESTAMP WITH TIME ZONE
-            );
-        """)
+                last_weekly_reset TIMESTAMP WITH TIME ZONE  );""")
         cursor.execute("""ALTER TABLE moba_users   ADD COLUMN IF NOT EXISTS server TEXT;  """)
         cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS vseregnyt INTEGER DEFAULT 0;")
         cursor.execute("ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_success INTEGER DEFAULT 0;")
-
-        
-        cursor.execute("""
-        ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS vseregnyt INTEGER DEFAULT 0;
+        cursor.execute("""  ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS vseregnyt INTEGER DEFAULT 0;
         ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS season_reg_success INTEGER DEFAULT 0;
-        
             CREATE TABLE IF NOT EXISTS moba_season_history (
                 id SERIAL PRIMARY KEY,
                 user_id BIGINT,
                 season_id TEXT,
                 total_games INTEGER,
                 wins INTEGER,
-                final_rank TEXT
-            );
-        """)
-
-
-        # Добавляем поля для отслеживания римских сезонов
+                final_rank TEXT   );  """)
         cursor.execute("""
             INSERT INTO system_settings (key, value) 
             VALUES ('roman_season_counter', '0')
-            ON CONFLICT (key) DO NOTHING;
-        """)
+            ON CONFLICT (key) DO NOTHING;""")
         cursor.execute("""
             INSERT INTO system_settings (key, value) 
             VALUES ('current_active_display_season_id', '1/2 SEASON')
-            ON CONFLICT (key) DO NOTHING;
-        """)
+            ON CONFLICT (key) DO NOTHING; """)
         cursor.execute("""
             INSERT INTO system_settings (key, value) 
             VALUES ('last_monthly_trigger_season', '')
-            ON CONFLICT (key) DO NOTHING;
-        """)
-
+            ON CONFLICT (key) DO NOTHING; """)
         conn.commit()
         logger.info("База данных успешно проинициализирована без дубликатов.")
-
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS moba_season_history (
                 id SERIAL PRIMARY KEY,
@@ -6992,10 +5608,7 @@ def init_db():
                 season_id TEXT,
                 total_games INTEGER,
                 wins INTEGER,
-                final_rank TEXT
-            );
-        """)
-
+                final_rank TEXT  );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS moba_inventory (
                 id SERIAL PRIMARY KEY,
@@ -7006,10 +5619,7 @@ def init_db():
                 rarity TEXT,
                 bo INTEGER,
                 points INTEGER,
-                diamonds INTEGER
-            );
-        """)
-
+                diamonds INTEGER );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS user_favorite_cards (
                 id SERIAL PRIMARY KEY,
@@ -7017,36 +5627,22 @@ def init_db():
                 collection_type TEXT NOT NULL,
                 card_id INTEGER NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                UNIQUE (user_id, collection_type, card_id)
-            );
-        """)
-
-
-        
+                UNIQUE (user_id, collection_type, card_id) );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS system_settings (
                 key TEXT PRIMARY KEY,
-                value TEXT
-            );
-        """)
-
+                value TEXT  );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS global_banned_users (
                 user_id BIGINT PRIMARY KEY,
                 reason TEXT,
-                banned_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-            );
-        """)
-
+                banned_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()  ); """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS moba_chat_activity (
                 chat_id BIGINT,
                 user_id BIGINT,
                 last_activity TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (chat_id, user_id)
-            );
-        """)
-
+                PRIMARY KEY (chat_id, user_id) );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS star_payments (
                 charge_id TEXT PRIMARY KEY,
@@ -7056,20 +5652,12 @@ def init_db():
                 currency TEXT NOT NULL,
                 refunded BOOLEAN NOT NULL DEFAULT FALSE,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                refunded_at TIMESTAMPTZ
-            )
-        """)
-
-
-        
+                refunded_at TIMESTAMPTZ   )  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS pref_permissions (
                 chat_id BIGINT NOT NULL,
                 user_id BIGINT NOT NULL,
-                PRIMARY KEY (chat_id, user_id)
-            );
-        """)
-
+                PRIMARY KEY (chat_id, user_id)  );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS moba_inventory (
                 id SERIAL PRIMARY KEY,
@@ -7081,11 +5669,8 @@ def init_db():
                 bo INTEGER,
                 points INTEGER,
                 diamonds INTEGER,
-                obtained_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-            );
-        """)
+                obtained_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() ); """)
 
-        # 2. Таблицы для Евангелие
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS gospel_users (
                 user_id BIGINT PRIMARY KEY,
@@ -7096,35 +5681,25 @@ def init_db():
                 cursed_until TIMESTAMP WITH TIME ZONE NULL,
                 gospel_found BOOLEAN NOT NULL DEFAULT FALSE,
                 first_name_cached TEXT,
-                username_cached TEXT
-            );
-        """)
+                username_cached TEXT );  """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_gospel_users_piety ON gospel_users (total_piety_score DESC);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_gospel_users_prayers ON gospel_users (prayer_count DESC);")
-
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS gospel_chat_activity (
                 user_id BIGINT NOT NULL,
                 chat_id BIGINT NOT NULL,
                 prayer_count INTEGER DEFAULT 0,
                 total_piety_score REAL DEFAULT 0,
-                PRIMARY KEY (user_id, chat_id)
-            );
-        """)
+                PRIMARY KEY (user_id, chat_id)  );""")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_gospel_chat_activity_chat_id ON gospel_chat_activity (chat_id);")
-
-        # 3. Дополнительные таблицы (Браки, Лависки, Муты)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS laviska_users (
                 user_id BIGINT PRIMARY KEY,
                 username TEXT,
                 data JSONB NOT NULL DEFAULT '{}'::jsonb,
                 created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-                updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-            );
-        """)
+                updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() );  """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_laviska_users_username ON laviska_users (username);")
-
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS marriage_users (
                 user_id BIGINT PRIMARY KEY,
@@ -7132,11 +5707,8 @@ def init_db():
                 first_name TEXT,
                 last_name TEXT,
                 updated_at TIMESTAMP WITH TIME ZONE,
-                last_message_in_group_at TIMESTAMP WITH TIME ZONE NULL
-            );
-        """)
+                last_message_in_group_at TIMESTAMP WITH TIME ZONE NULL  );   """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_marriage_users_username ON marriage_users (LOWER(username));")
-
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS marriages (
                 id SERIAL PRIMARY KEY,
@@ -7150,28 +5722,18 @@ def init_db():
                 prev_accepted_at TIMESTAMP WITH TIME ZONE NULL,
                 reunion_period_end_at TIMESTAMP WITH TIME ZONE NULL,
                 private_message_id BIGINT NULL,
-                UNIQUE(initiator_id, target_id)
-            );
-        """)
-
+                UNIQUE(initiator_id, target_id) );     """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS muted_users (
                 user_id BIGINT NOT NULL,
                 chat_id BIGINT NOT NULL,
                 mute_until TIMESTAMP WITH TIME ZONE,
-                PRIMARY KEY (user_id, chat_id)
-            );
-        """)
-
+                PRIMARY KEY (user_id, chat_id)   );  """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS banned_users (
                 user_id BIGINT NOT NULL,
                 chat_id BIGINT NOT NULL,
-                PRIMARY KEY (user_id, chat_id)
-            );
-        """)
-
-        # 4. Проверяем и добавляем новые колонки в moba_users, если их нет
+                PRIMARY KEY (user_id, chat_id)  );   """)
         cursor.execute("""
             ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS luck_active INTEGER DEFAULT 0;
             ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS protection_active INTEGER DEFAULT 0;
@@ -7181,28 +5743,16 @@ def init_db():
             ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS bought_booster_today INTEGER DEFAULT 0;
             ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS bought_luck_week INTEGER DEFAULT 0;
             ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS bought_protection_week INTEGER DEFAULT 0;
-            ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS pending_boosters INTEGER DEFAULT 0;
-        """)
-
-        # 5. Перенос старых данных (корректировка звезд)
-        cursor.execute("""
-            UPDATE moba_users 
+            ALTER TABLE moba_users ADD COLUMN IF NOT EXISTS pending_boosters INTEGER DEFAULT 0;   """)
+        cursor.execute("""UPDATE moba_users 
             SET stars_all_time = stars 
-            WHERE stars_all_time = 0 OR stars_all_time IS NULL;
-        """)
-
-        # 6. Триггер для обновления времени активности
+            WHERE stars_all_time = 0 OR stars_all_time IS NULL;   """)
         cursor.execute("""
             CREATE OR REPLACE FUNCTION update_last_activity_timestamp()
-            RETURNS TRIGGER AS $$
-            BEGIN
+            RETURNS TRIGGER AS $$ BEGIN
                NEW.last_activity = CURRENT_TIMESTAMP;
-               RETURN NEW;
-            END;
-            $$ LANGUAGE plpgsql;
-        """)
-
-
+               RETURN NEW;  END;
+            $$ LANGUAGE plpgsql; """)
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS moba_season_history (
@@ -7220,39 +5770,22 @@ def init_db():
                 season_cards_count INTEGER NOT NULL DEFAULT 0,
                 final_rank TEXT,
                 saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                UNIQUE (season_id, user_id)
-            );
-        """)
-
-
+                UNIQUE (season_id, user_id) ); """)
 
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_moba_season_history_user
-            ON moba_season_history (user_id, id DESC)
-        """)
+            ON moba_season_history (user_id, id DESC) """)
 
-
-
-
-        
-        cursor.execute("""
-            DO $$
-            BEGIN
+        cursor.execute(""" DO $$ BEGIN
                 IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'update_moba_chat_activity_timestamp') THEN
                     CREATE TRIGGER update_moba_chat_activity_timestamp
                     BEFORE UPDATE ON moba_chat_activity
                     FOR EACH ROW
-                    EXECUTE FUNCTION update_last_activity_timestamp();
-                END IF;
-            END
-            $$;
-        """)
+                    EXECUTE FUNCTION update_last_activity_timestamp();  END IF;  END  $$; """)
 
         conn.commit()
         swap_my_bot_user_id()
-
         logger.info("База данных успешно проинициализирована без дубликатов.")
-
     except Exception as e:
         logger.error(f"Ошибка при инициализации базы данных: {e}")
         if conn:
@@ -7264,18 +5797,16 @@ def init_db():
 
 
 def register_moba_chat_activity(user_id, chat_id):
-    if not chat_id or chat_id > 0:  # Не регистрируем в личке (chat_id > 0 для лички обычно)
+    if not chat_id or chat_id > 0:
         return
 
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
-            sql = """
-                INSERT INTO moba_chat_activity (chat_id, user_id, last_activity)
+            sql = """  INSERT INTO moba_chat_activity (chat_id, user_id, last_activity)
                 VALUES (%s, %s, CURRENT_TIMESTAMP)
                 ON CONFLICT (chat_id, user_id) DO UPDATE
-                SET last_activity = CURRENT_TIMESTAMP;
-            """
+                SET last_activity = CURRENT_TIMESTAMP; """
             cursor.execute(sql, (chat_id, user_id))
             conn.commit()
     finally:
@@ -7318,22 +5849,17 @@ def get_user_data(user_id, username) -> dict:
         if conn:
             conn.close()
 
-
 def update_piety_and_prayer_db_chat(user_id: int, chat_id: int, gained_piety: float):
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-
-        # Обновляем или вставляем запись для чата
         cursor.execute('''
             INSERT INTO gospel_chat_activity (user_id, chat_id, prayer_count, total_piety_score)
             VALUES (%s, %s, 1, %s)
             ON CONFLICT (user_id, chat_id) DO UPDATE SET
                 prayer_count = gospel_chat_activity.prayer_count + 1,
-                total_piety_score = gospel_chat_activity.total_piety_score + %s
-        ''', (user_id, chat_id, gained_piety, gained_piety))
-
+                total_piety_score = gospel_chat_activity.total_piety_score + %s  ''', (user_id, chat_id, gained_piety, gained_piety))
         conn.commit()
     except psycopg2.Error as e:
         logger.error(f"Ошибка при обновлении чат-активности для {user_id} в чате {chat_id}: {e}", exc_info=True)
@@ -7362,12 +5888,10 @@ def get_gospel_leaderboard_by_chat(chat_id: int, sort_by: str, limit: int = 50) 
                 SELECT 1
                 FROM gospel_chat_activity gca
                 WHERE gca.user_id = gu.user_id
-                  AND gca.chat_id = %s
-            )
+                  AND gca.chat_id = %s )
             AND gu.gospel_found = TRUE -- Только те, кто нашел Евангелие
             ORDER BY {order_clause}
-            LIMIT %s
-        """, (chat_id, limit))
+            LIMIT %s """, (chat_id, limit))
 
         return [dict(row) for row in cursor.fetchall()]
     except psycopg2.Error as e:
@@ -7383,12 +5907,10 @@ def get_gospel_leaderboard_global(sort_by: str, limit: int = 50) -> List[Dict]:
     try:
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=DictCursor)
-
         order_clause = "prayer_count DESC" if sort_by == 'prayers' else "total_piety_score DESC"
-
-        cursor.execute(f"""
-            SELECT
-                user_id,
+        cursor.execute(f""" 
+        SELECT
+        user_id,
                 prayer_count,
                 total_piety_score,
                 first_name_cached,
@@ -7398,7 +5920,6 @@ def get_gospel_leaderboard_global(sort_by: str, limit: int = 50) -> List[Dict]:
             ORDER BY {order_clause}
             LIMIT %s
         """, (limit,))
-
         return [dict(row) for row in cursor.fetchall()]
     except psycopg2.Error as e:
         logger.error(f"Ошибка при получении глобального лидерборда: {e}", exc_info=True)
@@ -7406,6 +5927,7 @@ def get_gospel_leaderboard_global(sort_by: str, limit: int = 50) -> List[Dict]:
     finally:
         if conn:
             conn.close()
+
 
 def is_card_favorite(user_id: int, collection_type: str, card_id: int) -> bool:
     conn = None
@@ -7417,8 +5939,7 @@ def is_card_favorite(user_id: int, collection_type: str, card_id: int) -> bool:
                 SELECT 1 FROM user_favorite_cards
                 WHERE user_id = %s AND collection_type = %s AND card_id = %s
                 """,
-                (user_id, collection_type, card_id),
-            )
+                (user_id, collection_type, card_id),  )
             return cur.fetchone() is not None
     finally:
         if conn:
@@ -7426,30 +5947,22 @@ def is_card_favorite(user_id: int, collection_type: str, card_id: int) -> bool:
 
 
 def toggle_favorite_card(user_id: int, collection_type: str, card_id: int) -> bool:
-    """Переключает избранное: возвращает True, если карта добавлена, False если удалена."""
     conn = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute(
-                """
+            cur.execute( """
                 DELETE FROM user_favorite_cards
-                WHERE user_id = %s AND collection_type = %s AND card_id = %s
-                """,
-                (user_id, collection_type, card_id),
-            )
+                WHERE user_id = %s AND collection_type = %s AND card_id = %s""",
+                (user_id, collection_type, card_id),   )
             if cur.rowcount > 0:
                 conn.commit()
                 return False
-
-            cur.execute(
-                """
+            cur.execute( """
                 INSERT INTO user_favorite_cards (user_id, collection_type, card_id)
                 VALUES (%s, %s, %s)
-                ON CONFLICT (user_id, collection_type, card_id) DO NOTHING
-                """,
-                (user_id, collection_type, card_id),
-            )
+                ON CONFLICT (user_id, collection_type, card_id) DO NOTHING   """,
+                (user_id, collection_type, card_id),  )
         conn.commit()
         return True
     except Exception:
@@ -7466,15 +5979,12 @@ def get_user_favorites(user_id: int) -> list[dict]:
     try:
         conn = get_db_connection()
         with conn.cursor(cursor_factory=DictCursor) as cur:
-            cur.execute(
-                """
+            cur.execute( """
                 SELECT collection_type, card_id
                 FROM user_favorite_cards
                 WHERE user_id = %s
-                ORDER BY created_at ASC, id ASC
-                """,
-                (user_id,),
-            )
+                ORDER BY created_at ASC, id ASC  """,
+                (user_id,),  )
             return [dict(r) for r in cur.fetchall()]
     finally:
         if conn:
@@ -7486,15 +5996,14 @@ def get_user_favorites_count(user_id: int) -> int:
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) FROM user_favorite_cards WHERE user_id = %s",
-                (user_id,),
-            )
+            cur.execute( "SELECT COUNT(*) FROM user_favorite_cards WHERE user_id = %s",
+                (user_id,), )
             row = cur.fetchone()
             return int(row[0]) if row else 0
     finally:
         if conn:
             conn.close()
+
 
 def update_piety_and_prayer_db(user_id: int, gained_piety: float, last_prayer_time: datetime):
     conn = None
@@ -7506,8 +6015,7 @@ def update_piety_and_prayer_db(user_id: int, gained_piety: float, last_prayer_ti
                 prayer_count = prayer_count + 1,
                 total_piety_score = total_piety_score + %s,
                 last_prayer_time = %s
-            WHERE user_id = %s
-        ''', (gained_piety, last_prayer_time, user_id))
+            WHERE user_id = %s ''', (gained_piety, last_prayer_time, user_id))
         conn.commit()
         if cursor.rowcount == 0:
             logger.warning(f"Попытка атомарного обновления молитвы для {user_id}, но пользователь не найден.")
@@ -7528,8 +6036,7 @@ def update_curse_db(user_id: int, cursed_until: datetime):
         cursor.execute('''
             UPDATE gospel_users SET
                 cursed_until = %s
-            WHERE user_id = %s
-        ''', (cursed_until, user_id))
+            WHERE user_id = %s ''', (cursed_until, user_id))
         conn.commit()
     except psycopg2.Error as e:
         logger.error(f"Ошибка при обновлении проклятия для {user_id}: {e}", exc_info=True)
@@ -7548,8 +6055,7 @@ def add_gospel_game_user(user_id: int, first_name: str, username: Optional[str] 
         cursor.execute('''
             INSERT INTO gospel_users (user_id, initialized, gospel_found, first_name_cached, username_cached)
             VALUES (%s, %s, %s, %s, %s)
-            ON CONFLICT (user_id) DO NOTHING
-        ''', (user_id, False, False, first_name, username))
+            ON CONFLICT (user_id) DO NOTHING  ''', (user_id, False, False, first_name, username))
         conn.commit()
     except psycopg2.Error as e:
         logger.error(f"Ошибка при добавлении пользователя {user_id} в gospel_game.db: {e}", exc_info=True)
@@ -7563,13 +6069,10 @@ def update_gospel_game_user_cached_data(user_id: int, first_name: str, username:
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('''
-            UPDATE gospel_users SET first_name_cached = %s, username_cached = %s WHERE user_id = %s
-        ''', (first_name, username, user_id))
+        cursor.execute(''' UPDATE gospel_users SET first_name_cached = %s, username_cached = %s WHERE user_id = %s ''', (first_name, username, user_id))
         conn.commit()
     except psycopg2.Error as e:
-        logger.error(f"Ошибка при обновлении кэшированных данных пользователя {user_id} в gospel_game.db: {e}",
-                     exc_info=True)
+        logger.error(f"Ошибка при обновлении кэшированных данных пользователя {user_id} в gospel_game.db: {e}",  exc_info=True)
     finally:
         if conn:
             conn.close()
@@ -7584,7 +6087,6 @@ def get_gospel_game_user_data(user_id: int) -> Optional[dict]:
         user_data = cursor.fetchone()
         if user_data:
             data = dict(user_data)
-            # Убедимся, что числовые поля всегда возвращаются как числа
             data['prayer_count'] = data.get('prayer_count') or 0
             data['total_piety_score'] = data.get('total_piety_score') or 0.0
             return data
@@ -7597,15 +6099,12 @@ def get_gospel_game_user_data(user_id: int) -> Optional[dict]:
             conn.close()
 
 
-def update_gospel_game_user_data(user_id: int, prayer_count: int, total_piety_score: float, last_prayer_time: datetime,
-                                 cursed_until: Optional[datetime], gospel_found: bool, first_name_cached: str,
-                                 username_cached: Optional[str]):
+def update_gospel_game_user_data(user_id: int, prayer_count: int, total_piety_score: float, last_prayer_time: datetime, cursed_until: Optional[datetime], gospel_found: bool, first_name_cached: str,username_cached: Optional[str]):
     conn = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute(
-            '''UPDATE gospel_users SET prayer_count = %s, total_piety_score = %s, last_prayer_time = %s, cursed_until = %s, gospel_found = %s, first_name_cached = %s, username_cached = %s WHERE user_id = %s''',
+        cursor.execute('''UPDATE gospel_users SET prayer_count = %s, total_piety_score = %s, last_prayer_time = %s, cursed_until = %s, gospel_found = %s, first_name_cached = %s, username_cached = %s WHERE user_id = %s''',
             (prayer_count, total_piety_score, last_prayer_time, cursed_until, gospel_found, first_name_cached,
              username_cached, user_id))
         conn.commit()
@@ -7632,15 +6131,8 @@ async def find_gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
     last_prayer_time_obj = user_data['last_prayer_time'] if user_data.get('last_prayer_time') else None
     cursed_until_obj = user_data['cursed_until'] if user_data.get('cursed_until') else None
-    await asyncio.to_thread(update_gospel_game_user_data, user_id,
-                            user_data['prayer_count'],
-                            user_data['total_piety_score'],
-                            last_prayer_time_obj,
-                            cursed_until_obj,
-                            True,  # Gospel found
-                            user.first_name, user.username)
-    await update.message.reply_text(
-        "Успех! ✨\nВаши реликвии у вас в руках!\n\nВам открылась возможность:\n⛩️ «мольба» — ходить на службу\n📜«Евангелие» — смотреть свои Евангелие\n📃 «Топ Евангелий» — и следить за вашими успехами!\nЖелаем удачи! 🍀")
+    await asyncio.to_thread(update_gospel_game_user_data, user_id,  user_data['prayer_count'],  user_data['total_piety_score'], last_prayer_time_obj,   cursed_until_obj, True,user.first_name, user.username)
+    await update.message.reply_text("Успех! ✨\nВаши реликвии у вас в руках!\n\nВам открылась возможность:\n⛩️ «мольба» — ходить на службу\n📜«Евангелие» — смотреть свои Евангелие\n📃 «Топ Евангелий» — и следить за вашими успехами!\nЖелаем удачи! 🍀")
 
 
 async def prayer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7650,8 +6142,7 @@ async def prayer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
     user_data = await asyncio.to_thread(get_gospel_game_user_data, user_id)
     if not user_data or not user_data['gospel_found']:
-        await update.message.reply_text(
-            "⛩️ Для того чтоб ходить на службу вам нужно найти важные реликвии — книги Евангелие \n\n"
+        await update.message.reply_text("⛩️ Для того чтоб ходить на службу вам нужно найти важные реликвии — книги Евангелие \n\n"
             "Возможно если вы взовете к помощи, вы обязательно ее получите \n\n"
             "📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫")
         return
@@ -7661,47 +6152,35 @@ async def prayer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         remaining_time = cursed_until - current_time
         hours = int(remaining_time.total_seconds() // 3600)
         minutes = int((remaining_time.total_seconds() % 3600) // 60)
-        await update.message.reply_text(
-            f'У вас бесноватость 👹\n<blockquote>📿 Вы не сможете молиться еще {hours} часа(ов), {minutes} минут(ы). </blockquote> ',
-            parse_mode=ParseMode.HTML)
+        await update.message.reply_text(f'У вас бесноватость 👹\n<blockquote>📿 Вы не сможете молиться еще {hours} часа(ов), {minutes} минут(ы). </blockquote> ', parse_mode=ParseMode.HTML)
         return
     is_friday = current_time.weekday() == 4
-# Ночной промежуток пересекает полночь.
     is_early_morning = current_time.hour >= 21 or current_time.hour < 1
     if (is_friday or is_early_morning) and random.random() < 0.08:
         cursed_until_new = current_time + timedelta(hours=8)
         await asyncio.to_thread(update_curse_db, user_id, cursed_until_new)
-        await update.message.reply_text(
-            "У вас бесноватость 👹. Похоже вашу мольбу услышал кое-кто….другой\n<blockquote>📿 Вы пока не можете молиться.</blockquote>",
-            parse_mode=ParseMode.HTML)
+        await update.message.reply_text("У вас бесноватость 👹. Похоже вашу мольбу услышал кое-кто….другой\n<blockquote>📿 Вы пока не можете молиться.</blockquote>",parse_mode=ParseMode.HTML)
         return
     last_prayer_time = user_data['last_prayer_time']
     if last_prayer_time and current_time < last_prayer_time + timedelta(hours=1):
         remaining_time = (last_prayer_time + timedelta(hours=1)) - current_time
         minutes = int(remaining_time.total_seconds() // 60)
         seconds = int(remaining_time.total_seconds() % 60)
-        await update.message.reply_text(
-            f'...Похоже никто не слышит вашей мольбы\n<blockquote>📿 Попробуйте прийти на службу через {minutes} минут(ы) и {seconds} секунд(ы).</blockquote>',
-            parse_mode=ParseMode.HTML)
+        await update.message.reply_text(f'...Похоже никто не слышит вашей мольбы\n<blockquote>📿 Попробуйте прийти на службу через {minutes} минут(ы) и {seconds} секунд(ы).</blockquote>',parse_mode=ParseMode.HTML)
         return
     gained_piety = round(random.uniform(1, 20) / 2, 1)
     await asyncio.to_thread(update_piety_and_prayer_db, user_id, gained_piety, current_time)
     if update.effective_chat.type in ['group', 'supergroup']:
         await asyncio.to_thread(update_piety_and_prayer_db_chat, user_id, chat_id, gained_piety)
-    await update.message.reply_text(
-        f'⛩️ Ваши мольбы были услышаны! \n<blockquote>✨ Набожность +{gained_piety}</blockquote>',
-        parse_mode=ParseMode.HTML)
+    await update.message.reply_text(f'⛩️ Ваши мольбы были услышаны! \n<blockquote>✨ Набожность +{gained_piety}</blockquote>',parse_mode=ParseMode.HTML)
 
 
-async def _get_leaderboard_message(context: ContextTypes.DEFAULT_TYPE, chat_id: int, view: str, scope: str,
-                                   page: int = 1) -> Tuple[
+async def _get_leaderboard_message(context: ContextTypes.DEFAULT_TYPE, chat_id: int, view: str, scope: str,page: int = 1) -> Tuple[
     str, InlineKeyboardMarkup]:
-    limit = PAGE_SIZE  # Для глобального топа
+    limit = PAGE_SIZE  
     if scope == 'chat':
-        # Для чата показываем только топ-10 или топ-20, чтобы не загромождать
         limit = 20
         leaderboard_data = await asyncio.to_thread(get_gospel_leaderboard_by_chat, chat_id, view, limit)
-        # ИЗМЕНЕННЫЙ ТЕКСТ ДЛЯ ЧАТ-ТОПА:
         title = (f"⛩️ Топ {'услышанных молитв:' if view == 'prayers' else 'самых набожных:'}\n"
                  f"<i>\n*Чтобы ваше имя высветилось в «топ чата», вам нужно совершить хотя бы одну молитву в этом чате</i>")
     elif scope == 'global':
@@ -7710,7 +6189,6 @@ async def _get_leaderboard_message(context: ContextTypes.DEFAULT_TYPE, chat_id: 
     else:
         return "Неверная область топа.", InlineKeyboardMarkup([])
     total_users = len(leaderboard_data)
-    # Логика пагинации только для глобального топа (если нужно)
     if scope == 'global':
         total_pages = (total_users + PAGE_SIZE - 1) // PAGE_SIZE
         if page < 1: page = 1
@@ -7737,59 +6215,42 @@ async def _get_leaderboard_message(context: ContextTypes.DEFAULT_TYPE, chat_id: 
         mention = mention_html(uid, display_text)
         score_formatted = f"{score}" if view == 'prayers' else f"{score:.1f}"
         unit = "молитв" if view == 'prayers' else "набожности"
-
         message_text += f"<code>{rank}.</code> {mention} — <b>{score_formatted}</b> {unit}\n"
-    # --- Кнопки переключения ---
-
-    # 1. Кнопки переключения вида (Молитвы/Набожность)
-    switch_view_button = InlineKeyboardButton(
-        "✨ Набожность" if view == 'prayers' else "📿 Молитвы",
-        callback_data=f"gospel_top_{'piety' if view == 'prayers' else 'prayers'}_scope_{scope}_page_1"
-    )
-    # 2. Кнопка переключения области (Чат/Глобальный)
+    switch_view_button = InlineKeyboardButton( "✨ Набожность" if view == 'prayers' else "📿 Молитвы",
+        callback_data=f"gospel_top_{'piety' if view == 'prayers' else 'prayers'}_scope_{scope}_page_1" )
     if scope == 'chat':
-        # Если мы в чате, предлагаем перейти в глобальный топ
         scope_button = InlineKeyboardButton("🪐 Общий Топ", callback_data=f"gospel_top_{view}_scope_global_page_1")
         keyboard_buttons.append([scope_button, switch_view_button])
-    else:  # scope == 'global'
-        # Если мы в глобальном топе, предлагаем вернуться к чату (если чат-ID известен)
+    else:  
         scope_button = InlineKeyboardButton("🏠 Топ чата", callback_data=f"gospel_top_{view}_scope_chat_page_1")
         keyboard_buttons.append([scope_button, switch_view_button])
-
-        # 3. Кнопки пагинации (только для глобального топа)
         if total_pages > 1:
             nav_row = []
             if page > 1:
-                nav_row.append(
-                    InlineKeyboardButton("< Назад", callback_data=f"gospel_top_{view}_scope_global_page_{page - 1}"))
+                nav_row.append(InlineKeyboardButton("< Назад", callback_data=f"gospel_top_{view}_scope_global_page_{page - 1}"))
             nav_row.append(InlineKeyboardButton(f"{page}/{total_pages}", callback_data="ignore_page_num"))
             if page < total_pages:
-                nav_row.append(
-                    InlineKeyboardButton("Вперед >>", callback_data=f"gospel_top_{view}_scope_global_page_{page + 1}"))
+                nav_row.append(InlineKeyboardButton("Вперед >>", callback_data=f"gospel_top_{view}_scope_global_page_{page + 1}"))
             if nav_row:
                 keyboard_buttons.append(nav_row)
     return message_text, InlineKeyboardMarkup(keyboard_buttons)
+
 
 async def top_gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.message.from_user
     user_id = user.id
     chat_id = update.effective_chat.id
-
     await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
     user_data = await asyncio.to_thread(get_gospel_game_user_data, user_id)
-
     if not user_data or not user_data['gospel_found']:
-        await update.message.reply_text(
-            "⛩️ Для того чтоб просмотреть топ, вам нужно найти важные реликвии — книги Евангелие \n\n"
+        await update.message.reply_text("⛩️ Для того чтоб просмотреть топ, вам нужно найти важные реликвии — книги Евангелие \n\n"
             "Возможно если вы взовете к помощи, вы обязательно ее получите \n\n"
-            "📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫"
-        )
+            "📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫" )
         return
     scope = 'chat'
     if update.effective_chat.type == 'private':
         scope = 'global'
     message_text, reply_markup = await _get_leaderboard_message(context, chat_id, 'prayers', scope, 1)
-
     try:
         await update.message.reply_text(message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
     except Exception as e:
@@ -7803,6 +6264,7 @@ async def check_and_award_achievements(update_or_user_id, context: ContextTypes.
     else:
         user_id = int(update_or_user_id)
 
+    
     async def send_notification(text):
         if isinstance(update_or_user_id, Update) and update_or_user_id.message:
             try:
@@ -7841,17 +6303,13 @@ async def check_and_award_achievements(update_or_user_id, context: ContextTypes.
             await send_notification(text)
 
 
-
 async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
     username = update.effective_user.username or update.effective_user.first_name
-
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
-
     current_time = time.time()
     last_time = user_data.get("last_spin_time", 0)
     last_cd = user_data.get("last_spin_cooldown", COOLDOWN_SECONDS)
-
     if current_time - last_time < last_cd:
         remaining = int(last_cd - (current_time - last_time))
         hours = remaining // 3600
@@ -7868,17 +6326,12 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"⏳ <b>Вы уже получали карту</b>\n<blockquote> Получить карту можно через {' '.join(parts)}</blockquote>",
             parse_mode=ParseMode.HTML)
         return
-
-    # Получаем список уже собранных карточек
     owned_card_ids_set = set(user_data["cards"].keys())
     all_card_ids_set = set(str(i) for i in range(1, NUM_PHOTOS + 1))
     new_card_ids_available = list(all_card_ids_set - owned_card_ids_set)
-
-    # Решаем кто выпадет: если у пользователя есть крутки -> потребляем 1 и даём гарантированно новую (если есть новые)
     chosen_card_id = None
     is_new_card = False
     used_spin = False
-
     if user_data.get("spins", 0) > 0:
         old_spins = user_data["spins"]
         user_data["spins"] -= 1
@@ -7886,81 +6339,60 @@ async def lav_iska(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         used_spin = True
         user_data["last_spin_time"] = current_time
         user_data["last_spin_cooldown"] = SPIN_USED_COOLDOWN  # 10 минут
-
         if new_card_ids_available:
             chosen_card_id = int(random.choice(new_card_ids_available))
             is_new_card = True
-            await update.message.reply_text(
-                "<b>Вы потратили жетон и получили уникальную карточку!</b>\n"
+            await update.message.reply_text("<b>Вы потратили жетон и получили уникальную карточку!</b>\n"
                 "<blockquote>Ожидание следующей карты снижено до 10 минут!</blockquote>\n"
-                f"<b>{old_spins} 🧧 &gt;&gt; {new_spins} 🧧</b>",
-                parse_mode=ParseMode.HTML,
-            )
+                f"<b>{old_spins} 🧧 &gt;&gt; {new_spins} 🧧</b>", parse_mode=ParseMode.HTML, )
         else:
             chosen_card_id = int(random.choice(list(owned_card_ids_set))) if owned_card_ids_set else random.choice(
                 range(1, NUM_PHOTOS + 1))
-            await update.message.reply_text(
-                "<b>У вас уже есть все карточки!</b>\n"
+            await update.message.reply_text(  "<b>У вас уже есть все карточки!</b>\n"
                 f"<blockquote>Вы потратили жетон, вам начислены {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов.\n"
                 "Ожидание следующей карты снижено до 10 минут!</blockquote>\n"
-                f"<b>{old_spins} 🧧 &gt;&gt; {new_spins} 🧧</b>",
-                parse_mode=ParseMode.HTML,
-            )
-
+                f"<b>{old_spins} 🧧 &gt;&gt; {new_spins} 🧧</b>", parse_mode=ParseMode.HTML, )
     else:
         user_data["last_spin_time"] = current_time
-        user_data["last_spin_cooldown"] = COOLDOWN_SECONDS  # 3 часа
-
+        user_data["last_spin_cooldown"] = COOLDOWN_SECONDS
         if new_card_ids_available and owned_card_ids_set:
-            if random.random() < 0.8:  # 80% шанс на новую, если есть новые и старые
+            if random.random() < 0.8:
                 chosen_card_id = int(random.choice(new_card_ids_available))
                 is_new_card = True
             else:
                 chosen_card_id = int(random.choice(list(owned_card_ids_set)))
-        elif new_card_ids_available:  # только новые
+        elif new_card_ids_available:
             chosen_card_id = int(random.choice(new_card_ids_available))
             is_new_card = True
-        elif owned_card_ids_set:  # всё собрано
+        elif owned_card_ids_set: 
             chosen_card_id = int(random.choice(list(owned_card_ids_set)))
-        else:  # совсем пусто
+        else: 
             chosen_card_id = random.choice(range(1, NUM_PHOTOS + 1))
             is_new_card = True
-
     if chosen_card_id is None:
         await update.message.reply_text("Не удалось выбрать карточку. Пожалуйста, свяжитесь с администратором.")
         await asyncio.to_thread(update_user_data, user_id, user_data)
         return
-
     card_id_str = str(chosen_card_id)
     caption_suffix_actual = ""
-
     if is_new_card:
         user_data["cards"][card_id_str] = 1
         if not owned_card_ids_set:  # Проверяем, что это действительно первая карточка
             user_data["first_card_date"] = datetime.now(timezone.utc).isoformat()
-        caption_suffix_actual = (
-            "\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
-            "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>"
-        )
+        caption_suffix_actual = ( "\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
+            "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>" )
     else:
         user_data["cards"][card_id_str] = user_data["cards"].get(card_id_str, 0) + 1
         user_data["crystals"] += REPEAT_CRYSTALS_BONUS
-        caption_suffix_actual = ( 
-            "\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
+        caption_suffix_actual = ( "\n<blockquote>Вкладыши Love is… появились в конце 1960-х из личных "
             "зарисовок Ким Гроув, которые она рисовала для своего возлюбленного Роберта</blockquote>"
             f"\n<b>Вы получили {REPEAT_CRYSTALS_BONUS} 🧩 фрагментов за повторку!</b>")
-        
     photo_path = PHOTO_DETAILS[chosen_card_id]["path"]
     base_caption = html.escape(PHOTO_DETAILS[chosen_card_id]["caption"])
     caption = base_caption + caption_suffix_actual
-
     try:
         with open(photo_path, "rb") as photo_file:
-            await update.message.reply_photo(
-                photo=photo_file,
-                caption=caption,
-                parse_mode=ParseMode.HTML,
-            )
+            await update.message.reply_photo( photo=photo_file,  caption=caption,  parse_mode=ParseMode.HTML,
     except FileNotFoundError:
         await update.message.reply_text(f"Ошибка: Файл фотографии не найден по пути {photo_path}")
         logger.error(f"File not found: {photo_path}")
@@ -7976,29 +6408,17 @@ def update_user_data(user_id, new_data: dict):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(cursor_factory=DictCursor)
-        # Получаем текущие данные
         cursor.execute("SELECT data FROM laviska_users WHERE user_id = %s", (user_id,))
         row = cursor.fetchone()
         if not row:
-            initial_data = {
-                "username": new_data.get("username", "unknown"),
-                "cards": {}, "crystals": 0, "spins": 0, "last_spin_time": 0,
-                "last_spin_cooldown": COOLDOWN_SECONDS, "current_collection_view_index": 0,
-                "achievements": []
-            }
-            initial_data.update(new_data)  # Добавляем новые данные
-            cursor.execute(
-                """INSERT INTO laviska_users (user_id, username, data, updated_at) VALUES (%s, %s, %s, NOW())
-                   ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username, data = EXCLUDED.data, updated_at = NOW()""",
-                (user_id, initial_data.get("username"), json.dumps(initial_data))
-            )
+            initial_data = {"username": new_data.get("username", "unknown"),  "cards": {}, "crystals": 0, "spins": 0, "last_spin_time": 0,  "last_spin_cooldown": COOLDOWN_SECONDS, "current_collection_view_index": 0, "achievements": []  }
+            initial_data.update(new_data) 
+            cursor.execute("""INSERT INTO laviska_users (user_id, username, data, updated_at) VALUES (%s, %s, %s, NOW())
+                   ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username, data = EXCLUDED.data, updated_at = NOW()""", (user_id, initial_data.get("username"), json.dumps(initial_data)))
         else:
             existing_data = row['data']
             existing_data.update(new_data)
-            cursor.execute(
-                """UPDATE laviska_users SET data = %s, username = %s, updated_at = NOW() WHERE user_id = %s""",
-                (json.dumps(existing_data), existing_data.get("username", "unknown"), user_id)
-            )
+            cursor.execute("""UPDATE laviska_users SET data = %s, username = %s, updated_at = NOW() WHERE user_id = %s""",(json.dumps(existing_data), existing_data.get("username", "unknown"), user_id) )
         conn.commit()
     except psycopg2.Error as e:
         logger.error(f"Ошибка при обновлении данных пользователя Лависки {user_id}: {e}", exc_info=True)
@@ -8006,120 +6426,72 @@ def update_user_data(user_id, new_data: dict):
         if conn:
             conn.close()
 
-async def handle_cards_col_loveis(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    """Открывает просмотр вкладышей Love is с динамической кнопкой возврата."""
+
+async def handle_cards_col_loveis(update: Update, context: ContextTypes.DEFAULT_TYPE,):
     query = update.callback_query
     if not query or not query.from_user:
         return
-
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     message_id = query.message.message_id
-
-    # Проверка владельца меню
     owner_id = NOTEBOOK_MENU_OWNERSHIP.get((chat_id, message_id))
     if owner_id is not None and owner_id != user_id:
         await query.answer("Это меню другого игрока.", show_alert=True)
         return
-
     await query.answer()
-
-    # Разбираем callback вида: cards_col_loveis_0_from_notebook или cards_col_loveis_0_from_cards
     data = query.data or ""
     index = 0
-    source = "cards"  # по умолчанию возврат в карты
-
+    source = "cards" 
     if "_from_" in data:
         base_part, src = data.rsplit("_from_", 1)
-        source = src  # 'notebook' или 'cards'
+        source = src 
         if "_" in base_part and base_part.rsplit("_", 1)[-1].isdigit():
             index = int(base_part.rsplit("_", 1)[-1])
     elif "_" in data and data.rsplit("_", 1)[-1].isdigit():
         index = int(data.rsplit("_", 1)[-1])
-
     username = query.from_user.username or query.from_user.first_name or str(user_id)
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
     cards_dict = (user_data or {}).get("cards", {})
-
-    owned_ids = sorted([
-        int(cid) for cid, qty in cards_dict.items()
-        if qty > 0 and str(cid).isdigit() and int(cid) in PHOTO_DETAILS
-    ])
-
+    owned_ids = sorted([ int(cid) for cid, qty in cards_dict.items() if qty > 0 and str(cid).isdigit() and int(cid) in PHOTO_DETAILS ])
     if not owned_ids:
         await query.answer("У вас пока нет вкладышей Love is…", show_alert=True)
         return
-
     index = max(0, min(index, len(owned_ids) - 1))
     card_id = owned_ids[index]
     count = cards_dict.get(str(card_id), 1)
-
     photo_path = PHOTO_DETAILS[card_id]["path"]
     raw_caption = PHOTO_DETAILS[card_id].get("caption", "❤️‍🔥 LOVE IS…")
-
-    caption = (
-        f"{html.escape(raw_caption)}\n\n"
+    caption = (f"{html.escape(raw_caption)}\n\n"
         f"<blockquote>Таких вкладышей: <b>{count} шт.</b>\n"
-        f"Вкладыш {index + 1} из {len(owned_ids)}</blockquote>"
-    )
+        f"Вкладыш {index + 1} из {len(owned_ids)}</blockquote>")
 
-    # Статус избранного
     is_fav = await asyncio.to_thread(is_card_favorite, user_id, "love", card_id)
     heart_icon = "❤️" if is_fav else "🤍"
-
-    # Стрелочки листания с сохранением источника перехода (_from_{source})
     nav = []
     if index > 0:
-        nav.append(
-            InlineKeyboardButton("<", callback_data=f"cards_col_loveis_{index - 1}_from_{source}")
-        )
+        nav.append(InlineKeyboardButton("<", callback_data=f"cards_col_loveis_{index - 1}_from_{source}") )
     nav.append(InlineKeyboardButton(heart_icon, callback_data=f"fav_t:love:{card_id}"))
     if index < len(owned_ids) - 1:
-        nav.append(
-            InlineKeyboardButton(">", callback_data=f"cards_col_loveis_{index + 1}_from_{source}")
-        )
-
-    # Динамическая кнопка «Назад»:
+        nav.append( InlineKeyboardButton(">", callback_data=f"cards_col_loveis_{index + 1}_from_{source}") )
     if source == "notebook":
         back_button = InlineKeyboardButton("« Блокнот", callback_data="back_to_main_collection")
     else:
         back_button = InlineKeyboardButton("⬅️ К коллекциям", callback_data="moba_my_cards")
-
-    keyboard = [
-        nav,
-        [
-            InlineKeyboardButton(f"{index + 1}/{len(owned_ids)}", callback_data="moba_ignore"),
-            back_button,
-        ],
-    ]
+    keyboard = [nav,[ InlineKeyboardButton(f"{index + 1}/{len(owned_ids)}", callback_data="moba_ignore"),
+            back_button,],]
     reply_markup = InlineKeyboardMarkup(keyboard)
-
     try:
         if query.message and query.message.photo:
             with open(photo_path, "rb") as ph:
-                await query.edit_message_media(
-                    media=InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),
-                    reply_markup=reply_markup,
-                )
+                await query.edit_message_media( media=InputMediaPhoto(media=ph, caption=caption, parse_mode=ParseMode.HTML),   reply_markup=reply_markup, )
         else:
             try:
                 await query.message.delete()
             except Exception:
                 pass
-
             thread_id = getattr(query.message, "message_thread_id", None)
             with open(photo_path, "rb") as ph:
-                new_msg = await context.bot.send_photo(
-                    chat_id=chat_id,
-                    message_thread_id=thread_id,
-                    photo=ph,
-                    caption=caption,
-                    reply_markup=reply_markup,
-                    parse_mode=ParseMode.HTML,
-                )
+                new_msg = await context.bot.send_photo(    chat_id=chat_id,    message_thread_id=thread_id,   photo=ph, caption=caption, reply_markup=reply_markup,  parse_mode=ParseMode.HTML,)
             NOTEBOOK_MENU_OWNERSHIP[(new_msg.chat_id, new_msg.message_id)] = user_id
 
     except FileNotFoundError:
@@ -8128,42 +6500,26 @@ async def handle_cards_col_loveis(
     except Exception as e:
         logger.exception("Ошибка при отображении карточки Love is: %s", e)
 
-async def _open_love_is_menu(
-    user_id: int,
-    username: str,
-    context: ContextTypes.DEFAULT_TYPE,
-    chat_id: int,
-    message_thread_id: int | None = None,
-    query: CallbackQuery | None = None,
-):
-    """Генерирует фотокарточку блокнота Love is (1280x720) и отправляет её с кнопками."""
+
+async def _open_love_is_menu(  user_id: int,  username: str,   context: ContextTypes.DEFAULT_TYPE, chat_id: int,   message_thread_id: int | None = None,query: CallbackQuery | None = None,):
     user_data = await asyncio.to_thread(get_user_data, user_id, username)
     moba_user = await asyncio.to_thread(get_moba_user, user_id)
-
     cards_count = len((user_data or {}).get("cards", {}))
     spins = (user_data or {}).get("spins", 0) or 0
     crystals = (user_data or {}).get("crystals", 0) or 0
-
-    # UID пользователя
     bot_uid = (moba_user or {}).get("bot_user_id")
     uid_str = str(bot_uid).zfill(4) if bot_uid is not None else str(user_id)[-4:]
-
-    # Никнейм
     nickname = (moba_user or {}).get("nickname") or username or "Игрок"
-
-    # Высшее звание из достижений
     user_achs = set((user_data or {}).get("achievements", []))
     title = "Без звания"
     for ach in reversed(ACHIEVEMENTS):
         if ach["id"] in user_achs:
             raw_title = ach.get("name", "").split("\n")[0]
             if "«" in raw_title and "»" in raw_title:
-                title = raw_title[raw_title.find("«") : raw_title.rfind("»") + 1]
+                title = raw_title[raw_title.find("«"): raw_title.rfind("»") + 1]
             else:
                 title = raw_title
             break
-
-    # Загружаем аватар пользователя
     avatar_bytes = None
     try:
         photos = await context.bot.get_user_profile_photos(user_id=user_id, limit=1)
@@ -8177,62 +6533,29 @@ async def _open_love_is_menu(
                 avatar_bytes = f.read()
     except Exception as av_err:
         logger.warning(f"Не удалось получить аватар для Love is: {av_err}")
-
-    # Генерируем картинку 1280x720 через Pillow
-    card_buf = await asyncio.to_thread(
-        build_loveis_card_image,
-        avatar_bytes=avatar_bytes,
-        nickname=nickname,
-        uid_str=uid_str,
-        title=title,
-        cards_count=cards_count,
-        total_cards=NUM_PHOTOS,
-        spins=spins,
-        crystals=crystals,
-    )
-
-    caption = (
-        f"📙 <b>Блокнот Love is…</b>\n"
+    card_buf = await asyncio.to_thread(  build_loveis_card_image,   avatar_bytes=avatar_bytes,   nickname=nickname,  uid_str=uid_str,      title=title,    cards_count=cards_count,    total_cards=NUM_PHOTOS,  spins=spins, crystals=crystals,)
+    caption = ( f"📙 <b>Блокнот Love is…</b>\n"
         f"<blockquote>🔖 Собрано вкладышей: <b>{cards_count}/{NUM_PHOTOS}</b>\n"
-        f"🧧 Жетоны: <b>{spins}</b>\n 🧩 Фрагменты: <b>{crystals}</b></blockquote>"
-    )
-
-    keyboard = [[ InlineKeyboardButton(callback_data="cards_col_loveis_0_from_notebook",)],
-        [InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
-            InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"),],]
-
+        f"🧧 Жетоны: <b>{spins}</b>\n 🧩 Фрагменты: <b>{crystals}</b></blockquote>")
+    keyboard = [[InlineKeyboardButton(callback_data="cards_col_loveis_0_from_notebook", )],
+                [InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
+                 InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"), ], ]
     reply_markup = InlineKeyboardMarkup(keyboard)
-
-    # 1. Если сообщение уже было с фото — бесшовно обновляем картинку
     if query and query.message and query.message.photo:
         card_buf.seek(0)
-        await query.edit_message_media(
-            media=InputMediaPhoto(media=card_buf, caption=caption, parse_mode=ParseMode.HTML),
-            reply_markup=reply_markup,
-        )
+        await query.edit_message_media(media=InputMediaPhoto(media=card_buf, caption=caption, parse_mode=ParseMode.HTML), reply_markup=reply_markup,)
         NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
-
-    # 2. Если пришли из текста или вызвали команду словом «блокнот»
     else:
         if query and query.message:
             try:
                 await query.message.delete()
             except Exception:
                 pass
-
         card_buf.seek(0)
-        new_msg = await context.bot.send_photo(
-            chat_id=chat_id,
-            message_thread_id=message_thread_id,
-            photo=card_buf,
-            caption=caption,
-            reply_markup=reply_markup,
-            parse_mode=ParseMode.HTML,
-        )
+        new_msg = await context.bot.send_photo( chat_id=chat_id, message_thread_id=message_thread_id,  photo=card_buf,  caption=caption,   reply_markup=reply_markup, parse_mode=ParseMode.HTML,)
         NOTEBOOK_MENU_OWNERSHIP[(new_msg.chat_id, new_msg.message_id)] = user_id
 
 async def show_love_is_menu(update_or_query, context: ContextTypes.DEFAULT_TYPE):
-    """Вызывается при вводе команды «блокнот» или нажатии show_love_is_menu."""
     if isinstance(update_or_query, Update):
         query = update_or_query.callback_query
         msg = update_or_query.effective_message
@@ -8243,62 +6566,32 @@ async def show_love_is_menu(update_or_query, context: ContextTypes.DEFAULT_TYPE)
         msg = query.message
         user = query.from_user
         chat = query.message.chat
-
     if query:
         await query.answer()
-
     user_id = user.id
     username = user.username or user.first_name or str(user_id)
     chat_id = chat.id
     thread_id = getattr(msg, "message_thread_id", None)
+    await _open_love_is_menu(  user_id=user_id,     username=username,context=context,  chat_id=chat_id,  message_thread_id=thread_id,query=query,)
 
-    await _open_love_is_menu(
-        user_id=user_id,
-        username=username,
-        context=context,
-        chat_id=chat_id,
-        message_thread_id=thread_id,
-        query=query,
-    )
-
-
-async def edit_to_love_is_menu(
-    update_or_query,
-    context: ContextTypes.DEFAULT_TYPE,
-):
-    """Возвращает пользователя в меню блокнота Love is."""
+async def edit_to_love_is_menu(update_or_query,context: ContextTypes.DEFAULT_TYPE,):
     if isinstance(update_or_query, Update):
         query = update_or_query.callback_query
     else:
         query = update_or_query
-
     if not query or not query.message or not query.from_user:
         logger.warning("edit_to_love_is_menu: не удалось получить callback или сообщение")
         return
-
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     message_id = query.message.message_id
-
     owner_id = NOTEBOOK_MENU_OWNERSHIP.get((chat_id, message_id))
     if owner_id is not None and owner_id != user_id:
         await query.answer("Это меню другого игрока.", show_alert=True)
         return
-
     await query.answer()
-
     username = query.from_user.username or query.from_user.first_name or str(user_id)
-
-    await _open_love_is_menu(
-        user_id=user_id,
-        username=username,
-        context=context,
-        chat_id=chat_id,
-        message_thread_id=query.message.message_thread_id,
-        query=query,
-    )
-
-
+    await _open_love_is_menu( user_id=user_id,  username=username, context=context,   chat_id=chat_id,message_thread_id=query.message.message_thread_id, query=query,)
 
 async def send_collection_card(query: Update.callback_query, user_data, card_id):
     user_id = query.from_user.id
@@ -8306,17 +6599,13 @@ async def send_collection_card(query: Update.callback_query, user_data, card_id)
     if not owned_card_ids:
         await edit_to_love_is_menu(query, query.application)
         return
-
     card_count = user_data["cards"].get(str(card_id), 0)
     photo_path = PHOTO_DETAILS[card_id]["path"]
     caption_text = (
         f"{PHOTO_DETAILS[card_id]['caption']}"
-        f" Таких карт у вас - {card_count}"
-    )
-
+        f" Таких карт у вас - {card_count}")
     is_fav = await asyncio.to_thread(is_card_favorite, user_id, "love", int(card_id))
     heart_icon = "❤️" if is_fav else "🤍"
-
     keyboard = []
     nav_buttons = []
     if len(owned_card_ids) > 1:
@@ -8324,54 +6613,32 @@ async def send_collection_card(query: Update.callback_query, user_data, card_id)
     nav_buttons.append(InlineKeyboardButton(heart_icon, callback_data=f"fav_t:love:{int(card_id)}"))
     if len(owned_card_ids) > 1:
         nav_buttons.append(InlineKeyboardButton("Следующая →", callback_data="nav_card_next"))
-
     keyboard.append(nav_buttons)
     keyboard.append([InlineKeyboardButton("Вернуться в коллекцию", callback_data="back_to_main_collection")])
     reply_markup = InlineKeyboardMarkup(keyboard)
-
     try:
         with open(photo_path, "rb") as ph:
-            await query.edit_message_media(
-                media=InputMediaPhoto(media=ph, caption=caption_text),
-                reply_markup=reply_markup,
-            )
+            await query.edit_message_media(media=InputMediaPhoto(media=ph, caption=caption_text), reply_markup=reply_markup,)
         NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = user_id
     except BadRequest as e:
         logger.warning(f"Failed to edit message media for card view: {e}. Sending new message.", exc_info=True)
         try:
             with open(photo_path, "rb") as ph:
-                msg = await query.bot.send_photo(
-                    chat_id=query.message.chat_id,
-                    photo=ph,
-                    caption=caption_text,
-                    reply_markup=reply_markup,
-                )
+                msg = await query.bot.send_photo(   chat_id=query.message.chat_id,   photo=ph, caption=caption_text,  reply_markup=reply_markup,)
             NOTEBOOK_MENU_OWNERSHIP[(msg.chat_id, msg.message_id)] = user_id
         except Exception as new_send_e:
             logger.error(f"Failed to send new photo for card view after edit failure: {new_send_e}", exc_info=True)
-            await query.bot.send_message(
-                chat_id=query.from_user.id,
-                text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.",
-            )
+            await query.bot.send_message( chat_id=query.from_user.id, text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.",)
     except Exception as e:
         logger.error(f"Failed to edit message media for card view with unexpected error: {e}", exc_info=True)
-        await query.bot.send_message(
-            chat_id=query.from_user.id,
-            text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.",
-        )
-
+        await query.bot.send_message( chat_id=query.from_user.id,  text="Произошла ошибка при отображении карточки. Пожалуйста, попробуйте еще раз.",)
 
 async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     chat = update.effective_chat
     if chat:
-        await asyncio.to_thread(
-            remember_broadcast_chat,
-            chat.id,
-            chat.type,
-            chat.title or chat.username or chat.first_name,
-        )
-    
+        await asyncio.to_thread( remember_broadcast_chat,  chat.id,  chat.type,  chat.title or chat.username or chat.first_name )
+
     if user:
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
         await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
@@ -8382,79 +6649,48 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
                  InlineKeyboardButton('Команды ⚙️', callback_data='show_commands')], ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     user_name = user.username or user.first_name or 'друг'
-    message_text = (
-        f'<b>Привет {user_name}!</b>\n''<blockquote>Это развлекательный бот\nФункционал постоянно пополняется, следи за обновлениями!</blockquote>')
+    message_text = (f'<b>Привет {user_name}!</b>\n''<blockquote>Это развлекательный бот\nФункционал постоянно пополняется, следи за обновлениями!</blockquote>')
     try:
         if os.path.exists(NOTEBOOK_MENU_IMAGE_PATH):
             data = await asyncio.to_thread(lambda: open(privetstvie, "rb").read())
             bio = io.BytesIO(data)
             bio.name = os.path.basename(privetstvie)
             bio.seek(0)
-            await update.effective_message.reply_photo(
-                photo=bio,
-                caption=message_text,
-                parse_mode=ParseMode.HTML,
-                reply_markup=reply_markup)
+            await update.effective_message.reply_photo(   photo=bio, caption=message_text,  parse_mode=ParseMode.HTML,  reply_markup=reply_markup)
         else:
             logger.error(f"Collection menu image not found: {privetstvie}")
-            await update.effective_message.reply_text(
-                message_text + "\n\n(Ошибка: фоновая картинка коллекции не найдена)",
-                parse_mode=ParseMode.HTML,
-                reply_markup=reply_markup)
+            await update.effective_message.reply_text(  message_text + "\n\n(Ошибка: фоновая картинка коллекции не найдена)",   parse_mode=ParseMode.HTML,   reply_markup=reply_markup)
     except Exception as e:
         logger.exception(f"Error sending collection menu photo: {e}")
-        await update.effective_message.reply_text(
-            message_text + f"\n\n(Ошибка при отправке фоновой картинки: {e})",
-            parse_mode=ParseMode.HTML,
-            reply_markup=reply_markup)
-
+        await update.effective_message.reply_text(  message_text + f"\n\n(Ошибка при отправке фоновой картинки: {e})",   parse_mode=ParseMode.HTML, reply_markup=reply_markup)
 
 async def gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.message.from_user
     user_id = user.id
-
     await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
     user_data = await asyncio.to_thread(get_gospel_game_user_data, user_id)
-
     if not user_data or not user_data['gospel_found']:
-        await update.message.reply_text(
-            "⛩️ Для того чтоб ходить на службу вам нужно найти важные реликвии — книги Евангелие \n\n"
+        await update.message.reply_text(  "⛩️ Для того чтоб ходить на службу вам нужно найти важные реликвии — книги Евангелие \n\n"
             "Возможно если вы взовете к помощи, вы обязательно ее получите \n\n"
-            "📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫"
-        )
+            "📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫")
         return
-
     prayer_count = user_data['prayer_count']
     total_piety_score = user_data['total_piety_score']
+    await update.message.reply_text(f'📜 Ваше евангелие:\n\nМолитвы — {prayer_count}📿\nНабожность — {total_piety_score:.1f} ✨')
 
-    await update.message.reply_text(
-        f'📜 Ваше евангелие:\n\nМолитвы — {prayer_count}📿\nНабожность — {total_piety_score:.1f} ✨'
-    )
-
-
-async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):    
+async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if not message or not message.text:
         return
-
     user = update.effective_user
     chat = update.effective_chat
-
-    # Логируем каждый входящий текст для диагностики групповых тем
-
     if chat:
-        await asyncio.to_thread(
-            remember_broadcast_chat,
-            chat.id,
-            chat.type,
-            chat.title or chat.username or chat.first_name,
-        )
-
+        await asyncio.to_thread(  remember_broadcast_chat,   chat.id, chat.type,  chat.title or chat.username or chat.first_name,)
     if update.message:
         message = update.message
     elif update.edited_message:
         message = update.edited_message
-    if not message or not message.text:  # Обрабатываем только текстовые сообщения
+    if not message or not message.text: 
         return
     user = message.from_user
     chat_id = message.chat_id
@@ -8465,15 +6701,12 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         from_group = (chat_id == GROUP_CHAT_ID or (AQUATORIA_CHAT_ID and chat_id == AQUATORIA_CHAT_ID))
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
         await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
-
         if message_text_lower == "блокнот":
             await show_love_is_menu(update, context)
             return
-
         if LAV_ISKA_REGEX.match(message_text_lower):
             await lav_iska(update, context)
             return
-
         elif message_text_lower == "найти евангелие":
             await find_gospel_command(update, context)
             return
@@ -8490,8 +6723,6 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
             await update.message.reply_text(f'Ваш ID: {user.id}', parse_mode=ParseMode.HTML)
             return
 
-
-
 COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
 
 <b>👾 MOBA</b>
@@ -8503,11 +6734,9 @@ COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
 регнуть — сыграть матч
 моба топ — рейтинг этого чата
 моба топ вся — общий рейтинг
-
 <b>❤️‍🔥 Love is…</b>
 лав иска — получить вкладыш
 блокнот — коллекция, достижения и жетоны
-
 <b>⛩ Евангелие</b>
 найти евангелие — начать игру
 мольба — получить набожность
@@ -8515,37 +6744,28 @@ COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
 топ евангелий — рейтинг игроков
 """
 
-
 async def send_command_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
 
     if query is None:
         if update.effective_message:
-            await update.effective_message.reply_text(
-                COMMAND_LIST_TEXT,
-                parse_mode=ParseMode.HTML,)
+            await update.effective_message.reply_text(  COMMAND_LIST_TEXT,  parse_mode=ParseMode.HTML, )
         return
- # Эта функция отвечает за answer() для кнопки show_commands.
     await query.answer()
     if not isinstance(query.message, Message):
         return
     try:
         if query.message.photo:
-            await query.edit_message_caption(
-                caption=COMMAND_LIST_TEXT,
-                parse_mode=ParseMode.HTML,
-                reply_markup=None, )
+            await query.edit_message_caption( caption=COMMAND_LIST_TEXT,  parse_mode=ParseMode.HTML, reply_markup=None, )
         else:
             await safe_edit_message_text(query, COMMAND_LIST_TEXT)
     except BadRequest as exc:
         error = str(exc).lower()
-        if (
-            "message is not modified" in error
-            or "message to edit not found" in error):
+        if ( "message is not modified" in error or "message to edit not found" in error):
             return
         raise
+
 def exchange_laviska_spins(user_id: int, spins_to_buy: int):
-    """Атомарно обменивает фрагменты на жетоны."""
     conn = None
 
     try:
@@ -8556,58 +6776,37 @@ def exchange_laviska_spins(user_id: int, spins_to_buy: int):
         conn = get_db_connection()
 
         with conn.cursor(cursor_factory=DictCursor) as cursor:
-            cursor.execute(
-                "SELECT data FROM laviska_users WHERE user_id = %s FOR UPDATE",
-                (user_id,),
-            )
+            cursor.execute( "SELECT data FROM laviska_users WHERE user_id = %s FOR UPDATE",   (user_id,),)
             row = cursor.fetchone()
-
             if not row:
                 conn.rollback()
                 return "not_found", None
-
             user_data = row["data"]
             if not isinstance(user_data, dict):
                 raise ValueError("Некорректные данные профиля Love is")
-
             crystals = int(user_data.get("crystals") or 0)
             spins = int(user_data.get("spins") or 0)
-
             if crystals < 0 or spins < 0:
                 raise ValueError("Баланс не может быть отрицательным")
-
             if crystals < total_cost:
                 conn.rollback()
-                return "not_enough", {
-                    "crystals": crystals,
-                    "cost": total_cost,
-                }
-
+                return "not_enough", {  "crystals": crystals, "cost": total_cost,}
             user_data["crystals"] = crystals - total_cost
             user_data["spins"] = spins + spins_to_buy
-
-            cursor.execute(
-                """
+            cursor.execute( """
                 UPDATE laviska_users
                 SET data = %s, updated_at = NOW()
-                WHERE user_id = %s
-                """,
-                (json.dumps(user_data, ensure_ascii=False), user_id),
-            )
-
+                WHERE user_id = %s """,
+                (json.dumps(user_data, ensure_ascii=False), user_id),)
         conn.commit()
-
         return "success", {
             "crystals": user_data["crystals"],
-            "spins": user_data["spins"],
-        }
-
+            "spins": user_data["spins"],}
     except Exception:
         if conn:
             conn.rollback()
         logger.exception("Ошибка обмена жетонов Love is для user_id=%s", user_id)
         return "error", None
-
     finally:
         if conn:
             conn.close()
@@ -8618,17 +6817,12 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
     current_user_id = query.from_user.id
     current_user_first_name = query.from_user.first_name
     current_user_username = query.from_user.username
-
-    # --- БЛОК БЕСПЛАТНЫХ ПОКУПОК ДЛЯ АДМИНИСТРАТОРА ---
     if data and data.startswith("admin_free_"):
         if current_user_id != ADMIN_ID:
             await query.answer("❌ Эта функция доступна только Создателю бота!", show_alert=True)
             return
-
         payload = data.replace("admin_free_", "")
         user = await asyncio.to_thread(get_moba_user, current_user_id)
-
-        # 1. Бесплатные алмазы
         if payload.startswith("diamonds_"):
             try:
                 amount = int(payload.split("_")[1])
@@ -8639,13 +6833,10 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💎</b> за 0 ⭐️ (Привилегия Создателя).\n"
                     f"Ваш баланс: <b>{user['diamonds']} 💎</b>",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),
-                    parse_mode=ParseMode.HTML
-                )
+                    reply_markup=InlineKeyboardMarkup(  [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]), parse_mode=ParseMode.HTML )
             except Exception as e:
                 await query.answer("Ошибка начисления", show_alert=True)
-
-        # 2. Бесплатное БО
+                
         elif payload.startswith("coins_"):
             try:
                 amount = int(payload.split("_")[1])
@@ -8656,35 +6847,23 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
                     f"Ваш баланс: <b>{user['coins']} БО</b>",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),
-                    parse_mode=ParseMode.HTML
-                )
+                    reply_markup=InlineKeyboardMarkup( [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),    parse_mode=ParseMode.HTML )
             except Exception as e:
                 await query.answer("Ошибка начисления", show_alert=True)
 
-        # 3. Бесплатный премиум
         elif payload == "premium_30":
             current_time_utc = datetime.now(timezone.utc)
             if user.get("premium_until") and user["premium_until"] > current_time_utc:
                 user["premium_until"] += timedelta(days=30)
             else:
                 user["premium_until"] = current_time_utc + timedelta(days=30)
-
             await asyncio.to_thread(save_moba_user, user)
-            await query.edit_message_text(
-                "🚀 <b>Premium активирован бесплатно!</b>\n\n"
+            await query.edit_message_text( "🚀 <b>Premium активирован бесплатно!</b>\n\n"
                 "Срок вашего Premium статуса успешно продлен на 30 дней за 0 ⭐️.",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),
-                parse_mode=ParseMode.HTML
-            )
+                reply_markup=InlineKeyboardMarkup( [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]), parse_mode=ParseMode.HTML)
         return
-    # --- КОНЕЦ БЛОКА АДМИНИСТРАТОРА ---
-
-
-    await asyncio.to_thread(update_gospel_game_user_cached_data, current_user_id, current_user_first_name,
-                            current_user_username)
-    if data and (
-            data.startswith("buy_shop_") or data.startswith("do_buy_") or data == "back_to_shop" or data.startswith(
+    await asyncio.to_thread(update_gospel_game_user_cached_data, current_user_id, current_user_first_name,current_user_username)
+    if data and (data.startswith("buy_shop_") or data.startswith("do_buy_") or data == "back_to_shop" or data.startswith(
         "buy_pack_") or data.endswith("_item") or data == "shop_packs"):
         await query.answer()
         return
@@ -8705,7 +6884,6 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         user_data_laviska["current_collection_view_index"] = 0
         await asyncio.to_thread(update_user_data, current_user_id, user_data_laviska)
         await send_collection_card(query, user_data_laviska, owned_card_ids[0])
-
     elif data.startswith("view_card_"):
         parts = data.split("_")
         card_to_view_id = int(parts[2])
@@ -8749,7 +6927,6 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         achievement_blocks = []
         for ach in ACHIEVEMENTS:
             raw_name = ach.get("name", "")
-            # Разделяем заголовок звания и текст условия по переносу строки
             if "\n" in raw_name:
                 title, desc = raw_name.split("\n", 1)
             else:
@@ -8759,62 +6936,38 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
             desc = desc.strip()
 
             if ach["id"] in achieved_ids:
-                # Достижение выполнено: иконка 🌙 и статус "Собрано"
                 clean_desc = desc.replace("Собрал ", "Собрано ").replace("Собрать ", "Собрано ")
                 block = f"🌙  ▎ <b>{title}</b>\n<blockquote>{clean_desc}</blockquote>"
             else:
-                # Достижение не выполнено: иконка 🃏, статус "Собрать" и прогресс X/Y
                 clean_desc = desc.replace("Собрал ", "Собрать ").replace("Собрано ", "Собрать ")
                 block = f"🃏  ▎ <b>{title}</b>\n<blockquote>{clean_desc} — {unique_count}/{ach['threshold']}</blockquote>"
-
             achievement_blocks.append(block)
 
-        final_text = (
-            "🏆 <b>Доступные достижения:</b>\n\n"
-            + "\n\n".join(achievement_blocks)
-            + "\n\n✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…"
-        )
+        final_text = ("🏆 <b>Доступные достижения:</b>\n\n"
+                + "\n\n".join(achievement_blocks)
+                + "\n\n✨ Так держать! Не останавливайся! Кто знает, может в будущем это пригодится…")
 
         reply_markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("< Назад", callback_data="back_to_main_collection")]
-        ])
+            [InlineKeyboardButton("< Назад", callback_data="back_to_main_collection")]])
 
-        # Если предыдущее меню было с фотографией, удаляем его и отправляем текстовое сообщение
         if query.message and query.message.photo:
             try:
                 await query.message.delete()
             except Exception:
                 pass
 
-            new_msg = await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                message_thread_id=getattr(query.message, "message_thread_id", None),
-                text=final_text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
-            )
+            new_msg = await context.bot.send_message(  chat_id=query.message.chat_id,  message_thread_id=getattr(query.message, "message_thread_id", None),    text=final_text, reply_markup=reply_markup,arse_mode=ParseMode.HTML,)
             NOTEBOOK_MENU_OWNERSHIP[(new_msg.chat_id, new_msg.message_id)] = current_user_id
         else:
-            await query.edit_message_text(
-                text=final_text,
-                reply_markup=reply_markup,
-                parse_mode=ParseMode.HTML,
-            )
+            await query.edit_message_text(  text=final_text,   reply_markup=reply_markup, parse_mode=ParseMode.HTML,)
             if query.message:
                 NOTEBOOK_MENU_OWNERSHIP[(query.message.chat_id, query.message.message_id)] = current_user_id
 
     elif data == "buy_spins":
-        user_data = await asyncio.to_thread(
-            get_user_data,
-            current_user_id,
-            current_user_username,
-        )
+        user_data = await asyncio.to_thread( get_user_data,  current_user_id, current_user_username,)
 
         if not user_data:
-            await query.answer(
-                "Не удалось загрузить данные профиля.",
-                show_alert=True,
-            )
+            await query.answer(   "Не удалось загрузить данные профиля.", show_alert=True,)
             return
 
         await query.answer()
@@ -8822,30 +6975,19 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         crystals = user_data.get("crystals", 0) or 0
         spins = user_data.get("spins", 0) or 0
 
-        message_text = (
-            "<b>🧧 Обмен на жетоны</b><br>"
+        message_text = ("<b>🧧 Обмен на жетоны</b><br>"
             f"<blockquote>В наличии: {crystals} 🧩 фрагментов<br>"
-            f"Ваши жетоны: {spins} 🧧</blockquote>"
-        )
+            f"Ваши жетоны: {spins} 🧧</blockquote>")
 
-        keyboard_rows = [
-            [
-                InlineKeyboardButton(
+        keyboard_rows = [[nlineKeyboardButton(
                     f"🧧 1 жетон [{SPIN_COST} 🧩]",
-                    callback_data="exchange_crystals_for_spin",
-                ),
+                    callback_data="exchange_crystals_for_spin",),
                 InlineKeyboardButton(
                     f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",
-                    callback_data="exchange_crystals_for_5_spins",
-                ),
-            ],
-            [
-                InlineKeyboardButton(
+                    callback_data="exchange_crystals_for_5_spins",),],
+            [InlineKeyboardButton(
                     "< Назад",
-                    callback_data="back_to_main_collection",
-                )
-            ],
-        ]
+                    callback_data="back_to_main_collection", )],]
 
         buttons_html = inline_rows_to_rich_html(keyboard_rows)
         rich_html = f"{message_text}{buttons_html}"
@@ -8859,8 +7001,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                     bot_token=context.bot.token,
                     chat_id=chat_id,
                     html_content=rich_html,
-                    message_thread_id=thread_id,
-                )
+                    message_thread_id=thread_id,)
             except Exception:
                 logger.exception("Не удалось отправить меню обмена жетонов")
                 return
@@ -8873,157 +7014,77 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                     logger.exception("Не удалось удалить старое сообщение меню жетонов")
         else:
             try:
-                result = await edit_rich_message(
-                    bot_token=context.bot.token,
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    html_content=rich_html,
-                )
+                result = await edit_rich_message( bot_token=context.bot.token,  chat_id=chat_id, message_id=message_id, html_content=rich_html, )
             except Exception:
                 logger.exception("Не удалось обновить меню обмена жетонов")
                 return
-
             if result is not None and result is not False:
                 NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = current_user_id
-
 
 
     elif data in ("exchange_crystals_for_spin", "exchange_crystals_for_5_spins"):
         if not query.message:
             await query.answer("Сообщение недоступно.", show_alert=True)
             return
-
         chat_id = query.message.chat_id
         message_id = query.message.message_id
-
         owner_id = NOTEBOOK_MENU_OWNERSHIP.get((chat_id, message_id))
         if owner_id is not None and owner_id != current_user_id:
             await query.answer("Это меню другого игрока.", show_alert=True)
             return
-
         spins_to_buy = 5 if data == "exchange_crystals_for_5_spins" else 1
-
-        status, result = await asyncio.to_thread(
-            exchange_laviska_spins,
-            current_user_id,
-            spins_to_buy,
-        )
-
+        status, result = await asyncio.to_thread( exchange_laviska_spins,  current_user_id,spins_to_buy,)
         if status == "not_found":
-            await query.answer(
-                "Не удалось найти профиль Love is.",
-                show_alert=True,
-            )
+            await query.answer("Не удалось найти профиль Love is.",show_alert=True,)
             return
 
         if status == "not_enough":
-            await query.answer(
-                f"❌ Недостаточно фрагментов!\n"
+            await query.answer( f"❌ Недостаточно фрагментов!\n"
                 f"Нужно: {result['cost']} 🧩 "
-                f"(у вас: {result['crystals']} 🧩)",
-                show_alert=True,
-            )
+                f"(у вас: {result['crystals']} 🧩)", show_alert=True,)
             return
 
         if status != "success":
-            await query.answer(
-                "Не удалось выполнить обмен. Попробуй позже.",
-                show_alert=True,
-            )
+            await query.answer("Не удалось выполнить обмен. Попробуй позже.", show_alert=True,)
             return
 
-        await query.answer(
-            f"✅ Куплено жетонов: {spins_to_buy}!",
-        )
-
-        keyboard_rows = [
-            [
-                InlineKeyboardButton(
-                    f"🧧 1 жетон [{SPIN_COST} 🧩]",
-                    callback_data="exchange_crystals_for_spin",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",
-                    callback_data="exchange_crystals_for_5_spins",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "< Назад",
-                    callback_data="back_to_main_collection",
-                )
-            ],
-        ]
-
+        await query.answer(f"✅ Куплено жетонов: {spins_to_buy}!",)
+        keyboard_rows = [ [InlineKeyboardButton(f"🧧 1 жетон [{SPIN_COST} 🧩]", callback_data="exchange_crystals_for_spin",)],
+            [InlineKeyboardButton( f"🧧 5 жетонов [{SPIN_COST * 5} 🧩]",callback_data="exchange_crystals_for_5_spins",)],
+            [InlineKeyboardButton( "< Назад", callback_data="back_to_main_collection",)],]
         spins_word = "жетон" if spins_to_buy == 1 else "жетонов"
-
-        message_text = (
-            f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b>"
+        message_text = ( f"🧧 <b>Вы успешно купили {spins_to_buy} {spins_word}!</b>"
             f"<blockquote>Теперь у вас {result['spins']} жетонов "
-            f"и {result['crystals']} фрагментов!</blockquote>"
-        )
-
+            f"и {result['crystals']} фрагментов!</blockquote>")
         rich_html = message_text + inline_rows_to_rich_html(keyboard_rows)
-
         try:
             if query.message.photo:
-                sent = await send_rich_message(
-                    bot_token=context.bot.token,
-                    chat_id=chat_id,
-                    message_thread_id=query.message.message_thread_id,
-                    html_content=rich_html,
-                )
-
+                sent = await send_rich_message( bot_token=context.bot.token,  chat_id=chat_id, message_thread_id=query.message.message_thread_id, html_content=rich_html,)
                 if sent and sent.get("message_id"):
-                    NOTEBOOK_MENU_OWNERSHIP[
-                        (chat_id, sent["message_id"])
-                    ] = current_user_id
-
+                    NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"]) ] = current_user_id
                     try:
                         await query.message.delete()
                     except Exception:
-                        logger.exception(
-                            "Не удалось удалить старое сообщение обмена"
-                        )
+                        logger.exception("Не удалось удалить старое сообщение обмена")
                 else:
-                    logger.warning(
-                        "Обмен выполнен, но новое меню не отправлено: user_id=%s",
-                        current_user_id,
-                    )
+                    logger.warning( "Обмен выполнен, но новое меню не отправлено: user_id=%s",current_user_id,)
             else:
-                edited = await edit_rich_message(
-                    bot_token=context.bot.token,
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    html_content=rich_html,
-                )
+                edited = await edit_rich_message( bot_token=context.bot.token,   chat_id=chat_id,  message_id=message_id, html_content=rich_html,)
 
                 if edited is not None and edited is not False:
-                    NOTEBOOK_MENU_OWNERSHIP[
-                        (chat_id, message_id)
-                    ] = current_user_id
+                    NOTEBOOK_MENU_OWNERSHIP[ (chat_id, message_id) ] = current_user_id
                 else:
-                    logger.warning(
-                        "Обмен выполнен, но меню не обновлено: user_id=%s",
-                        current_user_id,
-                    )
+                    logger.warning("Обмен выполнен, но меню не обновлено: user_id=%s", current_user_id,)
 
         except Exception:
-            logger.exception(
-                "Обмен выполнен, но возникла ошибка обновления меню: user_id=%s",
-                current_user_id,
-            )
+            logger.exception("Обмен выполнен, но возникла ошибка обновления меню: user_id=%s", current_user_id,)
 
     elif data == 'send_papa':
         try:
-            await query.message.reply_text(
-                'Добро пожаловать в мир "Евангелия" — интерактивной игры бота ISSUE! 🪐\n\n'
+            await query.message.reply_text('Добро пожаловать в мир "Евангелия" — интерактивной игры бота ISSUE! 🪐\n\n'
                 '▎Что вас ждет в "Евангелии"? \n\n'
                 '1. ⛩️ Хождение на службу — Молитвы...\n\n'
-                '📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫',
-                parse_mode=ParseMode.HTML)
+                '📜 «Найти Евангелие» — кто знает, может так у вас получится…🤫', parse_mode=ParseMode.HTML)
         except Exception as e:
             logger.error(f"Ошибка 'send_papa': {e}")
 
@@ -9033,13 +7094,10 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
         view = parts[2]
         scope = parts[4]
         page = int(parts[6]) if len(parts) > 6 else 1
-
         if scope == 'chat':
-            target_chat_id = query.message.chat.id if query.message.chat.type in ['group',
-                                                                                  'supergroup'] else GROUP_CHAT_ID
+            target_chat_id = query.message.chat.id if query.message.chat.type in ['group', 'supergroup'] else GROUP_CHAT_ID
         else:
             target_chat_id = 0
-
         message_text, reply_markup = await _get_leaderboard_message(context, target_chat_id, view, scope, page)
         try:
             await query.edit_message_text(message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
@@ -9053,35 +7111,24 @@ async def _format_moba_top_section(context, rows: List[dict], category_label: st
         uid = row.get('user_id')
         nickname = html.escape(row.get('nickname') or str(row.get('user_id')))
         val = row.get('val', 0)
-
-        # Проверка на Луну
         moon_emoji = ""
         if uid and CHAT_ISSUE_USERNAME:
             is_in_issue_chat = await get_user_chat_membership_status(uid, CHAT_ISSUE_USERNAME, context)
             if is_in_issue_chat:
                 moon_emoji = " 🌙"
-
         lines.append(f"<code>{idx}.</code> <b>{nickname}</b>{moon_emoji} — <b>{val}</b>")
-
     body = "\n".join(lines) if lines else "<i>Данные отсутствуют</i>"
     return f"🏆 <b>{category_label}</b>\n\n{body}\n\n{position_message}"
 
 
-async def send_moba_top_data(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                             top_sections_data: Dict[str, Tuple[List[dict], str, str]],
-                             additional_buttons: List[List[InlineKeyboardButton]] = None,
-                             current_scope: str = "chat"):
-
+async def send_moba_top_data(update: Update, context: ContextTypes.DEFAULT_TYPE,top_sections_data: Dict[str, Tuple[List[dict], str, str]],additional_buttons: List[List[InlineKeyboardButton]] = None, current_scope: str = "chat"):
     message_parts = []
     keyboard_rows = []
-
     for category_token, (rows, label, pos_message) in top_sections_data.items():
         message_parts.append(await _format_moba_top_section(context, rows, label, pos_message))
     full_message_text = "\n\n".join(message_parts)
     if "reg_leaderboard" in top_sections_data:
-        keyboard_rows.append(
-            [InlineKeyboardButton("📈 Топ по регнуть", callback_data="moba_top_reg_leaderboard_page_1")])
-
+        keyboard_rows.append( [InlineKeyboardButton("📈 Топ по регнуть", callback_data="moba_top_reg_leaderboard_page_1")])
     if len(top_sections_data) > 1:
         cat_buttons = []
         if "cards" in top_sections_data and "points" in top_sections_data:
@@ -9099,19 +7146,15 @@ async def send_moba_top_data(update: Update, context: ContextTypes.DEFAULT_TYPE,
         keyboard_rows.extend(additional_buttons)
     reply_markup = InlineKeyboardMarkup(keyboard_rows)
     if update.callback_query:
-        await update.callback_query.edit_message_text(full_message_text, reply_markup=reply_markup,
-                                                      parse_mode=ParseMode.HTML)
+        await update.callback_query.edit_message_text(full_message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
     else:
         await update.message.reply_text(full_message_text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
 
-
-async def _get_moba_top_data_for_message(context, chat_id: int, scope: str, category: str, page: int = 1) -> Tuple[
-    List[dict], str, str]:
+async def _get_moba_top_data_for_message(context, chat_id: int, scope: str, category: str, page: int = 1) -> Tuple[List[dict], str, str]:
     per_page = 10  # Топ-10
     offset = (page - 1) * per_page
     db_category = ""
     label = ""
-
     if category == "cards":
         db_category = "cards"
         label = "Топ по картам"
@@ -9125,20 +7168,17 @@ async def _get_moba_top_data_for_message(context, chat_id: int, scope: str, cate
         db_category = "stars_all"
         label = "Топ ранга (Все время)"
     elif category == "reg_leaderboard":
-        # Этот случай будет обрабатываться отдельно, т.к. он имеет под-разделы
-        pass  # Просто возвращаем пустые данные
+        pass
     else:
-        # По умолчанию, если ничего не указано, показываем топ по картам
         db_category = "cards"
         label = "Топ по картам"
-
     if db_category:
         rows = await asyncio.to_thread(get_moba_leaderboard_paged, db_category, per_page, offset)
         position_message = "Вы на {rank} месте."
         return rows, label, position_message
     return [], "", ""
 
-
+        
 async def handle_moba_top_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
@@ -9152,10 +7192,8 @@ async def handle_moba_top_message(update: Update, context: ContextTypes.DEFAULT_
 async def moba_top_switch_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data
-
     if not data.startswith("moba_top_switch_"):
         return
-
     await query.answer()
     parts = data.split("_")
     section = parts[3]  # reg или cards
@@ -9166,121 +7204,74 @@ async def moba_top_switch_callback(update: Update, context: ContextTypes.DEFAULT
 async def handle_reg_leaderboard_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = query.from_user.id
-    chat_id = query.message.chat_id if query.message and query.message.chat else GROUP_CHAT_ID  # Получаем chat_id
-
-    # Получаем данные для двух секций
+    chat_id = query.message.chat_id if query.message and query.message.chat else GROUP_CHAT_ID 
     season_stars_data = await _get_moba_top_data_for_message(context, chat_id, "chat", "season_stars")
     all_stars_data = await _get_moba_top_data_for_message(context, chat_id, "chat", "all_stars")
-
-    sections_to_display = {
-        "season_stars": season_stars_data,
-        "all_stars": all_stars_data
-    }
-
-    # Кнопка "Назад"
+    sections_to_display = { "season_stars": season_stars_data, "all_stars": all_stars_data}
     additional_buttons = [[InlineKeyboardButton("< Назад", callback_data="moba_top_chat_page_1")]]
+    await send_moba_top_data(update, context, sections_to_display, additional_buttons=additional_buttons, current_scope="chat")
 
-    await send_moba_top_data(update, context, sections_to_display, additional_buttons=additional_buttons,
-                             current_scope="chat")
 
 async def all_season_info_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-
     try:
         await query.answer()
     except Exception:
         pass
-
     user_id = query.from_user.id
-
     try:
         user = await asyncio.to_thread(get_moba_user, user_id)
-
         conn = get_db_connection()
         try:
             cursor = conn.cursor(cursor_factory=DictCursor)
-            cursor.execute("""
-                SELECT season_id, total_games, wins, final_rank
+            cursor.execute(""" SELECT season_id, total_games, wins, final_rank
                 FROM moba_season_history
                 WHERE user_id = %s
-                ORDER BY id DESC
-            """, (user_id,))
+                ORDER BY id DESC """, (user_id,))
             history = cursor.fetchall()
         finally:
             conn.close()
-
         total_games = int(user.get("reg_total") or 0)
         total_wins = int(user.get("reg_success") or 0)
         winrate = total_wins / total_games * 100 if total_games else 0
-
-        text = (
-            "📊 <b>Вся информация</b>\n\n"
+        text = ( "📊 <b>Вся информация</b>\n\n"
             "📈 <b>За всё время:</b>\n"
             f"• Игр: {total_games}\n"
             f"• Побед: {total_wins}\n"
             f"• Winrate: {winrate:.1f}%\n\n"
-            "📜 <b>История сезонов:</b>\n"
-        )
+            "📜 <b>История сезонов:</b>\n")
 
         if history:
             for row in history:
                 games = int(row["total_games"] or 0)
                 wins = int(row["wins"] or 0)
                 wr = wins / games * 100 if games else 0
-                text += (
-                    f"• {row['season_id']}: "
+                text += ( f"• {row['season_id']}: "
                     f"{games} игр, побед {wins}, "
                     f"Winrate {wr:.1f}%, "
-                    f"Ранг: {row['final_rank'] or '—'}\n"
-                )
+                    f"Ранг: {row['final_rank'] or '—'}\n")
         else:
             text += "История прошлых сезонов пока пуста.\n"
-
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton(
-                "< Назад в профиль",
-                callback_data="back_to_moba_profile"
-            )]
-        ])
-
-        # Для сообщения с фотографией нельзя использовать edit_message_text
+        keyboard = InlineKeyboardMarkup([  [InlineKeyboardButton(  "< Назад в профиль",  callback_data="back_to_moba_profile")]])
         if query.message and query.message.photo:
             await query.message.delete()
-            new_message = await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=text,
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML
-            )
+            new_message = await context.bot.send_message(  chat_id=query.message.chat_id,  text=text,  reply_markup=keyboard, parse_mode=ParseMode.HTML)
         else:
-            new_message = await query.edit_message_text(
-                text=text,
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML
-            )
-
-        NOTEBOOK_MENU_OWNERSHIP[
-            (new_message.chat_id, new_message.message_id)
-        ] = user_id
-
+            new_message = await query.edit_message_text(   text=text,  reply_markup=keyboard,parse_mode=ParseMode.HTML)
+        NOTEBOOK_MENU_OWNERSHIP[(new_message.chat_id, new_message.message_id)] = user_id
     except Exception as e:
         logger.exception("Ошибка кнопки all_season_info")
-
         try:
-            await context.bot.send_message(
-                chat_id=query.message.chat_id,
-                text=f"❌ Ошибка открытия статистики:\n<code>{html.escape(str(e))}</code>",
-                parse_mode=ParseMode.HTML
-            )
+            await context.bot.send_message(   chat_id=query.message.chat_id,  text=f"❌ Ошибка открытия статистики:\n<code>{html.escape(str(e))}</code>",  parse_mode=ParseMode.HTML  )
         except Exception:
             pass
+
 
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     logger.error(f'Update "{update}" вызвал ошибку "{context.error}"', exc_info=True)
     if update and update.effective_message:
         try:
-            await update.effective_message.reply_text(
-                "Упс, произошла ошибка. Возможно бот сейчас на тех обслуживании, если проблема не устраняется спустя время сообщи об этом админу чата",
+            await update.effective_message.reply_text( "Упс, произошла ошибка. Возможно бот сейчас на тех обслуживании, если проблема не устраняется спустя время сообщи об этом админу чата",
                 parse_mode=ParseMode.HTML)
         except Exception as e:
             logger.error(f"Не удалось отправить сообщение об ошибке пользователю: {e}", exc_info=True)
@@ -9293,12 +7284,10 @@ def main():
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
     application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
-   
 
-    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message,),group=-1,)
+    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message, ), group=-1, )
 
     application.add_handler(CommandHandler("refundstars", refund_stars_command))
-
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
     application.add_handler(CommandHandler("shop", shop))
@@ -9306,15 +7295,13 @@ def main():
     application.add_handler(CommandHandler("reset_all_cards", reset_all_cards_command))
     application.add_handler(CommandHandler("account", profile))
     application.add_handler(CommandHandler("top", moba_top_command))
-
     application.add_handler(CommandHandler("reset_season", manual_reset_season_command))
     application.add_handler(CommandHandler("grant_prem", grant_premium_command))  # <-- ВСТАВИТЬ ЭТУ СТРОКУ
-    # Привязываем команду "блокнот" к show_love_is_menu
-   
+
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
-    application.job_queue.run_once(check_season_reset, when=5,name="season_reset_startup",)
-    application.job_queue.run_repeating(check_season_reset,interval=3600,first=3600,name="season_reset_hourly",)
+    application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup", )
+    application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly", )
     application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"), group=0)
     application.add_handler(CallbackQueryHandler(shop_callback_handler, pattern="^(buy_shop_|do_buy_|back_to_shop|booster_item|luck_item|protect_item|diamond_item|coins_item|shop_packs|confirm_buy_|buy_pack_|confirm_pack_|do_buy_pack_)"))
@@ -9331,18 +7318,13 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis(_\d+)?$"))
     application.add_handler(CallbackQueryHandler(moba_top_switch_callback, pattern="^moba_top_switch_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
-    application.add_handler(
-        CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis")
-    )
+    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis"))
     application.add_handler(ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER))
-
-
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
     application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
     application.add_handler(CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$"))
-
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections_page_"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections$"))
     application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
@@ -9362,15 +7344,11 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
     application.add_handler(CallbackQueryHandler(handle_cards_favorites, pattern=r"^cards_favorites_\d+$"))
     application.add_handler(CallbackQueryHandler(toggle_favorite_callback, pattern=r"^fav_t:(moba|love):\d+$"))
-    application.add_handler(    CommandHandler("registerstar", register_star_payment_command)
-)
-
+    
+    application.add_handler(CommandHandler("registerstar", register_star_payment_command))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
-    application.add_handler(
-    MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm)
-)
-    application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message),group=-2,)
-
+    application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm))
+    application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2, )
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^аккаунт$"), profile))
     application.add_handler(MessageHandler(filters.SuccessfulPayment(), successful_payment_callback))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"(?i)^моба топ( вся)?$")), handle_moba_top_message))
@@ -9381,12 +7359,8 @@ def main():
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unified_text_message_handler))
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
-
-    # 6. Обработчик ошибок
     application.add_error_handler(error_handler)
-
     application.run_polling(drop_pending_updates=True)
-
 
 if __name__ == '__main__':
     main()
