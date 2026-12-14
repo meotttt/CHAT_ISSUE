@@ -7178,15 +7178,6 @@ async def _get_moba_top_data_for_message(context, chat_id: int, scope: str, cate
         return rows, label, position_message
     return [], "", ""
 
-        
-async def handle_moba_top_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text:
-        return
-    txt = update.message.text.lower().strip()
-    scope = 'chat'
-    if txt in ("моба топ вся", "моба топвся"):
-        scope = 'global'
-    await handle_moba_top_display(update, context, scope=scope, page=1)
 
 
 async def moba_top_switch_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7281,13 +7272,15 @@ def main():
     init_db()
     ensure_broadcast_tables()
     application = ApplicationBuilder().token(TOKEN).build()
+
+    # --- Команды рассылки ---
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
     application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
+    # Сбор сообщений для рассылки (группа -1 выполняется до основных команд)
+    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message), group=-1)
 
-    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message, ), group=-1, )
-
-    application.add_handler(CommandHandler("refundstars", refund_stars_command))
+    # --- Основные команды бота ---
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
     application.add_handler(CommandHandler("shop", shop))
@@ -7296,59 +7289,64 @@ def main():
     application.add_handler(CommandHandler("account", profile))
     application.add_handler(CommandHandler("top", moba_top_command))
     application.add_handler(CommandHandler("reset_season", manual_reset_season_command))
-    application.add_handler(CommandHandler("grant_prem", grant_premium_command))  # <-- ВСТАВИТЬ ЭТУ СТРОКУ
+    application.add_handler(CommandHandler("grant_prem", grant_premium_command))
+    application.add_handler(CommandHandler("refundstars", refund_stars_command))
+    application.add_handler(CommandHandler("registerstar", register_star_payment_command))
 
+    # --- Планировщик задач (Job Queue) ---
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
-    application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup", )
-    application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly", )
+    application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
+    application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly")
+
+    # --- Обработчики кнопок (CallbackQuery) ---
+    # Важно: сначала специфичные паттерны, потом общие
     application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
-    application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"), group=0)
-    application.add_handler(CallbackQueryHandler(shop_callback_handler, pattern="^(buy_shop_|do_buy_|back_to_shop|booster_item|luck_item|protect_item|diamond_item|coins_item|shop_packs|confirm_buy_|buy_pack_|confirm_pack_|do_buy_pack_)"))
+    application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"))
     application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^show_love_is_menu$"))
     application.add_handler(CallbackQueryHandler(delete_message_callback, pattern="^delete_message$"))
-    application.add_handler(CallbackQueryHandler(moba_top_callback, pattern=r"^moba_top_(chat|global)_page_\d+$"))
     application.add_handler(CallbackQueryHandler(profile, pattern="^back_to_moba_profile$"))
-    application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern="^moba_top_switch_"))
-    application.add_handler(CallbackQueryHandler(moba_top_callback, pattern=r"^moba_top_"))
-    application.add_handler(CallbackQueryHandler(top_category_callback, pattern="^top_category_"))
-    application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
-    application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
-    application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
-    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis(_\d+)?$"))
-    application.add_handler(CallbackQueryHandler(moba_top_switch_callback, pattern="^moba_top_switch_"))
-    application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
-    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis"))
-    application.add_handler(ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER))
-    application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
-    application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
-    application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
-    application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
-    application.add_handler(CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$"))
-    application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections_page_"))
-    application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_collections$"))
-    application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
-    application.add_handler(CallbackQueryHandler(cancel_id_callback, pattern=r"^cancel_add_id(?::\d+)?$"))
-    application.add_handler(CallbackQueryHandler(top_category_callback, pattern="^top_category_"))
     application.add_handler(CallbackQueryHandler(edit_to_love_is_menu, pattern="^back_to_main_collection$"))
     application.add_handler(CallbackQueryHandler(send_command_list, pattern="^show_commands$"))
+    application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
+    application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern=r"^moba_collections"))
+    application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
+    
+    # Магазин
+    application.add_handler(CallbackQueryHandler(shop_callback_handler, pattern="^(buy_shop_|do_buy_|back_to_shop|booster_item|luck_item|protect_item|diamond_item|coins_item|shop_packs|confirm_buy_|buy_pack_|confirm_pack_|do_buy_pack_)"))
+    
+    # Топы (исправленный порядок)
+    application.add_handler(CallbackQueryHandler(moba_top_switch_callback, pattern="^moba_top_switch_"))
+    application.add_handler(CallbackQueryHandler(moba_top_callback, pattern=r"^moba_top_"))
+    application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
+    application.add_handler(CallbackQueryHandler(top_category_callback, pattern=r"^top_category_"))
+    application.add_handler(CallbackQueryHandler(show_specific_top, pattern="^top_(points|cards|stars_season|stars_all)$"))
+    
+    # Карты и коллекции
+    application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
+    application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
+    # Объединенный паттерн для Love is
+    application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis(?:_\d+)?(?:_from_(?:notebook|cards))?$"))
+    application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
+    application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
     application.add_handler(CallbackQueryHandler(send_collection_card, pattern="^view_card_"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^nav_card_"))  # Для навигации по картам
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^show_achievements$"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^buy_spins$"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^exchange_crystals_for_spin$"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^send_papa$"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^gospel_top_"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^ignore_page_num$"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern="^delete_message$"))
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
     application.add_handler(CallbackQueryHandler(handle_cards_favorites, pattern=r"^cards_favorites_\d+$"))
     application.add_handler(CallbackQueryHandler(toggle_favorite_callback, pattern=r"^fav_t:(moba|love):\d+$"))
-    
-    application.add_handler(CommandHandler("registerstar", register_star_payment_command))
+
+    # Системные и подтверждения
+    application.add_handler(ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER))
+    application.add_handler(CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$"))
+    application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
+    application.add_handler(CallbackQueryHandler(cancel_id_callback, pattern=r"^cancel_add_id(?::\d+)?$"))
+
+    # Общий обработчик Rich-кнопок для Блокнота/Евангелия
+    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern=r"^(nav_card_|show_achievements|buy_spins|exchange_crystals_for_|send_papa|gospel_top_|ignore_page_num)"))
+
+    # --- Обработчики текстовых сообщений (Filters) ---
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
-    application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+.+)?$"), ask_set_server_confirm))
-    application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2, )
+    application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+(.+))?$"), ask_set_server_confirm))
+    application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2)
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^аккаунт$"), profile))
     application.add_handler(MessageHandler(filters.SuccessfulPayment(), successful_payment_callback))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"(?i)^моба топ( вся)?$")), handle_moba_top_message))
@@ -7356,11 +7354,20 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^моба$"), mobba_handler))
     application.add_handler(MessageHandler(filters.Regex(r"^\d{9}\s\(\d{4}\)$"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
+    
+    # Финальный текстовый обработчик
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unified_text_message_handler))
+    
+    # Платежи
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
+    
+    # Ловушка для всех остальных Callback-кнопок
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
+
+    # Обработчик ошибок
     application.add_error_handler(error_handler)
+
     application.run_polling(drop_pending_updates=True)
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
