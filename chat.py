@@ -2664,51 +2664,6 @@ async def _format_moba_global_page(context, rows: List[dict], page: int, per_pag
     return message
 
 
-async def send_moba_global_leaderboard(update: Update, context: ContextTypes.DEFAULT_TYPE, category_token: str = "season", page: int = 1):
-    per_page = 15
-    offset = (page - 1) * per_page
-    if category_token == "season":
-        db_cat = "stars_season"
-        label = "Моба — Топ сезона (Звезды)"
-    elif category_token == "all":
-        db_cat = "stars_all"
-        label = "Моба — Топ всех времен (Звезды)"
-    elif category_token == "points":
-        db_cat = "points"
-        label = "Топ по очкам"
-    elif category_token == "cards":
-        db_cat = "cards"
-        label = "Топ по картам"
-    else:
-        db_cat = "stars_season"
-        label = "Рейтинг"
-    records = await asyncio.to_thread(get_moba_leaderboard_paged, db_cat, per_page, offset)
-    text = await _format_moba_global_page(context, records, page, per_page, label)
-    keyboard = []
-    nav_row = []
-    if page > 1:
-        nav_row.append(
-            InlineKeyboardButton("<< Назад", callback_data=f"moba_top_global_{category_token}_page_{page - 1}"))
-    nav_row.append(InlineKeyboardButton(f"стр. {page}", callback_data="moba_top_ignore"))
-    next_check = await asyncio.to_thread(get_moba_leaderboard_paged, db_cat, 1, offset + per_page)
-    if next_check:
-        nav_row.append(
-            InlineKeyboardButton("Вперед >>", callback_data=f"moba_top_global_{category_token}_page_{page + 1}"))
-    keyboard.append(nav_row)
-    keyboard.append([
-        InlineKeyboardButton("🌟 Сезон", callback_data="moba_top_global_season_page_1"),
-        InlineKeyboardButton("🌍 Весь топ", callback_data="moba_top_global_all_page_1")])
-    keyboard.append([
-        InlineKeyboardButton("✨ Очки", callback_data="moba_top_global_points_page_1"),
-        InlineKeyboardButton("🃏 Карты", callback_data="moba_top_global_cards_page_1")])
-    keyboard.append([InlineKeyboardButton("< Назад в меню", callback_data="moba_top_cards_main")])
-    kb = InlineKeyboardMarkup(keyboard)
-    if update.callback_query:
-        await update.callback_query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-    else:
-        await update.message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
-
 async def send_moba_chat_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [ [InlineKeyboardButton("🌟 Топ сезона", callback_data="moba_top_chat_season_page_1"),
          InlineKeyboardButton("🌍 Топ за все время", callback_data="moba_top_chat_all_page_1")],
@@ -4943,21 +4898,6 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
         await update.message.reply_text( "✅ Оплата прошла успешно, но не удалось определить, что именно было куплено. "
             "Пожалуйста, свяжитесь с администратором, предоставив скриншот чека.")
 
-async def show_specific_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    data = query.data
-    cat = "season"
-    if data == "top_points":
-        cat = "points"
-    elif data == "top_cards":
-        cat = "cards"
-    elif data == "top_stars_season":
-        cat = "season"
-    elif data == "top_stars_all":
-        cat = "all"
-    await send_moba_global_leaderboard(update, context, category_token=cat, page=1)
-
 
 @check_menu_owner
 async def handle_moba_my_cards(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6115,26 +6055,6 @@ def update_gospel_game_user_data(user_id: int, prayer_count: int, total_piety_sc
             conn.close()
 
 
-async def find_gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.message.from_user
-    user_id = user.id
-    await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
-    user_data = await asyncio.to_thread(get_gospel_game_user_data, user_id)
-    if user_data and user_data['gospel_found']:
-        await update.message.reply_text("Вы уже нашли Евангелие. Отправляйтесь на службу!")
-        return
-    if not user_data:
-        await asyncio.to_thread(add_gospel_game_user, user_id, user.first_name, user.username)
-        user_data = await asyncio.to_thread(get_gospel_game_user_data, user_id)
-        if not user_data:
-            await update.message.reply_text("Ошибка инициализации данных. Попробуйте позже.")
-            return
-    last_prayer_time_obj = user_data['last_prayer_time'] if user_data.get('last_prayer_time') else None
-    cursed_until_obj = user_data['cursed_until'] if user_data.get('cursed_until') else None
-    await asyncio.to_thread(update_gospel_game_user_data, user_id,  user_data['prayer_count'],  user_data['total_piety_score'], last_prayer_time_obj,   cursed_until_obj, True,user.first_name, user.username)
-    await update.message.reply_text("Успех! ✨\nВаши реликвии у вас в руках!\n\nВам открылась возможность:\n⛩️ «мольба» — ходить на службу\n📜«Евангелие» — смотреть свои Евангелие\n📃 «Топ Евангелий» — и следить за вашими успехами!\nЖелаем удачи! 🍀")
-
-
 async def prayer_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.message.from_user
     user_id = user.id
@@ -6706,9 +6626,6 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
             return
         if LAV_ISKA_REGEX.match(message_text_lower):
             await lav_iska(update, context)
-            return
-        elif message_text_lower == "найти евангелие":
-            await find_gospel_command(update, context)
             return
         elif message_text_lower == "мольба":
             await prayer_command(update, context)
@@ -7316,7 +7233,6 @@ def main():
     application.add_handler(CallbackQueryHandler(shop_callback_handler, pattern="^(buy_shop_|do_buy_|back_to_shop|booster_item|luck_item|protect_item|diamond_item|coins_item|shop_packs|confirm_buy_|buy_pack_|confirm_pack_|do_buy_pack_)"))
     
     # Топы (исправленный порядок)
-    application.add_handler(CallbackQueryHandler(moba_top_switch_callback, pattern="^moba_top_switch_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback, pattern=r"^moba_top_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
     application.add_handler(CallbackQueryHandler(top_category_callback, pattern=r"^top_category_"))
