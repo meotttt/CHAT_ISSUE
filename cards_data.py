@@ -1,5 +1,7 @@
 # cards_data.py
 import os
+from datetime import datetime
+import os
 
 PHOTO_BASE_PATH = os.path.join(os.path.dirname(__file__), "love_is_photos")
 
