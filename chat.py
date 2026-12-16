@@ -6260,6 +6260,25 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     full_message_text = message.text
     message_text_lower = full_message_text.lower().strip()
 
+
+    # === ПРОВЕРКА ОТВЕТА В GAMEWORLD ===
+    session_key = (chat_id, getattr(message, "message_thread_id", None))
+    if session_key in ACTIVE_GAMEWORLD_ROUNDS:
+        session = ACTIVE_GAMEWORLD_ROUNDS[session_key]
+        if session.get("current_word_norm") and not session.get("word_solved"):
+            user_text_norm = normalize_gameworld_text(full_message_text)
+            if user_text_norm == session["current_word_norm"]:
+                session["word_solved"] = True
+                settings = await asyncio.to_thread(get_gameworld_chat_settings, chat_id)
+                reward = GAMEWORLD_REWARDS.get(settings["difficulty"], 300)
+                user_display = user.first_name or user.username or "Игрок"
+                if user.id not in session["scores"]: session["scores"][user.id] = {"name": user_display, "points": 0}
+                session["scores"][user.id]["points"] += reward
+                await message.reply_text(f"+{reward} 💰 БО! <b>{user_display}</b> быстрее всех на свете!",  parse_mode=ParseMode.HTML )
+                return
+
+
+    
     if user and not user.is_bot:
         from_group = (chat_id == GROUP_CHAT_ID or (AQUATORIA_CHAT_ID and chat_id == AQUATORIA_CHAT_ID))
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
@@ -6832,6 +6851,8 @@ def main():
     init_db()
     ensure_broadcast_tables()
     application = ApplicationBuilder().token(TOKEN).build()
+    application.add_handler(CommandHandler("gameworld", start_gameworld_round))
+    application.add_handler(CommandHandler("gameworldsetting", gameworld_settings_command))
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
     application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
@@ -6851,6 +6872,7 @@ def main():
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
     application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
     application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly")
+    application.add_handler(CallbackQueryHandler(gameworld_settings_callback, pattern=r"^gw_(toggle|lock)_"))
     application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"))
     application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^show_love_is_menu$"))
