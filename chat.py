@@ -2166,7 +2166,7 @@ async def stop_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYP
     if not session:
         await msg.reply_text("Сейчас нет активной игры GameWorld.")
         return
-    can_stop = user.id == ADMIN_ID or user.id == session.get("starter_id")
+     can_stop = (   (chat.type == "private" and chat.id == user.id)  or user.id == ADMIN_ID or user.id == session.get("starter_id") )
     if not can_stop and chat.type in ("group", "supergroup"):
         try:
             member = await context.bot.get_chat_member(chat.id, user.id)
@@ -2174,7 +2174,7 @@ async def stop_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYP
         except Exception:
             pass
     if not can_stop:
-        await msg.reply_text("⛔️ Остановить игру может только тот, кто её запустил, или администратор.")
+        await msg.reply_text("Остановить игру может только тот, кто её запустил, или администратор.")
         return
     ACTIVE_GAMEWORLD_ROUNDS.pop(session_key, None)
     task = session.get("task")
@@ -2183,10 +2183,10 @@ async def stop_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYP
     await _delete_gameworld_countdown_msgs(context.bot, chat.id, session)
     if session.get("scores"):
         await asyncio.to_thread(_credit_gameworld_scores, session["scores"])
-        await msg.reply_text( "🛑 <b>Игра остановлена!</b>\n"
+        await msg.reply_text( " <b>Игра остановлена!</b>\n"
             "<blockquote>Все БО, заработанные за уже угаданные слова, начислены игрокам.</blockquote>",parse_mode=ParseMode.HTML, )
     else:
-        await msg.reply_text("🛑 <b>Игра остановлена!</b>", parse_mode=ParseMode.HTML)
+        await msg.reply_text(" <b>Игра остановлена!</b>", parse_mode=ParseMode.HTML)
 
 async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
