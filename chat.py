@@ -2,7 +2,8 @@ import io, asyncio
 import json
 import logging
 from gameworld_data import GAMEWORLD_DICTIONARY, GAMEWORLD_REWARDS
-from cards_data import CARDS, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES
+from cards_data import CARDS, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
+
 import os
 from datetime import datetime
 import os
