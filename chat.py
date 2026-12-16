@@ -1942,7 +1942,7 @@ def get_gameworld_chat_settings(chat_id: int) -> dict:
                     "lock_mode": row[4],
                     "lock_timer": row[5] }
             else:
-                settings = {"difficulty": "сложно",
+                settings = {"difficulty": "легко",
                     "mode": "words",
                     "timer": 10,
                     "lock_difficulty": False,
@@ -1971,10 +1971,13 @@ def save_gameworld_chat_settings(chat_id: int, settings: dict):
     finally:
         conn.close()
 
-
 def normalize_gameworld_text(txt: str) -> str:
-    cleaned = txt.lower().replace("ё", "е").replace("-", "").replace(" ", "").replace("—", "").strip()
-    return cleaned
+    return txt.strip()
+
+def is_gameworld_answer_correct(answer: str, original_word: str) -> bool:
+    answer = answer.strip()
+    allowed_answers = {  original_word.upper(),  original_word.lower(),  }
+    return answer in allowed_answers
 
 
 def build_gameworld_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
@@ -1992,62 +1995,114 @@ def build_gameworld_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(kb)
 
 
+def build_gameworld_settings_rich_html(settings: dict) -> str:
+    difficulty_labels = {  "легко": "🟢 Легко",  "нормально": "🟡 Нормально", "сложно": "🔴 Сложно","хард": "💀 Хард", }
+    mode_labels = {  "words": "🔤 Слова",   "phrases": "📑 Словосочетания", }
+    difficulty_lock_style = "danger" if settings["lock_difficulty"] else "primary"
+    mode_lock_style = "danger" if settings["lock_mode"] else "primary"
+    timer_lock_style = "danger" if settings["lock_timer"] else "primary"
+    difficulty_lock = "🔒" if settings["lock_difficulty"] else "🔓"
+    mode_lock = "🔒" if settings["lock_mode"] else "🔓"
+    timer_lock = "🔒" if settings["lock_timer"] else "🔓"
+    return ("<b>⚙️ Настройки игры «Спринт Слов»</b>"
+        "<blockquote>"
+        "Нажимай на левую кнопку, чтобы изменить значение.<br>"
+        "Замочек справа блокирует настройку для игроков."
+        "</blockquote>"
+        "<tg-button-row>"
+        f'<tg-button type="callback_data" data="gw_toggle_diff" '
+        f'style="primary">Сложность: '
+        f'{difficulty_labels.get(settings["difficulty"], "🟢 Легко")}</tg-button>'
+        f'<tg-button type="callback_data" data="gw_lock_diff" '
+        f'style="{difficulty_lock_style}">{difficulty_lock}</tg-button>'
+        "</tg-button-row>"
+        "<tg-button-row>"
+        f'<tg-button type="callback_data" data="gw_toggle_mode" '
+        f'style="primary">Тип: '
+        f'{mode_labels.get(settings["mode"], "🔤 Слова")}</tg-button>'
+        f'<tg-button type="callback_data" data="gw_lock_mode" '
+        f'style="{mode_lock_style}">{mode_lock}</tg-button>'
+        "</tg-button-row>"
+        "<tg-button-row>"
+        f'<tg-button type="callback_data" data="gw_toggle_timer" '
+        f'style="primary">Время: ⏱️ '
+        f'{settings["timer"]} сек</tg-button>'
+        f'<tg-button type="callback_data" data="gw_lock_timer" '
+        f'style="{timer_lock_style}">{timer_lock}</tg-button>'
+        "</tg-button-row>" )
+
+
 async def gameworld_settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
-    if not chat:
+    message = update.effective_message
+    if not chat or not message:
         return
-    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat.id)
-    text = ("⚙️ <b>Настройки игры «Спринт Слов»</b>\n\n"
-        "<blockquote>Нажимайте на левую кнопку для переключения значений.\n"
-        "Замочек 🔒 справа блокирует изменение параметра (доступно только Создателю).</blockquote>" )
-    thread_id = getattr(update.effective_message, "message_thread_id", None)
-    await context.bot.send_message(   chat_id=chat.id,  message_thread_id=thread_id,  text=text, reply_markup=build_gameworld_settings_keyboard(settings),  parse_mode=ParseMode.HTML )
+    settings = await asyncio.to_thread( get_gameworld_chat_settings,chat.id, )
+    rich_html = build_gameworld_settings_rich_html(settings)
+    sent = await send_rich_message( bot_token=context.bot.token,  chat_id=chat.id,  html_content=rich_html, reply_to_message_id=message.message_id, message_thread_id=getattr(message, "message_thread_id", None), )
+    if sent and sent.get("message_id"): NOTEBOOK_MENU_OWNERSHIP[(chat.id, sent["message_id"])] = (update.effective_user.id)
 
 
-async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def gameworld_settings_callback( update: Update, context: ContextTypes.DEFAULT_TYPE,):
     query = update.callback_query
-    if not query:
+    if not query or not query.message:
         return
     user_id = query.from_user.id
     chat_id = query.message.chat_id
-    data = query.data
-    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat_id)
+    data = query.data or ""
+    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat_id, )
     if data.startswith("gw_lock_"):
         if user_id != ADMIN_ID:
-            await query.answer("⛔️ Закрывать и открывать замочки может только Создатель бота!", show_alert=True)
+            await query.answer("⛔️ Изменять замочки может только администратор.",  show_alert=True, )
             return
         field = data.replace("gw_lock_", "")
-        key = f"lock_{field}"
-        if key in settings:
-            settings[key] = not settings[key]
-            await asyncio.to_thread(save_gameworld_chat_settings, chat_id, settings)
-            await query.answer("Статус блокировки изменен!")
-            await query.edit_message_reply_markup(reply_markup=build_gameworld_settings_keyboard(settings))
+        lock_key = f"lock_{field}"
+        if lock_key not in settings:
+            await query.answer("Неизвестная настройка.", show_alert=True)
             return
-    diff_cycle = ["легко", "нормально", "сложно", "хард"]
-    mode_cycle = ["words", "phrases"]
-    timer_cycle = [5, 10, 15]
-    if data == "gw_toggle_diff":
+        settings[lock_key] = not settings[lock_key]
+    elif data == "gw_toggle_diff":
         if settings["lock_difficulty"] and user_id != ADMIN_ID:
-            await query.answer("🔒 Сложность заблокирована Создателем!", show_alert=True)
+            await query.answer(  "🔒 Сложность заблокирована администратором.", show_alert=True,)
             return
-        curr_idx = diff_cycle.index(settings["difficulty"]) if settings["difficulty"] in diff_cycle else 0
-        settings["difficulty"] = diff_cycle[(curr_idx + 1) % len(diff_cycle)]
+        difficulty_cycle = ["легко", "нормально", "сложно", "хард"]
+        current = settings.get("difficulty", "легко")
+        if current not in difficulty_cycle:
+            current = "легко"
+        current_index = difficulty_cycle.index(current)
+        settings["difficulty"] = difficulty_cycle[(current_index + 1) % len(difficulty_cycle)]
     elif data == "gw_toggle_mode":
         if settings["lock_mode"] and user_id != ADMIN_ID:
-            await query.answer("🔒 Режим слов заблокирован Создателем!", show_alert=True)
+            await query.answer("🔒 Тип задания заблокирован администратором.",show_alert=True,)
             return
-        curr_idx = mode_cycle.index(settings["mode"]) if settings["mode"] in mode_cycle else 0
-        settings["mode"] = mode_cycle[(curr_idx + 1) % len(mode_cycle)]
+        mode_cycle = ["words", "phrases"]
+        current = settings.get("mode", "words")
+        if current not in mode_cycle:
+            current = "words"
+        current_index = mode_cycle.index(current)
+        settings["mode"] = mode_cycle[(current_index + 1) % len(mode_cycle)]
     elif data == "gw_toggle_timer":
         if settings["lock_timer"] and user_id != ADMIN_ID:
-            await query.answer("🔒 Таймер заблокирован Создателем!", show_alert=True)
+            await query.answer("🔒 Время заблокировано администратором.",show_alert=True, )
             return
-        curr_idx = timer_cycle.index(settings["timer"]) if settings["timer"] in timer_cycle else 0
-        settings["timer"] = timer_cycle[(curr_idx + 1) % len(timer_cycle)]
-    await asyncio.to_thread(save_gameworld_chat_settings, chat_id, settings)
+        timer_cycle = [5, 10, 15]
+        current = settings.get("timer", 10)
+        if current not in timer_cycle:
+            current = 10
+        current_index = timer_cycle.index(current)
+        settings["timer"] = timer_cycle[ (current_index + 1) % len(timer_cycle)]
+
+    else:
+        await query.answer("Неизвестная кнопка.", show_alert=True)
+        return
+    await asyncio.to_thread(save_gameworld_chat_settings,chat_id, settings, )
     await query.answer()
-    await query.edit_message_reply_markup(reply_markup=build_gameworld_settings_keyboard(settings))
+    rich_html = build_gameworld_settings_rich_html(settings)
+    try:
+        await edit_rich_message(bot_token=context.bot.token,  chat_id=chat_id, message_id=query.message.message_id, html_content=rich_html,  )
+    except BadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            logger.exception( "Не удалось обновить настройки GameWorld: %s", exc,  )
 
 
 async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2090,7 +2145,7 @@ async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TY
                 if not session:
                     break
                 session["current_word_raw"] = raw_word
-                session["current_word_norm"] = normalize_gameworld_text(raw_word)
+                session["current_word_norm"] = raw_word
                 session["word_solved"] = False
                 spaced_word = " ".join(list(raw_word.upper()))
                 await context.bot.send_message( chat_id=chat.id,message_thread_id=thread_id,
@@ -6260,14 +6315,13 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     full_message_text = message.text
     message_text_lower = full_message_text.lower().strip()
 
-
     # === ПРОВЕРКА ОТВЕТА В GAMEWORLD ===
     session_key = (chat_id, getattr(message, "message_thread_id", None))
     if session_key in ACTIVE_GAMEWORLD_ROUNDS:
         session = ACTIVE_GAMEWORLD_ROUNDS[session_key]
         if session.get("current_word_norm") and not session.get("word_solved"):
             user_text_norm = normalize_gameworld_text(full_message_text)
-            if user_text_norm == session["current_word_norm"]:
+            if is_gameworld_answer_correct(full_message_text,session["current_word_raw"]):
                 session["word_solved"] = True
                 settings = await asyncio.to_thread(get_gameworld_chat_settings, chat_id)
                 reward = GAMEWORLD_REWARDS.get(settings["difficulty"], 300)
@@ -6277,8 +6331,6 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
                 await message.reply_text(f"+{reward} 💰 БО! <b>{user_display}</b> быстрее всех на свете!",  parse_mode=ParseMode.HTML )
                 return
 
-
-    
     if user and not user.is_bot:
         from_group = (chat_id == GROUP_CHAT_ID or (AQUATORIA_CHAT_ID and chat_id == AQUATORIA_CHAT_ID))
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
