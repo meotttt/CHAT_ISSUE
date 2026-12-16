@@ -80,6 +80,8 @@ LAV_ISKA_REGEX = re.compile(r"^(лав иска)$", re.IGNORECASE)
 MY_COLLECTION_REGEX = re.compile(r"^(блокнот)$", re.IGNORECASE)
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("apscheduler.scheduler").setLevel(logging.WARNING)
+logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
 
