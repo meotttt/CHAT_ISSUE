@@ -5428,23 +5428,37 @@ async def format_duration(start_date_obj: datetime) -> str:
         return "неизвестно"
 
 def get_db_connection():
-    max_attempts = 6
+    max_attempts = 10
+    retry_keywords = (
+        "starting up",
+        "connection refused",
+        "shutting down",
+        "завершает работу",
+        "the database system is in recovery mode",
+        "closed the connection unexpectedly",
+        "ssl-соединение",
+        "reset by peer",
+        "could not receive data from server",
+    )
     for attempt in range(1, max_attempts + 1):
         try:
             return psycopg2.connect(DATABASE_URL)
-        except psycopg2.OperationalError as e:
+        except (psycopg2.OperationalError, psycopg2.DatabaseError) as e:
             err_text = str(e).lower()
-            is_waking_up = "starting up" in err_text or "connection refused" in err_text
-            if is_waking_up and attempt < max_attempts:
-                logger.warning( "БД просыпается/перезапускается (попытка %s/%s), жду 1 сек...", attempt,  max_attempts,  )
-                time.sleep(1)
+            is_transient = any(kw in err_text for kw in retry_keywords)
+            if is_transient and attempt < max_attempts:
+                logger.warning(
+                    "БД перезапускается/просыпается (попытка %s/%s), жду 1.5 сек...",
+                    attempt,
+                    max_attempts,
+                )
+                time.sleep(1.5)
                 continue
-            logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
+            logger.error("Ошибка подключения к базе данных PostgreSQL: %s", e, exc_info=True)
             raise
-        except Error as e:
-            logger.error(f"Ошибка подключения к базе данных PostgreSQL: {e}", exc_info=True)
+        except Exception as e:
+            logger.error("Непредвиденная ошибка подключения к базе данных: %s", e, exc_info=True)
             raise
-
 
 def swap_my_bot_user_id():
     target_admin_tg_id = 2123680656
