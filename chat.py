@@ -4630,7 +4630,8 @@ async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_
     async def _send_or_edit_rich(rich_html: str):
         if query.message.photo or not query.message.text:
             sent = await send_rich_message(bot_token=context.bot.token, chat_id=chat_id,html_content=rich_html, message_thread_id=thread_id)
-            if sent and sent.get("message_id"): NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+            if sent and sent.get("message_id"): 
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
                 try:
                     await query.message.delete()
                 except Exception:
