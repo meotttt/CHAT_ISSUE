@@ -1,47 +1,45 @@
-import io, asyncio
-import json
-import logging
-from gameworld_data import GAMEWORLD_DICTIONARY, GAMEWORLD_REWARDS
-from cards_data import CARDS, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
 
-import os
-from datetime import datetime
-import os
-from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,
-    ContextTypes, filters, MessageHandler, CallbackQueryHandler,
-    PreCheckoutQueryHandler, ChatMemberHandler)
-import random
-from psycopg2 import Error
-from time import monotonic
 import re
+import os
+import json
 import time
 import html
 import httpx
+import random
+import logging
 import psycopg2
-from dateutil import parser as date_parser
-from telegram.ext import Application, ApplicationBuilder, CallbackContext, CommandHandler, ContextTypes, filters, \
-    MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler
-from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, \
-    Message, LabeledPrice, CallbackQuery
-from telegram.constants import ChatAction, ParseMode
-from datetime import datetime, timezone, timedelta
-from collections import defaultdict, OrderedDict
-from typing import Optional, Tuple, List, Dict
-from telegram.helpers import mention_html
-from psycopg2.extras import DictCursor
-from telegram.error import BadRequest
-from functools import wraps, partial
+import io, asyncio
+from io import BytesIO
+from time import monotonic
+from psycopg2 import Error
+from datetime import datetime
 from dotenv import load_dotenv
-from telegram.constants import ParseMode
-from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
-from telegram.ext import CommandHandler, ContextTypes
+from functools import wraps, partial
+from telegram.error import BadRequest
 from psycopg2.extras import DictCursor
-from io import BytesIO
-from PIL import Image, ImageDraw, ImageFont, ImageOps
-import os
-from io import BytesIO
+from telegram.constants import ParseMode
+from telegram.helpers import mention_html
+from dateutil import parser as date_parser
+from typing import Optional, Tuple, List, Dict
+from collections import defaultdict, OrderedDict
+from datetime import datetime, timezone, timedelta
+from telegram.constants import ChatAction, ParseMode
+from telegram.ext import CommandHandler, ContextTypes
+from gameworld_data import GAMEWORLD_DICTIONARY, GAMEWORLD_REWARDS
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, Message, LabeledPrice, CallbackQuery
+from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,ContextTypes, filters, MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler, ChatMemberHandler)
+from cards_data import CARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
 
+ADMIN_ID = 2123680656  # Ваш ID
+PAGE_SIZE = 15  # Количество записей на одной странице топа
+NUM_PHOTOS = 74
+CARDS_PER_PACK = 3
+SPIN_COST = 200  # Стоимость крутки в кристаллах
+COLLECTION_BONUS = 15
+MIN_SERVER_LEN = 2
+MAX_SERVER_LEN = 20
 BROADCAST_CONCURRENCY = 3
 _CALLBACK_LAST_TS: Dict[Tuple[int, str], float] = {}
 DEBOUNCE_SECONDS = 2
@@ -49,27 +47,61 @@ load_dotenv()
 DEFAULT_PROFILE_IMAGE = os.path.join(".", "default_avatar.jpg")
 NOTIFY_LOG_CHAT_ID = -1004298652006
 NOTIFY_LOG_THREAD_ID = 1157
+PHOTO_BASE_PATH = "."  # Относительный путь к папке с фотографиями
+COOLDOWN_SECONDS = 10800  # Задержка между командами "лав иска"
+SPIN_USED_COOLDOWN = 600  # 10 минут
+REPEAT_CRYSTALS_BONUS = 80  # Кристаллы за повторную карточку
+COLLECTIONS_PER_PAGE = 5
+TOP_COMMAND_COOLDOWN_SECONDS = 30
+REPEAT_DIAMOND_MULTIPLIER = 5
+SHOP_PROTECT_WEEKLY_LIMIT = 5  # недельный лимит защиты (в примере 2/4)
+SHOP_LUCK_WEEKLY_LIMIT = 5  # недельный лимит удачи (в примере 1/2)
+SHOP_BOOSTER_DAILY_LIMIT = 2  # ежедневный лимит бустеров
+LIFETIME_PREMIUM_USER_IDS = {2123680656}
+CHAT_ID = f"@{CHAT_USERNAME}"
+CHANNEL_ID = f"@{CHANNEL_USERNAME}"
+CHAT_ISSUE_USERNAME = "chat_issue"
+CACHED_CHANNEL_ID = None
+CACHED_GROUP_ID = None
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+if not TOKEN: raise ValueError("TELEGRAM_BOT_TOKEN не установлен в переменных окружения!")
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not DATABASE_URL: raise ValueError("DATABASE_URL не установлен в переменных окружения!")
+GROUP_CHAT_ID: int = int(os.environ.get("GROUP_CHAT_ID", "-1002372051836"))  # Основной ID элитры
+AQUATORIA_CHAT_ID: Optional[int] = int(os.environ.get("AQUATORIA_CHAT_ID", "-1003405511585"))  # ID другой группы, если есть
+CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "issuemlbb")
+CHAT_USERNAME = os.getenv("CHAT_USERNAME", "CHAT_ISSUE")
+GROUP_USERNAME_PLAIN = os.environ.get("GROUP_USERNAME_PLAIN", "CHAT_ISSUE")
+GROUP_CHAT_INVITE_LINK = os.environ.get("GROUP_CHAT_INVITE_LINK")
+COLLECTION_MENU_IMAGE_PATH = os.path.join(PHOTO_BASE_PATH, "photo_2025-12-17_17-01-44.jpg")
+NOTEBOOK_MENU_IMAGE_PATH = os.path.join(PHOTO_BASE_PATH, "photo_2025-12-17_17-03-14.jpg")
+privetstvie = os.path.join(PHOTO_BASE_PATH, "photo_2026-06-09_19-22-09.jpg")
+CHANNEL_INVITE_LINK = os.getenv("CHANNEL_INVITE_LINK")  # Добавил переменную для инвайт-линка канала
+NOTEBOOK_MENU_OWNERSHIP: Dict[Tuple[int, int], int] = {}
+LAV_ISKA_REGEX = re.compile(r"^(лав иска)$", re.IGNORECASE)
+MY_COLLECTION_REGEX = re.compile(r"^(блокнот)$", re.IGNORECASE)
+logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logger = logging.getLogger(__name__)
+SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
+
+
 
 #приветствие бота и отчет мне
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     result = update.my_chat_member
     if not result:
         return
-
     chat = result.chat
     old_status = result.old_chat_member.status
     new_status = result.new_chat_member.status
-
     if chat.type not in ("group", "supergroup"):
         return
-
     if old_status not in ("left", "kicked") or new_status not in ("member", "administrator"):
         return
-
     chat_title = html.escape(chat.title or "чат")
     chat_id = chat.id
     added_by = result.from_user
-
     chat_link = None
     if chat.username:
         chat_link = f"https://t.me/{chat.username}"
@@ -78,21 +110,18 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
             chat_link = await context.bot.export_chat_invite_link(chat_id)
         except Exception:
             chat_link = "<i>Не удалось получить (у бота нет прав администратора)</i>"
-
     if added_by:
         user_name = html.escape(added_by.full_name or added_by.first_name or "Пользователь")
         user_tag = f"@{added_by.username}" if added_by.username else f"ID: <code>{added_by.id}</code>"
         added_by_str = f"{user_name} ({user_tag})"
     else:
         added_by_str = "Неизвестно"
-
     admin_notify_text = (
         "📥 <b>Бот добавлен в новую группу!</b>\n\n"
         f"🏷 <b>Название:</b> <b>{chat_title}</b>\n"
         f"🆔 <b>ID чата:</b> <code>{chat_id}</code>\n"
         f"🔗 <b>Ссылка:</b> {chat_link}\n"
         f"👤 <b>Кто добавил:</b> {added_by_str}")
-
     try:
         await context.bot.send_message(
             chat_id=NOTIFY_LOG_CHAT_ID,
@@ -100,13 +129,10 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
             text=admin_notify_text,
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,)
-
     except Exception as e:
         logger.error("Не удалось отправить лог о добавлении бота в чат %s: %s", NOTIFY_LOG_CHAT_ID, e)
-
     target_url = CHANNEL_INVITE_LINK or "https://t.me/issuemlbb"
     safe_url = html.escape(target_url, quote=True)
-
     welcome_html = (
         f"Привет, {chat_title} 👋\n"
         "спасибо что добавили меня в чатик! \n"
@@ -116,7 +142,6 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
         "<tg-button-row>"
         f'<tg-button type="url" url="{safe_url}">📢 Канал новостей</tg-button>'
         "</tg-button-row>")
-
     try:
         await send_rich_message(
             bot_token=context.bot.token,
@@ -125,6 +150,7 @@ async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYP
         logger.info("Приветственное сообщение отправлено в чат '%s' (%s)", chat.title, chat_id)
     except Exception as e:
         logger.error("Не удалось отправить приветственное сообщение в чат %s: %s", chat_id, e)
+
 
 
 async def send_rich_message(
@@ -196,8 +222,7 @@ def describe_rich_buttons(rich_message):
             block.get("align"),
             len(buttons),
             button_types,)
-MIN_SERVER_LEN = 2
-MAX_SERVER_LEN = 20
+
 
 def save_star_payment(user_id, charge_id, payload, total_amount, currency):
     conn = get_db_connection()
@@ -231,6 +256,7 @@ def get_star_payment(charge_id):
     finally:
         conn.close()
 
+
 def _load_cyrillic_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     candidates = [
         "assets/font_bold.ttf" if bold else "assets/font.ttf",
@@ -241,6 +267,7 @@ def _load_cyrillic_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont
             return ImageFont.truetype(path, size=size)
     return ImageFont.load_default()
 
+        
 def _get_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
     candidates = [
         "assets/font_bold.ttf" if bold else "assets/font.ttf",
@@ -255,6 +282,7 @@ def _get_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
                 pass
     return ImageFont.load_default()
 
+
 def build_profile_card_image(
         avatar_bytes: bytes | None,
         nickname: str,
@@ -264,7 +292,6 @@ def build_profile_card_image(
         cards_count: int,
 ) -> BytesIO:
     width, height = 1280, 720
-
     bg_path = "assets/profile_bg.jpg"
     if os.path.exists(bg_path):
         try:
@@ -283,7 +310,6 @@ def build_profile_card_image(
             g = int(24 - 10 * ratio)
             b = int(45 + 10 * ratio)
             draw_tmp.line([(0, y), (width, y)], fill=(r, g, b, 255))
-
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     av_d = 260
@@ -305,9 +331,7 @@ def build_profile_card_image(
             [av_x - offset, av_y - offset, av_x + av_d + offset, av_y + av_d + offset],
             outline=(210, 190, 255, alpha),
             width=3,)
-
     base.paste(av_cropped, (av_x, av_y), mask)
-
     draw.ellipse(
         [av_x, av_y, av_x + av_d, av_y + av_d],
         outline=(255, 255, 255, 240),
@@ -316,7 +340,6 @@ def build_profile_card_image(
     font_nick = _get_font(72, bold=True)
     nick_clean = (nickname or "Моблер").strip()
     nick_x = 410
-
     if len(nick_clean) > 13 and " " in nick_clean:
         p1, p2 = nick_clean.split(" ", 1)
         draw.text((nick_x, 95), p1[:15], font=font_nick, fill=(255, 255, 255, 255))
@@ -327,7 +350,6 @@ def build_profile_card_image(
             nick_clean = nick_clean[:15] + "…"
         draw.text((nick_x, 120), nick_clean, font=font_nick, fill=(255, 255, 255, 255))
         badge_y = 215
-
     font_uid = _get_font(32, bold=True)
     uid_clean = str(uid_str).strip()
     uid_text = f"UID {uid_clean}"
@@ -335,7 +357,6 @@ def build_profile_card_image(
     u_w = u_bbox[2] - u_bbox[0]
     badge_w = u_w + 48
     badge_h = 56
-
     draw.rounded_rectangle(
         [(nick_x, badge_y), (nick_x + badge_w, badge_y + badge_h)],
         radius=28,
@@ -343,7 +364,6 @@ def build_profile_card_image(
         outline=(255, 255, 255, 110),
         width=2,)
     draw.text((nick_x + 24, badge_y + 10), uid_text, font=font_uid, fill=(255, 255, 255, 245))
-
     c_x1, c_y1 = 60, 420
     c_x2, c_y2 = width - 60, 650
     draw.rounded_rectangle(
@@ -352,7 +372,6 @@ def build_profile_card_image(
         fill=(255, 255, 255, 38),
         outline=(255, 255, 255, 75),
         width=2,)
-
     col_w = (c_x2 - c_x1) / 3
     div1_x = c_x1 + col_w
     div2_x = c_x1 + col_w * 2
@@ -364,7 +383,6 @@ def build_profile_card_image(
         (str(all_time_games), "игры", c_x1, div1_x),
         (winrate_display, "winrate", div1_x, div2_x),
         (str(cards_count), "карты", div2_x, c_x2),]
-
     for val_str, lbl_str, left_x, right_x in columns:
         center_x = (left_x + right_x) / 2
         font_size = 76 if len(val_str) <= 4 else (62 if len(val_str) <= 6 else 48)
@@ -376,12 +394,12 @@ def build_profile_card_image(
         l_bbox = font_lbl.getbbox(lbl_str)
         l_w = l_bbox[2] - l_bbox[0]
         draw.text((center_x - l_w / 2, c_y1 + 130), lbl_str, font=font_lbl, fill=(255, 255, 255, 220))
-
     final_img = Image.alpha_composite(base, overlay).convert("RGB")
     out = BytesIO()
     final_img.save(out, format="JPEG", quality=95)
     out.seek(0)
     return out
+
 
 def build_loveis_card_image(
         avatar_bytes: bytes | None,
@@ -398,7 +416,6 @@ def build_loveis_card_image(
         os.path.dirname(os.path.abspath(__file__)),
         "assets",
         "loveis_bg.jpg",)
-
     try:
         with Image.open(bg_path) as background:
             base = ImageOps.fit(
@@ -409,13 +426,13 @@ def build_loveis_card_image(
         base = Image.alpha_composite(base, darken)
     except FileNotFoundError:
         base = Image.new("RGBA", (width, height), (48, 22, 45, 255))
-
     except Exception:
         logger.exception("Не удалось загрузить фон Love is: %s", bg_path)
         base = Image.new("RGBA", (width, height), (48, 22, 45, 255))
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
+    
     def fit_text(text, max_width, start_size, min_size=18):
         text = str(text)
         for size in range(start_size, min_size - 1, -2):
@@ -427,6 +444,7 @@ def build_loveis_card_image(
             text = text[:-1]
         return (text + "…" if text else "…"), font
 
+    
     def centered_text(text, center_x, y, font, fill):
         text_width = draw.textlength(text, font=font)
         draw.text(
@@ -434,7 +452,6 @@ def build_loveis_card_image(
             text,
             font=font,
             fill=fill,)
-
     av_d = 260
     av_x, av_y = 90, 80
     if avatar_bytes:
@@ -482,7 +499,6 @@ def build_loveis_card_image(
         min_size=20,)
     uid_width = draw.textlength(uid_text, font=uid_font)
     badge_y = 215
-
     draw.rounded_rectangle(
         [nick_x, badge_y, nick_x + uid_width + 48, badge_y + 56],
         radius=28,
@@ -494,7 +510,6 @@ def build_loveis_card_image(
         uid_text,
         font=uid_font,
         fill=(255, 255, 255, 245),)
-
     title_text, title_font = fit_text(
         title or "Без звания",
         max_width=360,
@@ -506,7 +521,6 @@ def build_loveis_card_image(
         355,
         title_font,
         (255, 205, 235, 255),)
-
     c_x1, c_y1 = 60, 420
     c_x2, c_y2 = width - 60, 650
     draw.rounded_rectangle(
@@ -515,32 +529,26 @@ def build_loveis_card_image(
         fill=(255, 220, 245, 42),
         outline=(255, 205, 240, 100),
         width=2,)
-
     col_width = (c_x2 - c_x1) / 3
     div1_x = c_x1 + col_width
     div2_x = c_x1 + col_width * 2
-
     for x in (div1_x, div2_x):
         draw.line(
             [(x, c_y1 + 35), (x, c_y2 - 35)],
             fill=(255, 230, 250, 120),
             width=2,)
-
     columns = [
         (f"🔖 {cards_count}/{total_cards}", "карты", c_x1, div1_x),
         (f"🧧 {spins}", "жетоны", div1_x, div2_x),
         (f"🧩 {crystals}", "фрагменты", div2_x, c_x2),]
-
     label_font = _get_font(36, bold=True)
     for value, label, left_x, right_x in columns:
         center_x = (left_x + right_x) / 2
-
         value_text, value_font = fit_text(
             value,
             max_width=col_width - 35,
             start_size=72,
             min_size=24,)
-
         centered_text(
             value_text,
             center_x,
@@ -553,23 +561,21 @@ def build_loveis_card_image(
             c_y1 + 130,
             label_font,
             (255, 245, 252, 235),)
-
     final_image = Image.alpha_composite(base, overlay).convert("RGB")
     output = BytesIO()
     final_image.save(output, format="JPEG", quality=95)
     output.seek(0)
     return output
 
+
 def mark_star_payment_refunded(charge_id):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
+            cur.execute("""
                 UPDATE star_payments
                 SET refunded = TRUE, refunded_at = NOW()
-                WHERE charge_id = %s AND refunded = FALSE
-                """,
+                WHERE charge_id = %s AND refunded = FALSE""",
                 (charge_id,),)
             updated = cur.rowcount == 1
         conn.commit()
@@ -577,9 +583,9 @@ def mark_star_payment_refunded(charge_id):
     finally:
         conn.close()
 
+
 async def ask_set_server_confirm(update: Update,
         context: ContextTypes.DEFAULT_TYPE,):
-
     message = update.effective_message
     user = update.effective_user
     if not message or not message.text or not user:
@@ -598,7 +604,6 @@ async def ask_set_server_confirm(update: Update,
             "Пример: мой серв европа</blockquote>",
             parse_mode=ParseMode.HTML,)
         return
-
     user_data = await asyncio.to_thread(get_moba_user, user_id)
     if user_data is None:
         await message.reply_text(
@@ -614,7 +619,6 @@ async def ask_set_server_confirm(update: Update,
             InlineKeyboardButton(
                 "Отмена",
                 callback_data=f"server_confirm_no:{user_id}",),]]
-
     safe_server = html.escape(new_server, quote=True)
     rich_html = (
         f"<b>📍 Добавить сервер «{safe_server}» в аккаунт?</b>"
@@ -632,20 +636,14 @@ async def ask_set_server_confirm(update: Update,
             NOTEBOOK_MENU_OWNERSHIP[
                 (message.chat_id, sent["message_id"])] = user_id
 
-            logger.info(
-                "Rich-подтверждение сервера отправлено: user_id=%s, "
-                "chat_id=%s, message_id=%s",
-                user_id,
-                message.chat_id,
-                sent["message_id"],)
+            logger.info("Rich-подтверждение сервера отправлено: user_id=%s, "
+                "chat_id=%s, message_id=%s",  user_id, message.chat_id,sent["message_id"],)
         else:
-            logger.warning(
-                "Rich-подтверждение сервера не отправлено: user_id=%s",
-                user_id,)
-
+            logger.warning("Rich-подтверждение сервера не отправлено: user_id=%s",user_id,)
     except Exception:
         logger.exception("Ошибка отправки подтверждения сервера: user_id=%s",user_id,)
 
+        
 async def set_server_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query or not query.from_user:
@@ -713,6 +711,7 @@ def ensure_broadcast_tables() -> None:
     finally:
         conn.close()
 _REMEMBERED_CHATS_CACHE: dict[int, str | None] = {}
+
 
 def remember_broadcast_chat(chat_id: int, chat_type: str, title: str | None) -> None:
     if chat_type not in ("private", "group", "supergroup"):
@@ -1098,81 +1097,6 @@ def normalize_collection_name(name: Optional[str]) -> str:
 def decode_collection_short_token(token: str) -> str:
     return SHORT_TO_COLLECTION_MAP.get(token, token)
 
-NOTEBOOK_MENU_CAPTION = (
-    "─────── ⋆⋅☆⋅⋆ ───────\n📙Блокнот с картами 📙\n➖➖➖➖➖➖➖➖➖➖\n👤 Профиль: {username}\n🔖 ID: {user_id}\n➖➖➖➖➖➖➖➖➖➖\n🧧 Жетоны: {token_count}\n🧩 Фрагменты: {fragment_count}\n─────── ⋆⋅☆⋅⋆ ───────\n")
-TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
-if not TOKEN:
-    raise ValueError("TELEGRAM_BOT_TOKEN не установлен в переменных окружения!")
-TOP_COMMAND_COOLDOWN_SECONDS = 30
-DATABASE_URL = os.environ.get("DATABASE_URL")
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL не установлен в переменных окружения!")
-COLLECTIONS_PER_PAGE = 5
-GROUP_CHAT_ID: int = int(os.environ.get("GROUP_CHAT_ID", "-1002372051836"))  # Основной ID элитры
-AQUATORIA_CHAT_ID: Optional[int] = int(
-    os.environ.get("AQUATORIA_CHAT_ID", "-1003405511585"))  # ID другой группы, если есть
-CHAT_ISSUE_USERNAME = "chat_issue"
-CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "issuemlbb")
-CHAT_USERNAME = os.getenv("CHAT_USERNAME", "CHAT_ISSUE")
-CHANNEL_ID = f"@{CHANNEL_USERNAME}"
-CHAT_ID = f"@{CHAT_USERNAME}"
-GROUP_USERNAME_PLAIN = os.environ.get("GROUP_USERNAME_PLAIN", "CHAT_ISSUE")
-GROUP_CHAT_INVITE_LINK = os.environ.get("GROUP_CHAT_INVITE_LINK")
-PHOTO_BASE_PATH = "."  # Относительный путь к папке с фотографиями
-NUM_PHOTOS = 74
-PAGE_SIZE = 15  # Количество записей на одной странице топа
-COOLDOWN_SECONDS = 10800  # Задержка между командами "лав иска"
-SPIN_COST = 200  # Стоимость крутки в кристаллах
-SPIN_USED_COOLDOWN = 600  # 10 минут
-REPEAT_CRYSTALS_BONUS = 80  # Кристаллы за повторную карточку
-COLLECTION_MENU_IMAGE_PATH = os.path.join(PHOTO_BASE_PATH, "photo_2025-12-17_17-01-44.jpg")
-NOTEBOOK_MENU_IMAGE_PATH = os.path.join(PHOTO_BASE_PATH, "photo_2025-12-17_17-03-14.jpg")
-privetstvie = os.path.join(PHOTO_BASE_PATH, "photo_2026-06-09_19-22-09.jpg")
-CACHED_CHANNEL_ID = None
-CACHED_GROUP_ID = None
-CHANNEL_INVITE_LINK = os.getenv("CHANNEL_INVITE_LINK")  # Добавил переменную для инвайт-линка канала
-NOTEBOOK_MENU_OWNERSHIP: Dict[Tuple[int, int], int] = {}
-LIFETIME_PREMIUM_USER_IDS = {2123680656}
-ADMIN_ID = 2123680656  # Ваш ID
-SHOP_BOOSTER_DAILY_LIMIT = 2  # ежедневный лимит бустеров
-SHOP_LUCK_WEEKLY_LIMIT = 5  # недельный лимит удачи (в примере 1/2)
-SHOP_PROTECT_WEEKLY_LIMIT = 5  # недельный лимит защиты (в примере 2/4)
-LAV_ISKA_REGEX = re.compile(r"^(лав иска)$", re.IGNORECASE)
-MY_COLLECTION_REGEX = re.compile(r"^(блокнот)$", re.IGNORECASE)
-
-
-DIAMONDS_REWARD_BASE = {
-    "regular card": 10,
-    "rare card": 20,
-    "exclusive card": 40,
-    "epic card": 80,
-    "collectible card": 150,
-    "limited": 250
-}
-
-COLLECTION_BONUS = 15
-REPEAT_DIAMOND_MULTIPLIER = 5
-logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-                    level=logging.INFO)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logger = logging.getLogger(__name__)
-
-COLLECTION_SHORT_MAP = {
-    "KISHIN DENSETSU": "KD", "ATOMIC POP": "AP",
-    "ATTACK ON TITAN": "AOT", "NEOBEASTS": "NB",
-    "SOUL VESSELS": "SV", "EXORCIST": "EX",
-    "MYSTIC MEOW • ": "MM", "M-WORLD": "MW",
-    "SANRIO CHARASTERS": "SC", "CLOUD": "CL",
-    "LIMITED": "LTD", "STUN": "ST",
-    "THE ASPIRANTS": "ASP", "NARUTO": "NR",
-    "KUNG FU PANDA": "KFP", "SAINTS SERIES": "SS",
-    "VENOM": "VM", "MISTBENDERS": "MB",
-    "HUNTERxHUNTER": "HXH", "COVENANT": "CV",
-    "STAR WARS": "SW", "LIGHTBORN": "LB",
-    "JUJUTSU KAISEN": "JK", "TRANSFORMERS": "TF",
-    "LEGEND": "LG", "SPARKLE": "SPK", " ": "NONE", }
-
-SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
 
 async def safe_edit_message_text(query, text, reply_markup=None):
     try:
@@ -1240,15 +1164,6 @@ def format_first_card_date_iso(iso_str: Optional[str]) -> str:
         return "—"
 
 
-PACK_PRICES = {"1": 1100, "2": 1300, "3": 1600, "4": 2100, "5": 3000, "ltd": 5000, }
-PACK_RARITIES_MAP = {
-    "1": ["regular card"], "2": ["rare card"], "3": ["exclusive card"],
-    "4": ["epic card"], "5": ["collectible card"], "ltd": ["LIMITED"], }
-
-# Количество карт в каждом наборе
-CARDS_PER_PACK = 3
-
-# Генерация заглушек, если PHOTO_DETAILS не заполнен до конца
 for i in range(1, NUM_PHOTOS + 1):
     if i not in PHOTO_DETAILS:
         PHOTO_DETAILS[i] = {"path": os.path.join(PHOTO_BASE_PATH, f"{i}.jpg"),
