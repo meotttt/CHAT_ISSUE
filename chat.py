@@ -4620,11 +4620,25 @@ async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     message_id = query.message.message_id
+    thread_id = getattr(query.message, "message_thread_id", None)
     if query.data == "ignore_me":
         return
     cb_base = (query.data or "moba_my_cards").rsplit("_", 1)[0]
     if is_recent_callback(user_id, cb_base):
         return
+
+    async def _send_or_edit_rich(rich_html: str):
+        if query.message.photo or not query.message.text:
+            sent = await send_rich_message(bot_token=context.bot.token, chat_id=chat_id,html_content=rich_html, message_thread_id=thread_id)
+            if sent and sent.get("message_id"): NOTEBOOK_MENU_OWNERSHIP[(chat_id, sent["message_id"])] = user_id
+                try:
+                    await query.message.delete()
+                except Exception:
+                    pass
+        else:
+            result = await edit_rich_message(bot_token=context.bot.token,chat_id=chat_id,message_id=message_id, html_content=rich_html)
+            if result is not None and result is not False:
+                NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
     current_page = 0
     if query.data and query.data.startswith("moba_collections_page_"):
         try:
@@ -4633,30 +4647,22 @@ async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_
             current_page = 0
     rows = await asyncio.to_thread(get_user_inventory, user_id)
     if not rows:
-        text = ("<b>🃏 У тебя нет карт</b>"
-            "<blockquote>Получи карту командой «моба»</blockquote>"  )
-        keyboard = [ [InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards", ) ]]
-        rich_html = text + inline_rows_to_rich_html(keyboard)
-        result = await edit_rich_message(
-            bot_token=context.bot.token,
-            chat_id=chat_id,
-            message_id=message_id,
-            html_content=rich_html, )
-        if result is not None:
-            NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+        text = ( "<b>🃏 У тебя нет карт</b>"
+            "<blockquote>Получи карту командой «моба»</blockquote>" )
+        keyboard = [[InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards")]]
+        await _send_or_edit_rich(text + inline_rows_to_rich_html(keyboard))
         return
-
-    excluded_names = {"",  " ", "z", "common", "обычная","none",  "common card","regular card", }
+    excluded_names = {"", " ", "z", "common", "обычная", "none", "common card", "regular card"}
     collections_data = {}
     for r in rows:
         col = r.get("collection")
         if not col:
             continue
         col_stripped = col.strip()
-        col_lower = col_stripped.lower()
-        if not col_stripped or col_lower in excluded_names:
+        if not col_stripped or col_stripped.lower() in excluded_names:
             continue
-        total_in_col = sum(1 for cid, cdata in CARDS.items()
+        total_in_col = sum(
+            1 for cid, cdata in CARDS.items()
             if (cdata.get("collection") or "").strip() == col_stripped)
         if total_in_col == 0:
             continue
@@ -4668,41 +4674,38 @@ async def handle_moba_collections(update: Update, context: ContextTypes.DEFAULT_
             "У вас пока нет карт, принадлежащих к тематическим коллекциям.\n\n"
             "Все имеющиеся у вас обычные карты можно посмотреть "
             "в разделе <b>«Все карты»</b>!"
-            "</blockquote>")
-        keyboard = [  [InlineKeyboardButton( "< Назад к картам",  callback_data="moba_my_cards",  )  ] ]
+            "</blockquote>" )
+        keyboard = [[InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards")]]
     else:
         total_collections = len(sorted_collection_names)
-        total_pages = ( total_collections + COLLECTIONS_PER_PAGE - 1) // COLLECTIONS_PER_PAGE
+        total_pages = (total_collections + COLLECTIONS_PER_PAGE - 1) // COLLECTIONS_PER_PAGE
         current_page = max(0, min(current_page, total_pages - 1))
         start_index = current_page * COLLECTIONS_PER_PAGE
-        end_index = min( start_index + COLLECTIONS_PER_PAGE, total_collections,)
+        end_index = min(start_index + COLLECTIONS_PER_PAGE, total_collections)
         collections_on_page = sorted_collection_names[start_index:end_index]
         keyboard = []
         for col_name in collections_on_page:
             ids = collections_data[col_name]
-            total_in_col = sum( 1 for cid, cdata in CARDS.items() if (cdata.get("collection") or "").strip() == col_name)
-            owned_unique = len(ids)
-            btn_text = f"{col_name} ({owned_unique}/{total_in_col})"
+            total_in_col = sum(
+                1 for cid, cdata in CARDS.items()
+                if (cdata.get("collection") or "").strip() == col_name)
+            btn_text = f"{col_name} ({len(ids)}/{total_in_col})"
             short_token = COLLECTION_SHORT_MAP.get(col_name, col_name)
-            callback_data_for_button = f"moba_view_col_{short_token}_0"
-            keyboard.append([  InlineKeyboardButton(  btn_text, callback_data=callback_data_for_button, )])
+            keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"moba_view_col_{short_token}_0")])
         pagination_buttons = []
         if current_page > 0:
-            pagination_buttons.append( InlineKeyboardButton("< Назад",  callback_data=f"moba_collections_page_{current_page - 1}", ) )
+            pagination_buttons.append(InlineKeyboardButton("< Назад", callback_data=f"moba_collections_page_{current_page - 1}")            )
         if total_pages > 1:
-            pagination_buttons.append(  InlineKeyboardButton(  f"{current_page + 1}/{total_pages}",  callback_data="ignore_me",  )  )
+            pagination_buttons.append(InlineKeyboardButton(f"{current_page + 1}/{total_pages}", callback_data="ignore_me"))
         if current_page < total_pages - 1:
-            pagination_buttons.append( InlineKeyboardButton(  "Вперед >", callback_data=f"moba_collections_page_{current_page + 1}", ) )
+            pagination_buttons.append(InlineKeyboardButton("Вперед >", callback_data=f"moba_collections_page_{current_page + 1}")            )
         if pagination_buttons:
             keyboard.append(pagination_buttons)
-        keyboard.append([ InlineKeyboardButton(  "< Назад к картам", callback_data="moba_my_cards", ) ])
-        text = (    "❤️‍🔥 <b>Ваши коллекции</b>"   "<blockquote>Выберите коллекцию для просмотра</blockquote>" )
+        keyboard.append([InlineKeyboardButton("< Назад к картам", callback_data="moba_my_cards")])
+        text = "❤️‍🔥 <b>Ваши коллекции</b><blockquote>Выберите коллекцию для просмотра</blockquote>"
         if total_pages > 1:
             text += f"<i>Страница {current_page + 1} из {total_pages}</i>"
-    rich_html = text + inline_rows_to_rich_html(keyboard)
-    result = await edit_rich_message( bot_token=context.bot.token,  chat_id=chat_id,  message_id=message_id,  html_content=rich_html, )
-    if result is not None:
-        NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
+    await _send_or_edit_rich(text + inline_rows_to_rich_html(keyboard))
 
 
 async def moba_view_collection_cards(update: Update, context: ContextTypes.DEFAULT_TYPE):
