@@ -1,4 +1,3 @@
-
 import re
 import os
 import json
@@ -34,7 +33,6 @@ from cards_data import CARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_
 
 ADMIN_ID = 2123680656  # Ваш ID
 PAGE_SIZE = 15  # Количество записей на одной странице топа
-NUM_PHOTOS = 74
 CARDS_PER_PACK = 3
 SPIN_COST = 200  # Стоимость крутки в кристаллах
 COLLECTION_BONUS = 15
@@ -60,6 +58,7 @@ SHOP_BOOSTER_DAILY_LIMIT = 2  # ежедневный лимит бустеров
 LIFETIME_PREMIUM_USER_IDS = {2123680656}
 CHAT_USERNAME = os.getenv("CHAT_USERNAME", "CHAT_ISSUE")
 CHAT_ID = f"@{CHAT_USERNAME}"
+CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "issuemlbb")
 CHANNEL_ID = f"@{CHANNEL_USERNAME}"
 CHAT_ISSUE_USERNAME = "chat_issue"
 CACHED_CHANNEL_ID = None
@@ -70,7 +69,6 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 if not DATABASE_URL: raise ValueError("DATABASE_URL не установлен в переменных окружения!")
 GROUP_CHAT_ID: int = int(os.environ.get("GROUP_CHAT_ID", "-1002372051836"))  # Основной ID элитры
 AQUATORIA_CHAT_ID: Optional[int] = int(os.environ.get("AQUATORIA_CHAT_ID", "-1003405511585"))  # ID другой группы, если есть
-CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "issuemlbb")
 GROUP_USERNAME_PLAIN = os.environ.get("GROUP_USERNAME_PLAIN", "CHAT_ISSUE")
 GROUP_CHAT_INVITE_LINK = os.environ.get("GROUP_CHAT_INVITE_LINK")
 COLLECTION_MENU_IMAGE_PATH = os.path.join(PHOTO_BASE_PATH, "photo_2025-12-17_17-01-44.jpg")
@@ -84,7 +82,6 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
-
 
 
 #приветствие бота и отчет мне
