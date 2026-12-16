@@ -2220,6 +2220,7 @@ async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TY
         parse_mode=ParseMode.HTML )
     await asyncio.sleep(2.5)
     async def run_game():
+        session = ACTIVE_GAMEWORLD_ROUNDS.get(session_key)
         try:
             for idx, raw_word in enumerate(selected_words, start=1):
                 session = ACTIVE_GAMEWORLD_ROUNDS.get(session_key)
