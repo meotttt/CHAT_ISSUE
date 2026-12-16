@@ -2188,98 +2188,222 @@ async def stop_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYP
     else:
         await msg.reply_text(" <b>Игра остановлена!</b>", parse_mode=ParseMode.HTML)
 
-async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def start_gameworld_round(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     chat = update.effective_chat
     msg = update.effective_message
-    if not chat:
+    user = update.effective_user
+
+    if not chat or not msg or not user:
         return
+
     thread_id = getattr(msg, "message_thread_id", None)
     session_key = (chat.id, thread_id)
+
     if session_key in ACTIVE_GAMEWORLD_ROUNDS:
-        await msg.reply_text("⏳ Игра в этом чате уже идёт! Дождитесь окончания текущего раунда.")
+        await msg.reply_text(
+            "⏳ Игра в этом чате уже идёт!\n"
+            "Остановить игру можно командой /stopgameworld."
+        )
         return
-    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat.id)
-    diff = settings["difficulty"]
-    mode = settings["mode"]
-    timer_val = settings["timer"]
-    reward_per_word = GAMEWORLD_REWARDS.get(diff, 300)
-    word_pool = GAMEWORLD_DICTIONARY.get((mode, diff)) or GAMEWORLD_DICTIONARY[("words", "сложно")]
+
+    settings = await asyncio.to_thread(
+        get_gameworld_chat_settings,
+        chat.id,
+    )
+
+    diff = settings.get("difficulty", "легко")
+    mode = settings.get("mode", "words")
+    timer_val = int(settings.get("timer", 10))
+    reward_per_word = GAMEWORLD_REWARDS.get(diff, 150)
+
+    word_pool = (
+        GAMEWORLD_DICTIONARY.get((mode, diff))
+        or GAMEWORLD_DICTIONARY.get(("words", "легко"))
+        or []
+    )
+
+    if not word_pool:
+        await msg.reply_text(
+            "❌ Для выбранных настроек пока нет слов."
+        )
+        return
+
     total_words_in_round = 10
-    selected_words = random.sample(word_pool, min(total_words_in_round, len(word_pool)))
-    ACTIVE_GAMEWORLD_ROUNDS[session_key] = {"current_word_raw": "",
+    selected_words = random.sample(
+        word_pool,
+        min(total_words_in_round, len(word_pool)),
+    )
+
+    session = {
+        "starter_id": user.id,
+        "current_word_raw": "",
         "current_word_norm": "",
         "word_solved": False,
-        "scores": {},      # user_id: {"name": str, "points": int}
-        "task": None }
+        "solved_event": asyncio.Event(),
+        "countdown_msgs": [],
+        "scores": {},
+        "task": None,
+        "total_words": len(selected_words),
+        "solved_words": 0,
+        "total_response_time": 0.0,
+        "word_started_at": None,
+        "difficulty": diff,
+        "mode": mode,
+        "timer": timer_val,
+        "reward_per_word": reward_per_word,
+    }
+
+    ACTIVE_GAMEWORLD_ROUNDS[session_key] = session
+
     await msg.reply_text(
         f"🎮 <b>Игра «Спринт Слов» начинается!</b>\n"
-        f"<blockquote>Сложность: <b>{diff.upper()}</b> | Таймер: <b>{timer_val} сек</b>\n"
+        f"<blockquote>"
+        f"Сложность: <b>{html.escape(diff.upper())}</b>\n"
+        f"Режим: <b>{'Слова' if mode == 'words' else 'Словосочетания'}</b>\n"
+        f"Время на слово: <b>{timer_val} сек.</b>\n"
         f"Награда за слово: <b>+{reward_per_word} 💰 БО</b>\n"
-        f"Всего раундов: <b>{len(selected_words)}</b></blockquote>\n"
-        f"<i>Приготовьтесь писать быстрее всех!</i>",
-        parse_mode=ParseMode.HTML )
-    await asyncio.sleep(2.5)
+        f"Всего слов: <b>{len(selected_words)}</b>"
+        f"</blockquote>\n"
+        "Приготовьтесь писать быстрее всех!",
+        parse_mode=ParseMode.HTML,
+    )
+
     async def run_game():
-        session = ACTIVE_GAMEWORLD_ROUNDS.get(session_key)
         try:
+            await asyncio.sleep(2.5)
+
             for idx, raw_word in enumerate(selected_words, start=1):
-                session = ACTIVE_GAMEWORLD_ROUNDS.get(session_key)
-                if not session:
-                    break
-                session["current_word_raw"] = raw_word
-                session["current_word_norm"] = raw_word
-                session["word_solved"] = False
-                session["word_started_at"] = monotonic()
-                if session.get("solved_event"):
-                    session["solved_event"].clear()
+                current_session = ACTIVE_GAMEWORLD_ROUNDS.get(session_key)
+
+                if not current_session:
+                    return
+
+                current_session["current_word_raw"] = raw_word
+                current_session["current_word_norm"] = raw_word
+                current_session["word_solved"] = False
+                current_session["word_started_at"] = monotonic()
+                current_session["countdown_msgs"] = []
+
+                current_session["solved_event"].clear()
+
                 spaced_word = " ".join(raw_word.upper())
+
                 await context.bot.send_message(
                     chat_id=chat.id,
                     message_thread_id=thread_id,
-                    text=( "Напиши следующее слово быстрее остальных!\n"
+                    text=(
+                        "Напиши следующее слово быстрее остальных!\n"
                         f"Осталось слов: "
                         f"<b>{len(selected_words) - idx + 1}</b>\n\n"
                         f"⌨️ <b>Слово {idx}</b>\n"
-                        f"<code>{spaced_word}</code>" ),
-                    parse_mode=ParseMode.HTML,   )
+                        f"<code>{html.escape(spaced_word)}</code>"
+                    ),
+                    parse_mode=ParseMode.HTML,
+                )
+
                 step = 5
                 elapsed = 0
+
                 while elapsed < timer_val:
                     wait_sec = min(step, timer_val - elapsed)
+
                     try:
-                        await asyncio.wait_for(  session["solved_event"].wait(), timeout=wait_sec, )
+                        await asyncio.wait_for(
+                            current_session["solved_event"].wait(),
+                            timeout=wait_sec,
+                        )
                         break
                     except asyncio.TimeoutError:
                         pass
+
                     elapsed += wait_sec
-                    if session.get("word_solved"):
+
+                    if current_session.get("word_solved"):
                         break
-                    await _delete_gameworld_countdown_msgs( context.bot,   chat.id,   session,  )
+
+                    await _delete_gameworld_countdown_msgs(
+                        context.bot,
+                        chat.id,
+                        current_session,
+                    )
+
                     remaining = timer_val - elapsed
+
                     if remaining in (5, 10):
-                        try:
-                            countdown_message = await context.bot.send_message( chat_id=chat.id,  message_thread_id=thread_id,text=f"— Осталось {remaining} секунд….", )
-                            session.setdefault(  "countdown_msgs",    [], ).append(countdown_message)
-                        except Exception as send_error:
-                            logger.warning(  "Ошибка отправки таймера GameWorld: %s",send_error, )
-                await _delete_gameworld_countdown_msgs( context.bot,  chat.id,  session, )
-                if not session.get("word_solved"):
-                    await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id,
-                        text=( "⏰ <b>Время вышло!</b> "
+                        countdown_message = await context.bot.send_message(
+                            chat_id=chat.id,
+                            message_thread_id=thread_id,
+                            text=f"— Осталось {remaining} секунд….",
+                        )
+
+                        current_session.setdefault(
+                            "countdown_msgs",
+                            [],
+                        ).append(countdown_message)
+
+                await _delete_gameworld_countdown_msgs(
+                    context.bot,
+                    chat.id,
+                    current_session,
+                )
+
+                if not current_session.get("word_solved"):
+                    await context.bot.send_message(
+                        chat_id=chat.id,
+                        message_thread_id=thread_id,
+                        text=(
+                            "⏰ <b>Время вышло!</b>\n"
                             "Никто не успел написать.\n"
-                            f"Правильный ответ: <code>{html.escape(raw_word)}</code>"  ), parse_mode=ParseMode.HTML,  )
-                session["current_word_raw"] = ""
-                session["current_word_norm"] = ""
-                session["word_started_at"] = None
-                await _delete_gameworld_countdown_msgs(     context.bot,  chat.id, session, )
+                            f"Правильный ответ: "
+                            f"<code>{html.escape(raw_word)}</code>"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                    )
+
+                current_session["current_word_raw"] = ""
+                current_session["current_word_norm"] = ""
+                current_session["word_started_at"] = None
+
                 await asyncio.sleep(2.5)
+
+            ACTIVE_GAMEWORLD_ROUNDS.pop(session_key, None)
+
+            await context.bot.send_message(
+                chat_id=chat.id,
+                message_thread_id=thread_id,
+                text="🏁 <b>Раунд завершён!</b>",
+                parse_mode=ParseMode.HTML,
+            )
+
         except asyncio.CancelledError:
-            await _delete_gameworld_countdown_msgs( context.bot, chat.id,  session,  )
+            await _delete_gameworld_countdown_msgs(
+                context.bot,
+                chat.id,
+                session,
+            )
             raise
+
         except Exception as error:
-            logger.exception( "Ошибка игрового цикла GameWorld: %s",  error, )
-            await _delete_gameworld_countdown_msgs(   context.bot,  chat.id, session,)
-            ACTIVE_GAMEWORLD_ROUNDS.pop( session_key, None, )
+            logger.exception(
+                "Ошибка игрового цикла GameWorld: %s",
+                error,
+            )
+
+            await _delete_gameworld_countdown_msgs(
+                context.bot,
+                chat.id,
+                session,
+            )
+
+            ACTIVE_GAMEWORLD_ROUNDS.pop(
+                session_key,
+                None,
+            )
+
+    session["task"] = asyncio.create_task(run_game())
 
 
 async def get_user_chat_membership_status(user_id: int, chat_username: str, context: ContextTypes.DEFAULT_TYPE) -> bool:
