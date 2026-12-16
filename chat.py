@@ -1994,23 +1994,23 @@ def is_gameworld_answer_correct(answer: str, original_word: str) -> bool:
 
 
 def build_gameworld_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
-    diff_labels = {"легко": "🟢 Легко", "нормально": "🟡 Нормально", "сложно": "🔴 Сложно", "хард": "💀 Хард"}
+    diff_labels = {"легко": "Легко", "нормально": "Нормально", "сложно": "Сложно", "хард": "Хард"}
     mode_labels = {"words": "🔤 Слова", "phrases": "📑 Словосочетания"}
     lock_diff_icon = "🔒" if settings["lock_difficulty"] else "🔓"
     lock_mode_icon = "🔒" if settings["lock_mode"] else "🔓"
     lock_timer_icon = "🔒" if settings["lock_timer"] else "🔓"
-    kb = [[ InlineKeyboardButton(f"Сложность: {diff_labels.get(settings['difficulty'], '🔴 Сложно')}", callback_data="gw_toggle_diff"),
+    kb = [[ InlineKeyboardButton(f"Сложность: {diff_labels.get(settings['difficulty'], 'Сложно')}", callback_data="gw_toggle_diff"),
          InlineKeyboardButton(lock_diff_icon, callback_data="gw_lock_diff") ],
-        [InlineKeyboardButton(f"Тип: {mode_labels.get(settings['mode'], '🔤 Слова')}", callback_data="gw_toggle_mode"),
+        [InlineKeyboardButton(f"Тип: {mode_labels.get(settings['mode'], 'Слова')}", callback_data="gw_toggle_mode"),
         InlineKeyboardButton(lock_mode_icon, callback_data="gw_lock_mode") ],
-        [ InlineKeyboardButton(f"Время: ⏱ {settings['timer']} сек", callback_data="gw_toggle_timer"),
+        [ InlineKeyboardButton(f"Время: {settings['timer']} сек", callback_data="gw_toggle_timer"),
           InlineKeyboardButton(lock_timer_icon, callback_data="gw_lock_timer") ] ]
     return InlineKeyboardMarkup(kb)
 
 
 def build_gameworld_settings_rich_html(settings: dict) -> str:
-    difficulty_labels = {  "легко": "🟢 Легко", "нормально": "🟡 Нормально",   "сложно": "🔴 Сложно", "хард": "💀 Хард",}
-    mode_labels = { "words": "🔤 Слова", "phrases": "📑 Словосочетания", }
+    difficulty_labels = {  "легко": "Легко", "нормально": "Нормально",   "сложно": "Сложно", "хард": "Хард",}
+    mode_labels = { "words": "Слова", "phrases": " Словосочетания", }
     diff_lock_style = "danger" if settings.get("lock_difficulty") else "primary"
     mode_lock_style = "danger" if settings.get("lock_mode") else "primary"
     timer_lock_style = "danger" if settings.get("lock_timer") else "primary"
@@ -2024,14 +2024,14 @@ def build_gameworld_settings_rich_html(settings: dict) -> str:
         "</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="callback_data" data="gw_toggle_diff" style="primary">'
-        f'Сложность: {difficulty_labels.get(settings.get("difficulty", "легко"), "🟢 Легко")}'
+        f'Сложность: {difficulty_labels.get(settings.get("difficulty", "легко"), "Легко")}'
         "</tg-button>"
         f'<tg-button type="callback_data" data="gw_lock_diff" style="{diff_lock_style}">'
         f"{diff_lock_icon}</tg-button>"
         "</tg-button-row>"
         "<tg-button-row>"
         f'<tg-button type="callback_data" data="gw_toggle_mode" style="primary">'
-        f'Тип: {mode_labels.get(settings.get("mode", "words"), "🔤 Слова")}'
+        f'Тип: {mode_labels.get(settings.get("mode", "words"), "Слова")}'
         "</tg-button>"
         f'<tg-button type="callback_data" data="gw_lock_mode" style="{mode_lock_style}">'
         f"{mode_lock_icon}</tg-button>"
@@ -2056,7 +2056,7 @@ async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFA
     lock_field_map = {  "diff": "lock_difficulty", "difficulty": "lock_difficulty", "mode": "lock_mode", "timer": "lock_timer", }
     if data.startswith("gw_lock_"):
         if user_id != ADMIN_ID:
-            await query.answer("⛔️ Изменять замочки может только Создатель.", show_alert=True)
+            await query.answer("Заблокировать настройку может только админ", show_alert=True)
             return
         field = data.replace("gw_lock_", "", 1)
         lock_key = lock_field_map.get(field)
@@ -2066,7 +2066,7 @@ async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFA
         settings[lock_key] = not settings[lock_key]
     elif data == "gw_toggle_diff":
         if settings.get("lock_difficulty") and user_id != ADMIN_ID:
-            await query.answer("🔒 Сложность заблокирована Создателем.", show_alert=True)
+            await query.answer("🔒 Сложность заблокирована админом", show_alert=True)
             return
         diff_cycle = ["легко", "нормально", "сложно", "хард"]
         current = settings.get("difficulty", "легко")
@@ -2075,7 +2075,7 @@ async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFA
         settings["difficulty"] = diff_cycle[(diff_cycle.index(current) + 1) % len(diff_cycle)]
     elif data == "gw_toggle_mode":
         if settings.get("lock_mode") and user_id != ADMIN_ID:
-            await query.answer("🔒 Тип задания заблокирован Создателем.", show_alert=True)
+            await query.answer("🔒 Тип задания заблокирован админом", show_alert=True)
             return
         mode_cycle = ["words", "phrases"]
         current = settings.get("mode", "words")
@@ -2084,7 +2084,7 @@ async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFA
         settings["mode"] = mode_cycle[(mode_cycle.index(current) + 1) % len(mode_cycle)]
     elif data == "gw_toggle_timer":
         if settings.get("lock_timer") and user_id != ADMIN_ID:
-            await query.answer("🔒 Время заблокировано Создателем.", show_alert=True)
+            await query.answer("🔒 Время заблокировано админом", show_alert=True)
             return
         timer_cycle = [5, 10, 15]
         current = settings.get("timer", 10)
