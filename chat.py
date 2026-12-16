@@ -7,7 +7,7 @@ import httpx
 import random
 import logging
 import psycopg2
-import io, asyncio
+import io, asyncioё
 from io import BytesIO
 from time import monotonic
 from psycopg2 import Error
@@ -2017,31 +2017,27 @@ def build_gameworld_settings_rich_html(settings: dict) -> str:
     diff_lock_icon = "🔒" if settings.get("lock_difficulty") else "🔓"
     mode_lock_icon = "🔒" if settings.get("lock_mode") else "🔓"
     timer_lock_icon = "🔒" if settings.get("lock_timer") else "🔓"
-    return ("<b>⚙️ Настройки игры «Тайп спринт»</b>"
+    return (
+        "<b>⚙️ Настройки игры «Спринт слов»</b>"
         "<blockquote>"
-        "Нажимай на значение, чтобы изменить его<br>"
+        "Нажимай на настройку слева, чтобы изменить её.<br>"
+        "Замочек справа запрещает изменение настройки в этом чате."
         "</blockquote>"
         "<tg-button-row>"
-        f'<tg-button type="callback_data" data="gw_toggle_diff" style="primary">'
-        f'Сложность: {difficulty_labels.get(settings.get("difficulty", "легко"), "Легко")}'
-        "</tg-button>"
-        f'<tg-button type="callback_data" data="gw_lock_diff" style="{diff_lock_style}">'
-        f"{diff_lock_icon}</tg-button>"
+        f'<tg-button type="callback_data" data="gw_toggle_diff">'
+        f"Сложность: {difficulty}</tg-button>"
+        f'{lock_button("diff", bool(settings.get("lock_difficulty")))}'
         "</tg-button-row>"
         "<tg-button-row>"
-        f'<tg-button type="callback_data" data="gw_toggle_mode" style="primary">'
-        f'Тип: {mode_labels.get(settings.get("mode", "words"), "Слова")}'
-        "</tg-button>"
-        f'<tg-button type="callback_data" data="gw_lock_mode" style="{mode_lock_style}">'
-        f"{mode_lock_icon}</tg-button>"
+        f'<tg-button type="callback_data" data="gw_toggle_mode">'
+        f"Тип: {mode}</tg-button>"
+        f'{lock_button("mode", bool(settings.get("lock_mode")))}'
         "</tg-button-row>"
         "<tg-button-row>"
-        f'<tg-button type="callback_data" data="gw_toggle_timer" style="primary">'
-        f'Время: ⏱ {settings.get("timer", 10)} сек'
-        "</tg-button>"
-        f'<tg-button type="callback_data" data="gw_lock_timer" style="{timer_lock_style}">'
-        f"{timer_lock_icon}</tg-button>"
-        "</tg-button-row>" )
+        f'<tg-button type="callback_data" data="gw_toggle_timer">'
+        f"Время: ⏱️ {timer} сек</tg-button>"
+        f'{lock_button("timer", bool(settings.get("lock_timer")))}'
+        "</tg-button-row>")
 
 
 async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2051,7 +2047,7 @@ async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFA
     user_id = query.from_user.id
     chat_id = query.message.chat_id
     data = query.data or ""
-    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat_id)
+    settings = await asyncio.to_thread(  get_gameworld_chat_settings,  chat_id,  )
     lock_field_map = {  "diff": "lock_difficulty", "difficulty": "lock_difficulty", "mode": "lock_mode", "timer": "lock_timer", }
     if data.startswith("gw_lock_"):
         if user_id != ADMIN_ID:
