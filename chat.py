@@ -1995,15 +1995,15 @@ def is_gameworld_answer_correct(answer: str, original_word: str) -> bool:
 
 def build_gameworld_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
     diff_labels = {"легко": "Легко", "нормально": "Нормально", "сложно": "Сложно", "хард": "Хард"}
-    mode_labels = {"words": "🔤 Слова", "phrases": "📑 Словосочетания"}
+    mode_labels = {"words": "Слова", "phrases": " Словосочетания"}
     lock_diff_icon = "🔒" if settings["lock_difficulty"] else "🔓"
     lock_mode_icon = "🔒" if settings["lock_mode"] else "🔓"
     lock_timer_icon = "🔒" if settings["lock_timer"] else "🔓"
-    kb = [[ InlineKeyboardButton(f"Сложность: {diff_labels.get(settings['difficulty'], 'Сложно')}", callback_data="gw_toggle_diff"),
+    kb = [[ InlineKeyboardButton(f"{diff_labels.get(settings['difficulty'], 'Сложно')}", callback_data="gw_toggle_diff"),
          InlineKeyboardButton(lock_diff_icon, callback_data="gw_lock_diff") ],
-        [InlineKeyboardButton(f"Тип: {mode_labels.get(settings['mode'], 'Слова')}", callback_data="gw_toggle_mode"),
+        [InlineKeyboardButton(f"{mode_labels.get(settings['mode'], 'Слова')}", callback_data="gw_toggle_mode"),
         InlineKeyboardButton(lock_mode_icon, callback_data="gw_lock_mode") ],
-        [ InlineKeyboardButton(f"Время: {settings['timer']} сек", callback_data="gw_toggle_timer"),
+        [ InlineKeyboardButton(f"{settings['timer']} сек", callback_data="gw_toggle_timer"),
           InlineKeyboardButton(lock_timer_icon, callback_data="gw_lock_timer") ] ]
     return InlineKeyboardMarkup(kb)
 
@@ -2017,10 +2017,9 @@ def build_gameworld_settings_rich_html(settings: dict) -> str:
     diff_lock_icon = "🔒" if settings.get("lock_difficulty") else "🔓"
     mode_lock_icon = "🔒" if settings.get("lock_mode") else "🔓"
     timer_lock_icon = "🔒" if settings.get("lock_timer") else "🔓"
-    return ("<b>⚙️ Настройки игры «Спринт Слов»</b>"
+    return ("<b>⚙️ Настройки игры «Тайп спринт»</b>"
         "<blockquote>"
-        "Нажимай на левую кнопку, чтобы изменить значение.<br>"
-        "Замочек справа блокирует настройку для игроков."
+        "Нажимай на значение, чтобы изменить его<br>"
         "</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="callback_data" data="gw_toggle_diff" style="primary">'
