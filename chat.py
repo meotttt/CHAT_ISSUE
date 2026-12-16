@@ -2166,7 +2166,7 @@ async def stop_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYP
     if not session:
         await msg.reply_text("Сейчас нет активной игры GameWorld.")
         return
-     can_stop = (   (chat.type == "private" and chat.id == user.id)  or user.id == ADMIN_ID or user.id == session.get("starter_id") )
+    can_stop = (   (chat.type == "private" and chat.id == user.id)  or user.id == ADMIN_ID or user.id == session.get("starter_id") )
     if not can_stop and chat.type in ("group", "supergroup"):
         try:
             member = await context.bot.get_chat_member(chat.id, user.id)
