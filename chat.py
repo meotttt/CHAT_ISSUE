@@ -2186,7 +2186,8 @@ async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TY
                         break
                     remaining = timer_val - elapsed
                     if remaining in (5, 10):
-                        cd_msg = await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id,text=f"— Осталось {remaining} секунд….",)  session["countdown_msgs"].append(cd_msg)
+                        cd_msg = await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id,text=f"— Осталось {remaining} секунд….",)
+                        session["countdown_msgs"].append(cd_msg)
                 await _delete_gameworld_countdown_msgs(context.bot, chat.id, session)
                 if not session.get("word_solved"):
                     await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id,  text=f"⏰ <b>Время вышло!</b> Никто не успел написать.\nПравильный ответ: <code>{raw_word}</code>", parse_mode=ParseMode.HTML,)
