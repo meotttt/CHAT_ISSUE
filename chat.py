@@ -7,7 +7,7 @@ import httpx
 import random
 import logging
 import psycopg2
-import io, asyncioё
+import io, asyncio
 from io import BytesIO
 from time import monotonic
 from psycopg2 import Error
