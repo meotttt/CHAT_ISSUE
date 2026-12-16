@@ -1,6 +1,5 @@
 from datetime import datetime
 import os
-NUM_PHOTOS = len(PHOTO_DETAILS)
 PHOTO_BASE_PATH = os.path.dirname(os.path.abspath(__file__))
 CARDS = {
     1: {"name": "Angela", "collection": "KISHIN DENSETSU", "points": 1500,
@@ -563,4 +562,4 @@ COLLECTION_SHORT_MAP = {
     "STAR WARS": "SW", "LIGHTBORN": "LB",
     "JUJUTSU KAISEN": "JK", "TRANSFORMERS": "TF",
     "LEGEND": "LG", "SPARKLE": "SPK", " ": "NONE", }
-
+NUM_PHOTOS = len(PHOTO_DETAILS)
