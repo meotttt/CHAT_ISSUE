@@ -404,7 +404,7 @@ PHOTO_DETAILS = {
     73: {"path": os.path.join(PHOTO_BASE_PATH, "73 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…дарить себя!"},
     74: {"path": os.path.join(PHOTO_BASE_PATH, "74 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…горячее сердце!"},
 }
-
+NUM_PHOTOS = 74
 
 FIXED_CARD_RARITIES = {
     1: "collectible card", 2: "collectible card", 3: "collectible card", 4: "collectible card",
