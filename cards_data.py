@@ -1,10 +1,7 @@
 from datetime import datetime
 import os
-   
 
-PHOTO_BASE_PATH = os.path.join(os.path.dirname(__file__), "love_is_photos")
-
-# База карточек MOBA (все ваши тысячи карт)
+PHOTO_BASE_PATH = os.path.dirname(os.path.abspath(__file__))
 CARDS = {
     1: {"name": "Angela", "collection": "KISHIN DENSETSU", "points": 1500,
         "path": os.path.join(PHOTO_BASE_PATH, "1.jpg")},
@@ -327,7 +324,8 @@ CARDS = {
     269: {"name": "Guinevere", "path": os.path.join(PHOTO_BASE_PATH, "269.jpg")},
 }
 
-# Вкладыши Love is
+
+
 PHOTO_DETAILS = {
     1: {"path": os.path.join(PHOTO_BASE_PATH, "1 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…рай!"},
     2: {"path": os.path.join(PHOTO_BASE_PATH, "2 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…когда вместе!"},
@@ -404,7 +402,9 @@ PHOTO_DETAILS = {
     73: {"path": os.path.join(PHOTO_BASE_PATH, "73 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…дарить себя!"},
     74: {"path": os.path.join(PHOTO_BASE_PATH, "74 — копия.jpg"), "caption": "❤️‍🔥 LOVE IS…горячее сердце!"},
 }
+
 NUM_PHOTOS = 74
+
 
 FIXED_CARD_RARITIES = {
     1: "collectible card", 2: "collectible card", 3: "collectible card", 4: "collectible card",
