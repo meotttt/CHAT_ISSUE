@@ -534,3 +534,33 @@ ACHIEVEMENTS = [{"id": "ach_10", "name": "1. «Новичок в любви»\n�
                 {"id": "ach_all", "name": "4. «Гуру в любви»\nСобрал все уникальные карточки", "threshold": NUM_PHOTOS,
                  "reward": {"type": "crystals", "amount": 1000}}, ]
 
+
+PACK_PRICES = {"1": 1100, "2": 1300, "3": 1600, "4": 2100, "5": 3000, "ltd": 5000, }
+PACK_RARITIES_MAP = {
+    "1": ["regular card"], "2": ["rare card"], "3": ["exclusive card"],
+    "4": ["epic card"], "5": ["collectible card"], "ltd": ["LIMITED"], }
+ 
+DIAMONDS_REWARD_BASE = {
+    "regular card": 10,
+    "rare card": 20,
+    "exclusive card": 40,
+    "epic card": 80,
+    "collectible card": 150,
+    "limited": 250
+}
+
+COLLECTION_SHORT_MAP = {
+    "KISHIN DENSETSU": "KD", "ATOMIC POP": "AP",
+    "ATTACK ON TITAN": "AOT", "NEOBEASTS": "NB",
+    "SOUL VESSELS": "SV", "EXORCIST": "EX",
+    "MYSTIC MEOW • ": "MM", "M-WORLD": "MW",
+    "SANRIO CHARASTERS": "SC", "CLOUD": "CL",
+    "LIMITED": "LTD", "STUN": "ST",
+    "THE ASPIRANTS": "ASP", "NARUTO": "NR",
+    "KUNG FU PANDA": "KFP", "SAINTS SERIES": "SS",
+    "VENOM": "VM", "MISTBENDERS": "MB",
+    "HUNTERxHUNTER": "HXH", "COVENANT": "CV",
+    "STAR WARS": "SW", "LIGHTBORN": "LB",
+    "JUJUTSU KAISEN": "JK", "TRANSFORMERS": "TF",
+    "LEGEND": "LG", "SPARKLE": "SPK", " ": "NONE", }
+
