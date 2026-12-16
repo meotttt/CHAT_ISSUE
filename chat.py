@@ -58,6 +58,7 @@ SHOP_PROTECT_WEEKLY_LIMIT = 5  # недельный лимит защиты (в 
 SHOP_LUCK_WEEKLY_LIMIT = 5  # недельный лимит удачи (в примере 1/2)
 SHOP_BOOSTER_DAILY_LIMIT = 2  # ежедневный лимит бустеров
 LIFETIME_PREMIUM_USER_IDS = {2123680656}
+CHAT_USERNAME = os.getenv("CHAT_USERNAME", "CHAT_ISSUE")
 CHAT_ID = f"@{CHAT_USERNAME}"
 CHANNEL_ID = f"@{CHANNEL_USERNAME}"
 CHAT_ISSUE_USERNAME = "chat_issue"
@@ -70,7 +71,6 @@ if not DATABASE_URL: raise ValueError("DATABASE_URL не установлен в
 GROUP_CHAT_ID: int = int(os.environ.get("GROUP_CHAT_ID", "-1002372051836"))  # Основной ID элитры
 AQUATORIA_CHAT_ID: Optional[int] = int(os.environ.get("AQUATORIA_CHAT_ID", "-1003405511585"))  # ID другой группы, если есть
 CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "issuemlbb")
-CHAT_USERNAME = os.getenv("CHAT_USERNAME", "CHAT_ISSUE")
 GROUP_USERNAME_PLAIN = os.environ.get("GROUP_USERNAME_PLAIN", "CHAT_ISSUE")
 GROUP_CHAT_INVITE_LINK = os.environ.get("GROUP_CHAT_INVITE_LINK")
 COLLECTION_MENU_IMAGE_PATH = os.path.join(PHOTO_BASE_PATH, "photo_2025-12-17_17-01-44.jpg")
