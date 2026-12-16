@@ -2008,33 +2008,44 @@ def build_gameworld_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(kb)
 
 
-def build_gameworld_settings_rich_html(settings: dict) -> str:
+def build_gameworld_settings_rich_html(settings: dict, is_private: bool = False ) -> str:
     difficulty_labels = {  "легко": "Легко", "нормально": "Нормально",   "сложно": "Сложно", "хард": "Хард",}
     mode_labels = { "words": "Слова", "phrases": " Словосочетания", }
-    diff_lock_style = "danger" if settings.get("lock_difficulty") else "primary"
-    mode_lock_style = "danger" if settings.get("lock_mode") else "primary"
-    timer_lock_style = "danger" if settings.get("lock_timer") else "primary"
-    diff_lock_icon = "🔒" if settings.get("lock_difficulty") else "🔓"
-    mode_lock_icon = "🔒" if settings.get("lock_mode") else "🔓"
-    timer_lock_icon = "🔒" if settings.get("lock_timer") else "🔓"
-    return (
-        "<b>⚙️ Настройки игры «Спринт слов»</b>"
-        "<blockquote>"
-        "Нажимай на настройку слева, чтобы изменить её.<br>"
-        "Замочек справа запрещает изменение настройки в этом чате."
-        "</blockquote>"
+    mode_labels = {  "words": " Слова",  "phrases": " Словосочетания", }
+
+    difficulty = difficulty_labels.get(  settings.get("difficulty", "легко"),   "Легко",  )
+    mode = mode_labels.get(  settings.get("mode", "words"),   " Слова", )
+    timer = settings.get("timer", 10)
+    def lock_button(field: str, locked: bool) -> str:
+        if is_private:
+            return ""
+
+        icon = "🔒" if locked else "🔓"
+        style = ' style="danger"' if locked else ""
+
+        return ( f'<tg-button type="callback_data" '
+            f'data="gw_lock_{field}"{style}>{icon}</tg-button>' )
+
+    if is_private:
+        hint = "Нажимай на кнопку, чтобы изменить настройку."
+    else:
+        hint = ( "Нажимай на настройку слева, чтобы изменить её.<br>"
+            "Замочек справа запрещает изменение настройки в этом чате." )
+
+    return ("<b>⚙️ Настройки игры «Тайп спринт»</b>"
+        f"<blockquote>{hint}</blockquote>"
         "<tg-button-row>"
-        f'<tg-button type="callback_data" data="gw_toggle_diff">'
+        '<tg-button type="callback_data" data="gw_toggle_diff">'
         f"Сложность: {difficulty}</tg-button>"
         f'{lock_button("diff", bool(settings.get("lock_difficulty")))}'
         "</tg-button-row>"
         "<tg-button-row>"
-        f'<tg-button type="callback_data" data="gw_toggle_mode">'
+        '<tg-button type="callback_data" data="gw_toggle_mode">'
         f"Тип: {mode}</tg-button>"
         f'{lock_button("mode", bool(settings.get("lock_mode")))}'
         "</tg-button-row>"
         "<tg-button-row>"
-        f'<tg-button type="callback_data" data="gw_toggle_timer">'
+        '<tg-button type="callback_data" data="gw_toggle_timer">'
         f"Время: ⏱️ {timer} сек</tg-button>"
         f'{lock_button("timer", bool(settings.get("lock_timer")))}'
         "</tg-button-row>")
@@ -2091,7 +2102,7 @@ async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFA
         return
     await asyncio.to_thread(save_gameworld_chat_settings, chat_id, settings)
     await query.answer()
-    rich_html = build_gameworld_settings_rich_html(settings)
+    rich_html = build_gameworld_settings_rich_html(  settings, is_private=query.message.chat.type == "private",)
     try:
         await edit_rich_message( bot_token=context.bot.token,   chat_id=chat_id, message_id=query.message.message_id, html_content=rich_html, )
     except BadRequest as exc:
@@ -2116,7 +2127,7 @@ async def gameworld_settings_command(update: Update,context: ContextTypes.DEFAUL
     if not chat or not message:
         return
     settings = await asyncio.to_thread(get_gameworld_chat_settings,chat.id, )
-    rich_html = build_gameworld_settings_rich_html(settings)
+    rich_html = build_gameworld_settings_rich_html(    settings,   is_private=chat.type == "private", )
     sent = await send_rich_message( bot_token=context.bot.token, chat_id=chat.id, html_content=rich_html,reply_to_message_id=message.message_id,message_thread_id=getattr(message, "message_thread_id", None),)
     if sent and sent.get("message_id"): NOTEBOOK_MENU_OWNERSHIP[(chat.id, sent["message_id"])] = update.effective_user.id
 
