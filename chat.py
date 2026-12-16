@@ -2036,17 +2036,17 @@ def build_gameworld_settings_rich_html(settings: dict, is_private: bool = False 
         f"<blockquote>{hint}</blockquote>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="gw_toggle_diff">'
-        f"Сложность: {difficulty}</tg-button>"
+        f"{difficulty}</tg-button>"
         f'{lock_button("diff", bool(settings.get("lock_difficulty")))}'
         "</tg-button-row>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="gw_toggle_mode">'
-        f"Тип: {mode}</tg-button>"
+        f" {mode}</tg-button>"
         f'{lock_button("mode", bool(settings.get("lock_mode")))}'
         "</tg-button-row>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="gw_toggle_timer">'
-        f"Время: ⏱️ {timer} сек</tg-button>"
+        f" {timer} сек</tg-button>"
         f'{lock_button("timer", bool(settings.get("lock_timer")))}'
         "</tg-button-row>")
 
