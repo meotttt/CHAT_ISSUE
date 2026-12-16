@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, Message, LabeledPrice, CallbackQuery
 from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,ContextTypes, filters, MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler, ChatMemberHandler)
-from cards_data import CARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
+from cards_data import CARDS, GAMEWORLD_DICTIONARY,  GAMEWORLD_SETTINGS, ACTIVE_GAMEWORLD_ROUNDS, GAMEWORLD_REWARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
 
 ADMIN_ID = 2123680656  # Ваш ID
 PAGE_SIZE = 15  # Количество записей на одной странице топа
@@ -82,6 +82,11 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
+
+
+
+
+
 
 
 #приветствие бота и отчет мне
@@ -1889,13 +1894,11 @@ async def confirm_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if new_game_id:
         user["game_id"] = new_game_id
         await asyncio.to_thread(save_moba_user, user)
-        await query.edit_message_text(
-            "👾 <b>Твой GAME ID обновлен! Проверь профиль</b>",
+        await query.edit_message_text("👾 <b>Твой GAME ID обновлен! Проверь профиль</b>",
             parse_mode=ParseMode.HTML, )
         context.user_data.pop("temp_mlbb_id", None)
     else:
-        await query.edit_message_text(
-            "❌ Произошла ошибка. Не удалось найти GAME ID для сохранения. Попробуйте отправить ID еще раз.")
+        await query.edit_message_text("❌ Произошла ошибка. Не удалось найти GAME ID для сохранения. Попробуйте отправить ID еще раз.")
 
 
 async def cancel_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1912,6 +1915,234 @@ async def cancel_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await query.answer()
     context.user_data.pop("temp_mlbb_id", None)
     await query.edit_message_text("❌ Добавление GAME ID отменено.")
+
+
+def get_gameworld_chat_settings(chat_id: int) -> dict:
+    if chat_id in GAMEWORLD_SETTINGS:
+        return GAMEWORLD_SETTINGS[chat_id]
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""  CREATE TABLE IF NOT EXISTS gameworld_settings (
+                    chat_id BIGINT PRIMARY KEY,
+                    difficulty TEXT DEFAULT 'сложно',
+                    mode TEXT DEFAULT 'words',
+                    timer INTEGER DEFAULT 10,
+                    lock_difficulty BOOLEAN DEFAULT FALSE,
+                    lock_mode BOOLEAN DEFAULT FALSE,
+                    lock_timer BOOLEAN DEFAULT FALSE  ); """)
+            conn.commit()
+            cur.execute("SELECT difficulty, mode, timer, lock_difficulty, lock_mode, lock_timer FROM gameworld_settings WHERE chat_id = %s;", (chat_id,))
+            row = cur.fetchone()
+            if row:
+                settings = { "difficulty": row[0],
+                    "mode": row[1],
+                    "timer": row[2],
+                    "lock_difficulty": row[3],
+                    "lock_mode": row[4],
+                    "lock_timer": row[5] }
+            else:
+                settings = {"difficulty": "сложно",
+                    "mode": "words",
+                    "timer": 10,
+                    "lock_difficulty": False,
+                    "lock_mode": False,
+                    "lock_timer": False }
+                cur.execute("""INSERT INTO gameworld_settings (chat_id, difficulty, mode, timer)
+                    VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING; """, (chat_id, settings["difficulty"], settings["mode"], settings["timer"]))
+                conn.commit()
+        GAMEWORLD_SETTINGS[chat_id] = settings
+        return settings
+    finally:
+        conn.close()
+
+
+def save_gameworld_chat_settings(chat_id: int, settings: dict):
+    GAMEWORLD_SETTINGS[chat_id] = settings
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(""" UPDATE gameworld_settings
+                SET difficulty = %s, mode = %s, timer = %s,
+                    lock_difficulty = %s, lock_mode = %s, lock_timer = %s
+                WHERE chat_id = %s;""", (settings["difficulty"], settings["mode"], settings["timer"],
+                  settings["lock_difficulty"], settings["lock_mode"], settings["lock_timer"], chat_id))
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def normalize_gameworld_text(txt: str) -> str:
+    cleaned = txt.lower().replace("ё", "е").replace("-", "").replace(" ", "").replace("—", "").strip()
+    return cleaned
+
+
+def build_gameworld_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
+    diff_labels = {"легко": "🟢 Легко", "нормально": "🟡 Нормально", "сложно": "🔴 Сложно", "хард": "💀 Хард"}
+    mode_labels = {"words": "🔤 Слова", "phrases": "📑 Словосочетания"}
+    lock_diff_icon = "🔒" if settings["lock_difficulty"] else "🔓"
+    lock_mode_icon = "🔒" if settings["lock_mode"] else "🔓"
+    lock_timer_icon = "🔒" if settings["lock_timer"] else "🔓"
+    kb = [[ InlineKeyboardButton(f"Сложность: {diff_labels.get(settings['difficulty'], '🔴 Сложно')}", callback_data="gw_toggle_diff"),
+         InlineKeyboardButton(lock_diff_icon, callback_data="gw_lock_diff") ],
+        [InlineKeyboardButton(f"Тип: {mode_labels.get(settings['mode'], '🔤 Слова')}", callback_data="gw_toggle_mode"),
+        InlineKeyboardButton(lock_mode_icon, callback_data="gw_lock_mode") ],
+        [ InlineKeyboardButton(f"Время: ⏱ {settings['timer']} сек", callback_data="gw_toggle_timer"),
+          InlineKeyboardButton(lock_timer_icon, callback_data="gw_lock_timer") ] ]
+    return InlineKeyboardMarkup(kb)
+
+
+async def gameworld_settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    if not chat:
+        return
+    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat.id)
+    text = ("⚙️ <b>Настройки игры «Спринт Слов»</b>\n\n"
+        "<blockquote>Нажимайте на левую кнопку для переключения значений.\n"
+        "Замочек 🔒 справа блокирует изменение параметра (доступно только Создателю).</blockquote>" )
+    thread_id = getattr(update.effective_message, "message_thread_id", None)
+    await context.bot.send_message(   chat_id=chat.id,  message_thread_id=thread_id,  text=text, reply_markup=build_gameworld_settings_keyboard(settings),  parse_mode=ParseMode.HTML )
+
+
+async def gameworld_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query:
+        return
+    user_id = query.from_user.id
+    chat_id = query.message.chat_id
+    data = query.data
+    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat_id)
+    if data.startswith("gw_lock_"):
+        if user_id != ADMIN_ID:
+            await query.answer("⛔️ Закрывать и открывать замочки может только Создатель бота!", show_alert=True)
+            return
+        field = data.replace("gw_lock_", "")
+        key = f"lock_{field}"
+        if key in settings:
+            settings[key] = not settings[key]
+            await asyncio.to_thread(save_gameworld_chat_settings, chat_id, settings)
+            await query.answer("Статус блокировки изменен!")
+            await query.edit_message_reply_markup(reply_markup=build_gameworld_settings_keyboard(settings))
+            return
+    diff_cycle = ["легко", "нормально", "сложно", "хард"]
+    mode_cycle = ["words", "phrases"]
+    timer_cycle = [5, 10, 15]
+    if data == "gw_toggle_diff":
+        if settings["lock_difficulty"] and user_id != ADMIN_ID:
+            await query.answer("🔒 Сложность заблокирована Создателем!", show_alert=True)
+            return
+        curr_idx = diff_cycle.index(settings["difficulty"]) if settings["difficulty"] in diff_cycle else 0
+        settings["difficulty"] = diff_cycle[(curr_idx + 1) % len(diff_cycle)]
+    elif data == "gw_toggle_mode":
+        if settings["lock_mode"] and user_id != ADMIN_ID:
+            await query.answer("🔒 Режим слов заблокирован Создателем!", show_alert=True)
+            return
+        curr_idx = mode_cycle.index(settings["mode"]) if settings["mode"] in mode_cycle else 0
+        settings["mode"] = mode_cycle[(curr_idx + 1) % len(mode_cycle)]
+    elif data == "gw_toggle_timer":
+        if settings["lock_timer"] and user_id != ADMIN_ID:
+            await query.answer("🔒 Таймер заблокирован Создателем!", show_alert=True)
+            return
+        curr_idx = timer_cycle.index(settings["timer"]) if settings["timer"] in timer_cycle else 0
+        settings["timer"] = timer_cycle[(curr_idx + 1) % len(timer_cycle)]
+    await asyncio.to_thread(save_gameworld_chat_settings, chat_id, settings)
+    await query.answer()
+    await query.edit_message_reply_markup(reply_markup=build_gameworld_settings_keyboard(settings))
+
+
+async def start_gameworld_round(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    msg = update.effective_message
+    if not chat:
+        return
+    thread_id = getattr(msg, "message_thread_id", None)
+    session_key = (chat.id, thread_id)
+    if session_key in ACTIVE_GAMEWORLD_ROUNDS:
+        await msg.reply_text("⏳ Игра в этом чате уже идёт! Дождитесь окончания текущего раунда.")
+        return
+    settings = await asyncio.to_thread(get_gameworld_chat_settings, chat.id)
+    diff = settings["difficulty"]
+    mode = settings["mode"]
+    timer_val = settings["timer"]
+    reward_per_word = GAMEWORLD_REWARDS.get(diff, 300)
+    word_pool = GAMEWORLD_DICTIONARY.get((mode, diff)) or GAMEWORLD_DICTIONARY[("words", "сложно")]
+    total_words_in_round = 10
+    selected_words = random.sample(word_pool, min(total_words_in_round, len(word_pool)))
+    ACTIVE_GAMEWORLD_ROUNDS[session_key] = {"current_word_raw": "",
+        "current_word_norm": "",
+        "word_solved": False,
+        "scores": {},      # user_id: {"name": str, "points": int}
+        "task": None }
+    await msg.reply_text(
+        f"🎮 <b>Игра «Спринт Слов» начинается!</b>\n"
+        f"<blockquote>Сложность: <b>{diff.upper()}</b> | Таймер: <b>{timer_val} сек</b>\n"
+        f"Награда за слово: <b>+{reward_per_word} 💰 БО</b>\n"
+        f"Всего раундов: <b>{len(selected_words)}</b></blockquote>\n"
+        f"<i>Приготовьтесь писать быстрее всех!</i>",
+        parse_mode=ParseMode.HTML )
+    await asyncio.sleep(2.5)
+
+    
+    async def run_game():
+        try:
+            for idx, raw_word in enumerate(selected_words, start=1):
+                session = ACTIVE_GAMEWORLD_ROUNDS.get(session_key)
+                if not session:
+                    break
+                session["current_word_raw"] = raw_word
+                session["current_word_norm"] = normalize_gameworld_text(raw_word)
+                session["word_solved"] = False
+                spaced_word = " ".join(list(raw_word.upper()))
+                await context.bot.send_message( chat_id=chat.id,message_thread_id=thread_id,
+                    text=(f"Напиши следующее слово быстрее остальных!\n"
+                        f"Осталось слов: <b>{len(selected_words) - idx + 1}</b>\n\n"
+                        f"⌨️ <b>Слово {idx}</b>\n"  f"<code>{spaced_word}</code>" ),  parse_mode=ParseMode.HTML )
+                step = 5
+                elapsed = 0
+                while elapsed < timer_val:
+                    await asyncio.sleep(step)
+                    elapsed += step
+                    if session.get("word_solved"):
+                        break
+                    remaining = timer_val - elapsed
+                    if remaining in (5, 10):
+                        await context.bot.send_message( chat_id=chat.id,  message_thread_id=thread_id,  text=f"— Осталось {remaining} секунд…." )
+                if not session.get("word_solved"):
+                    await context.bot.send_message(chat_id=chat.id, message_thread_id=thread_id, text=f"⏰ <b>Время вышло!</b> Никто не успел написать.\nПравильный ответ: <code>{raw_word}</code>",parse_mode=ParseMode.HTML)
+                session["current_word_raw"] = ""
+                session["current_word_norm"] = ""
+                await asyncio.sleep(2.5)
+            session = ACTIVE_GAMEWORLD_ROUNDS.pop(session_key, None)
+            if not session or not session["scores"]:
+                await context.bot.send_message(chat_id=chat.id,message_thread_id=thread_id,  text="🏁 <b>Конец игры!</b> В этот раз никто не заработал БО. Попробуйте еще раз!", parse_mode=ParseMode.HTML )
+                return
+            sorted_scores = sorted(session["scores"].items(), key=lambda x: x[1]["points"], reverse=True)
+            top_lines = []
+            winner_uid, winner_data = sorted_scores[0]
+            top_lines.append(f"🏆 <b>Победитель</b> — <b>{winner_data['name']}</b>: <b>{winner_data['points']} БО!</b>")
+            for rank, (uid, uinfo) in enumerate(sorted_scores[1:], start=2):
+                top_lines.append(f"{rank}. {uinfo['name']} — <b>{uinfo['points']} БО</b>")
+            conn = get_db_connection()
+            try:
+                with conn.cursor() as cur:
+                    for uid, uinfo in session["scores"].items():
+                        cur.execute("UPDATE moba_users SET coins = coins + %s WHERE user_id = %s;", (uinfo["points"], uid))
+                conn.commit()
+            finally:
+                conn.close()
+            finish_msg = ( f"🏁 <b>Конец раунда!</b>\n\n"
+                + "\n".join(top_lines)
+                + "\n\n💰 <b>Полученные БО успешно отправлены на счет игрокам!</b>")
+            await context.bot.send_message(
+                chat_id=chat.id,
+                message_thread_id=thread_id,
+                text=finish_msg,
+                parse_mode=ParseMode.HTML)
+        except Exception as e:
+            logger.exception("Ошибка игрового цикла GameWorld: %s", e)
+            ACTIVE_GAMEWORLD_ROUNDS.pop(session_key, None)
+    task = asyncio.create_task(run_game())
+    ACTIVE_GAMEWORLD_ROUNDS[session_key]["task"] = task
 
 
 async def get_user_chat_membership_status(user_id: int, chat_username: str, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -6601,15 +6832,10 @@ def main():
     init_db()
     ensure_broadcast_tables()
     application = ApplicationBuilder().token(TOKEN).build()
-
-    # --- Команды рассылки ---
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
     application.add_handler(CommandHandler("delbroadcast", delete_broadcast_command))
-    # Сбор сообщений для рассылки (группа -1 выполняется до основных команд)
     application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, collect_broadcast_message), group=-1)
-
-    # --- Основные команды бота ---
     application.add_handler(CommandHandler("start", unified_start_command))
     application.add_handler(CommandHandler("name", set_name))
     application.add_handler(CommandHandler("shop", shop))
@@ -6621,15 +6847,10 @@ def main():
     application.add_handler(CommandHandler("grant_prem", grant_premium_command))
     application.add_handler(CommandHandler("refundstars", refund_stars_command))
     application.add_handler(CommandHandler("registerstar", register_star_payment_command))
-
-    # --- Планировщик задач (Job Queue) ---
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
     application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
     application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly")
-
-    # --- Обработчики кнопок (CallbackQuery) ---
-    # Важно: сначала специфичные паттерны, потом общие
     application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"))
     application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^show_love_is_menu$"))
@@ -6640,19 +6861,12 @@ def main():
     application.add_handler(CallbackQueryHandler(handle_bag, pattern="^bag$"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern=r"^moba_collections"))
     application.add_handler(CallbackQueryHandler(handle_moba_collections, pattern="^moba_show_collections$"))
-    
-    # Магазин
     application.add_handler(CallbackQueryHandler(shop_callback_handler, pattern="^(buy_shop_|do_buy_|back_to_shop|booster_item|luck_item|protect_item|diamond_item|coins_item|shop_packs|confirm_buy_|buy_pack_|confirm_pack_|do_buy_pack_)"))
-    
-    # Топы (исправленный порядок)
     application.add_handler(CallbackQueryHandler(moba_top_callback, pattern=r"^moba_top_"))
     application.add_handler(CallbackQueryHandler(moba_top_callback_handler, pattern=r"^mobatop_"))
     application.add_handler(CallbackQueryHandler(top_category_callback, pattern=r"^top_category_"))
-    
-    # Карты и коллекции
     application.add_handler(CallbackQueryHandler(handle_moba_my_cards, pattern="^moba_my_cards$"))
     application.add_handler(CallbackQueryHandler(handle_cards_col_moba, pattern="^cards_col_moba$"))
-    # Объединенный паттерн для Love is
     application.add_handler(CallbackQueryHandler(handle_cards_col_loveis, pattern=r"^cards_col_loveis(?:_\d+)?(?:_from_(?:notebook|cards))?$"))
     application.add_handler(CallbackQueryHandler(moba_show_cards_all, pattern="^moba_show_cards_all_"))
     application.add_handler(CallbackQueryHandler(moba_view_collection_cards, pattern="^moba_view_col_"))
@@ -6660,17 +6874,11 @@ def main():
     application.add_handler(CallbackQueryHandler(moba_show_cards_by_rarity, pattern="^moba_show_cards_rarity_"))
     application.add_handler(CallbackQueryHandler(handle_cards_favorites, pattern=r"^cards_favorites_\d+$"))
     application.add_handler(CallbackQueryHandler(toggle_favorite_callback, pattern=r"^fav_t:(moba|love):\d+$"))
-
-    # Системные и подтверждения
     application.add_handler(ChatMemberHandler(on_bot_added_to_chat, ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
     application.add_handler(CallbackQueryHandler(cancel_id_callback, pattern=r"^cancel_add_id(?::\d+)?$"))
-
-    # Общий обработчик Rich-кнопок для Блокнота/Евангелия
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern=r"^(nav_card_|show_achievements|buy_spins|exchange_crystals_for_|send_papa|gospel_top_|ignore_page_num)"))
-
-    # --- Обработчики текстовых сообщений (Filters) ---
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+(.+))?$"), ask_set_server_confirm))
     application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2)
@@ -6681,19 +6889,10 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^моба$"), mobba_handler))
     application.add_handler(MessageHandler(filters.Regex(r"^\d{9}\s\(\d{4}\)$"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
-    
-    # Финальный текстовый обработчик
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unified_text_message_handler))
-    
-    # Платежи
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
-    
-    # Ловушка для всех остальных Callback-кнопок
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
-
-    # Обработчик ошибок
     application.add_error_handler(error_handler)
-
     application.run_polling(drop_pending_updates=True)
 
 if __name__ == "__main__":
