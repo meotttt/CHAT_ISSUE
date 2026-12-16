@@ -2102,7 +2102,17 @@ async def _delete_gameworld_countdown_msgs(bot, chat_id: int, session: dict):
         except Exception:
             pass
         
-        
+async def gameworld_settings_command(update: Update,context: ContextTypes.DEFAULT_TYPE):
+    chat = update.effective_chat
+    message = update.effective_message
+    if not chat or not message:
+        return
+    settings = await asyncio.to_thread(get_gameworld_chat_settings,chat.id, )
+    rich_html = build_gameworld_settings_rich_html(settings)
+    sent = await send_rich_message( bot_token=context.bot.token, chat_id=chat.id, html_content=rich_html,reply_to_message_id=message.message_id,message_thread_id=getattr(message, "message_thread_id", None),)
+    if sent and sent.get("message_id"): NOTEBOOK_MENU_OWNERSHIP[(chat.id, sent["message_id"])] = update.effective_user.id
+
+
 def _credit_gameworld_scores(scores: dict):
     if not scores:
         return
@@ -7071,12 +7081,14 @@ def main():
     application.add_handler(CommandHandler("refundstars", refund_stars_command))
     application.add_handler(CommandHandler("registerstar", register_star_payment_command))
     application.add_handler(CommandHandler("stopgameworld", stop_gameworld_round))
+    application.add_handler( CommandHandler("gameworldsetting", gameworld_settings_command))
 
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
     application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
     application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly")
     application.add_handler(CallbackQueryHandler(gameworld_settings_callback, pattern=r"^gw_(toggle|lock)_"))
+    application.add_handler(CallbackQueryHandler(gameworld_settings_callback,pattern=r"^gw_(toggle|lock)_",))
     application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"))
     application.add_handler(CallbackQueryHandler(show_love_is_menu, pattern="^show_love_is_menu$"))
