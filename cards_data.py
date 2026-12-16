@@ -2,6 +2,49 @@
 import os
 from datetime import datetime
 import os
+import io, asyncio
+import json
+import logging
+from gameworld_data import GAMEWORLD_DICTIONARY, GAMEWORLD_REWARDS
+from cards_data import CARDS, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
+
+import os
+from datetime import datetime
+import os
+from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,
+    ContextTypes, filters, MessageHandler, CallbackQueryHandler,
+    PreCheckoutQueryHandler, ChatMemberHandler)
+import random
+from psycopg2 import Error
+from time import monotonic
+import re
+import time
+import html
+import httpx
+import psycopg2
+from dateutil import parser as date_parser
+from telegram.ext import Application, ApplicationBuilder, CallbackContext, CommandHandler, ContextTypes, filters, \
+    MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler
+from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, \
+    Message, LabeledPrice, CallbackQuery
+from telegram.constants import ChatAction, ParseMode
+from datetime import datetime, timezone, timedelta
+from collections import defaultdict, OrderedDict
+from typing import Optional, Tuple, List, Dict
+from telegram.helpers import mention_html
+from psycopg2.extras import DictCursor
+from telegram.error import BadRequest
+from functools import wraps, partial
+from dotenv import load_dotenv
+from telegram.constants import ParseMode
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.ext import CommandHandler, ContextTypes
+from psycopg2.extras import DictCursor
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+import os
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
 PHOTO_BASE_PATH = os.path.join(os.path.dirname(__file__), "love_is_photos")
 
