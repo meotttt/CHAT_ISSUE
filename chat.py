@@ -1372,6 +1372,20 @@ async def refund_stars_command(update: Update, context: ContextTypes.DEFAULT_TYP
     await update.effective_message.reply_text(
         f"✅ Возврат Stars выполнен.\nПользователь: {user_id}\nПлатёж: {charge_id}" )
 
+async def notify_season_changed(  context, old_season: int,new_season: int,trigger_id: str):
+    if not context or not getattr(context, "bot", None):
+        return
+    text = ("🔄 <b>Сезон MOBA изменён</b>\n\n"
+        f"Предыдущий сезон: <b>{old_season}</b>\n"
+        f"Новый сезон: <b>{new_season}</b>\n"
+        f"Период: <code>{html.escape(trigger_id)}</code>\n\n"
+        "Сезонные звёзды, игры и победы игроков сброшены.\n"
+        "Карты, общие очки и общие рекорды сохранены." )
+    try:
+        await context.bot.send_message(chat_id=NOTIFY_LOG_CHAT_ID, message_thread_id=NOTIFY_LOG_THREAD_ID, text=text,  parse_mode=ParseMode.HTML,  disable_web_page_preview=True, )
+        logger.info( "Уведомление о смене сезона отправлено: %s -> %s",  old_season, new_season,)
+    except Exception:
+        logger.exception("Не удалось отправить уведомление о смене сезона")
 
 async def check_season_reset(context=None):
     now = datetime.now(timezone.utc)
@@ -1434,6 +1448,9 @@ async def check_season_reset(context=None):
                     vseregnyt = 0,
                     season_reg_success = 0 """)
             next_season = current_season + 1
+            season_changed_from = current_season
+            season_changed_to = next_season
+
             cursor.execute("""
                 INSERT INTO system_settings (key, value)
                 VALUES ('season_number', %s)
@@ -1445,22 +1462,16 @@ async def check_season_reset(context=None):
                 INSERT INTO system_settings (key, value)
                 VALUES ('last_monthly_trigger_season', %s)
                 ON CONFLICT (key)
-                DO UPDATE SET value = EXCLUDED.value
-            """, (trigger_id,))
+                DO UPDATE SET value = EXCLUDED.value """, (trigger_id,))
 
-            cursor.execute("""
-                INSERT INTO system_settings (key, value)
+            cursor.execute("""  INSERT INTO system_settings (key, value)
                 VALUES ('current_active_display_season_id', %s)
                 ON CONFLICT (key)
-                DO UPDATE SET value = EXCLUDED.value
-            """, (f"{int_to_roman(next_season)} SEASON",))
+                DO UPDATE SET value = EXCLUDED.value  """, (f"{int_to_roman(next_season)} SEASON",))
 
         conn.commit()
-        logger.info(
-            "Сезон %s сохранён в %s. Начался сезон %s",
-            current_season,
-            season_table_name(current_season),
-            next_season )
+        await notify_season_changed(   context=context, old_season=season_changed_from, new_season=season_changed_to, trigger_id=trigger_id,)
+        logger.info( "Сезон %s сохранён в %s. Начался сезон %s",  current_season, get_season_table_name(current_season), next_season )
     except Exception:
         if conn:
             conn.rollback()
