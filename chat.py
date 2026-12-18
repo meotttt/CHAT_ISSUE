@@ -30,7 +30,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, Message, LabeledPrice, CallbackQuery
 from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,ContextTypes, filters, MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler, ChatMemberHandler)
-from cards_data import CARDS, GAMEWORLD_DICTIONARY,  GAMEWORLD_SETTINGS, ACTIVE_GAMEWORLD_ROUNDS, GAMEWORLD_REWARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
+from cards_data import CARDS, HERO_GUESS_CARDS, GAMEWORLD_DICTIONARY,  GAMEWORLD_SETTINGS, ACTIVE_GAMEWORLD_ROUNDS, GAMEWORLD_REWARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
 
 ADMIN_ID = 2123680656  # Ваш ID
 PAGE_SIZE = 15  # Количество записей на одной странице топа
@@ -266,7 +266,7 @@ async def start_hero_guess(
 
     cards = []
 
-    for card_id, card in cards_data.items():
+    for card_id, card in HERO_GUESS_CARDS.items():
         if not isinstance(card, dict):
             continue
 
