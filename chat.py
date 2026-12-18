@@ -87,10 +87,606 @@ SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
 
 
 
+HERO_GUESS_ROUNDS = {}
+
+HERO_GUESS_STAGE_SECONDS = 30
+HERO_GUESS_FIRST_REWARD = 450
+HERO_GUESS_SECOND_REWARD = 200
+
+HERO_GUESS_ALIASES = {
+    "angela": {"ангела"},
+    "karrie": {"карри", "кэрри"},
+}
 
 
 
+def normalize_hero_guess(value: str) -> str:
+    return " ".join(value.casefold().split())
 
+
+def hero_guess_answers(card: dict) -> set[str]:
+    name = str(card.get("name", "")).strip()
+
+    if not name:
+        return set()
+
+    normalized_name = normalize_hero_guess(name)
+    answers = {normalized_name}
+
+    for alias in HERO_GUESS_ALIASES.get(normalized_name, set()):
+        answers.add(normalize_hero_guess(alias))
+
+    return answers
+
+
+def make_pixelated_hero_photo(path: str, pixel_width: int) -> BytesIO:
+    with Image.open(path) as source:
+        image = source.convert("RGB")
+        image.thumbnail((1200, 1200))
+
+        width, height = image.size
+        small_width = min(pixel_width, width)
+        small_height = max(1, round(height * small_width / width))
+
+        small = image.resize(
+            (small_width, small_height),
+            Image.Resampling.NEAREST,
+        )
+
+        pixelated = small.resize(
+            (width, height),
+            Image.Resampling.NEAREST,
+        )
+
+        output = BytesIO()
+        output.name = "hero.jpg"
+        pixelated.save(output, format="JPEG", quality=90)
+        output.seek(0)
+
+        return output
+
+
+def hero_guess_key(chat_id: int, thread_id: int | None) -> tuple:
+    return chat_id, thread_id
+
+
+def format_hero_guess_results(session: dict, stopped: bool = False) -> str:
+    title = (
+        "🛑 <b>Игра остановлена!</b>"
+        if stopped
+        else "🏁 <b>Раунд завершён!</b>"
+    )
+
+    text = (
+        f"{title}\n\n"
+        "<blockquote>"
+        f"🃏 Карт в раунде: <b>{session['total_cards']}</b>\n"
+        f"✅ Угадано: <b>{session['guessed_cards']}</b>\n"
+        f"⏭ Пропущено из-за ошибки фото: "
+        f"<b>{session['skipped_cards']}</b>"
+        "</blockquote>"
+    )
+
+    scores = session["scores"]
+
+    if not scores:
+        return text + "\n\nВ этом раунде никто не набрал очков."
+
+    sorted_scores = sorted(
+        scores.items(),
+        key=lambda item: (
+            -item[1]["points"],
+            -item[1]["correct"],
+            item[1]["name"].casefold(),
+        ),
+    )
+
+    lines = []
+
+    for place, (_, player) in enumerate(sorted_scores, start=1):
+        name = html.escape(player["name"])
+        lines.append(
+            f"{place}. <b>{name}</b> — "
+            f"<b>{player['points']} очков</b> "
+            f"· угадано: {player['correct']}"
+        )
+
+    return text + "\n\n🏆 <b>Рейтинг игроков</b>\n" + "\n".join(lines)
+
+
+async def hero_guess_wait_until_resumed(session: dict):
+    while session["paused"]:
+        session["wake"].clear()
+
+        if session["paused"]:
+            await session["wake"].wait()
+
+
+async def hero_guess_wait_for_answer(session: dict):
+    loop = asyncio.get_running_loop()
+
+    while True:
+        session["wake"].clear()
+
+        if session["winner"] is not None:
+            return session["winner"]
+
+        if session["paused"]:
+            await session["wake"].wait()
+            continue
+
+        remaining = session["deadline"] - loop.time()
+
+        if remaining <= 0:
+            session["accepting_answers"] = False
+            return None
+
+        try:
+            await asyncio.wait_for(
+                session["wake"].wait(),
+                timeout=remaining,
+            )
+        except asyncio.TimeoutError:
+            pass
+
+
+async def start_hero_guess(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    chat = update.effective_chat
+    message = update.effective_message
+    user = update.effective_user
+
+    if not chat or not message or not user:
+        return
+
+    if user.id != ADMIN_ID:
+        await message.reply_text(
+            "⛔️ Запустить эту игру может только создатель бота."
+        )
+        return
+
+    thread_id = getattr(message, "message_thread_id", None)
+    key = hero_guess_key(chat.id, thread_id)
+
+    if key in HERO_GUESS_ROUNDS:
+        await message.reply_text(
+            "⏳ Игра уже идёт в этом чате или теме.\n"
+            "Остановить её: /stophero"
+        )
+        return
+
+    cards = []
+
+    for card_id, card in CARDS.items():
+        if not isinstance(card, dict):
+            continue
+
+        if not card.get("name") or not card.get("path"):
+            continue
+
+        cards.append((card_id, card))
+
+    if not cards:
+        await message.reply_text(
+            "❌ Не нашёл карт с именами и путями к фотографиям."
+        )
+        return
+
+    random.shuffle(cards)
+
+    session = {
+        "task": None,
+        "wake": asyncio.Event(),
+        "paused": False,
+        "phase": "preparing",
+        "accepting_answers": False,
+        "deadline": None,
+        "remaining": None,
+        "answers": set(),
+        "winner": None,
+        "scores": {},
+        "total_cards": len(cards),
+        "guessed_cards": 0,
+        "skipped_cards": 0,
+    }
+
+    HERO_GUESS_ROUNDS[key] = session
+
+    async def run_hero_game():
+        try:
+            await context.bot.send_message(
+                chat_id=chat.id,
+                message_thread_id=thread_id,
+                text=(
+                    "🧩 <b>Угадай героя по пикселям!</b>\n\n"
+                    "<blockquote>"
+                    f"🃏 Карт в раунде: <b>{len(cards)}</b>\n"
+                    f"1️⃣ Первая картинка: "
+                    f"<b>{HERO_GUESS_FIRST_REWARD} очков</b>\n"
+                    f"2️⃣ Вторая картинка: "
+                    f"<b>{HERO_GUESS_SECOND_REWARD} очков</b>\n"
+                    f"⏱ На каждую картинку: "
+                    f"<b>{HERO_GUESS_STAGE_SECONDS} секунд</b>"
+                    "</blockquote>\n\n"
+                    "Напиши имя героя в чат!"
+                ),
+                parse_mode=ParseMode.HTML,
+            )
+
+            for index, (card_id, card) in enumerate(cards, start=1):
+                await hero_guess_wait_until_resumed(session)
+
+                name = str(card["name"]).strip()
+                path = card["path"]
+                answers = hero_guess_answers(card)
+
+                if not answers or not os.path.isfile(path):
+                    session["skipped_cards"] += 1
+                    logger.warning(
+                        "Угадай героя: нет фото или имени карты %s, путь: %s",
+                        card_id,
+                        path,
+                    )
+                    continue
+
+                guessed = False
+                photo_failed = False
+
+                for stage, pixel_width in ((1, 12), (2, 36)):
+                    await hero_guess_wait_until_resumed(session)
+
+                    session["phase"] = "preparing"
+                    session["accepting_answers"] = False
+                    session["winner"] = None
+
+                    try:
+                        photo = await asyncio.to_thread(
+                            make_pixelated_hero_photo,
+                            path,
+                            pixel_width,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Угадай героя: не удалось обработать карту %s",
+                            card_id,
+                        )
+                        photo_failed = True
+                        break
+
+                    await hero_guess_wait_until_resumed(session)
+
+                    reward = (
+                        HERO_GUESS_FIRST_REWARD
+                        if stage == 1
+                        else HERO_GUESS_SECOND_REWARD
+                    )
+
+                    if stage == 1:
+                        caption = (
+                            f"🧩 <b>Карта {index}/{len(cards)}</b>\n\n"
+                            "Кто изображён на картинке?\n"
+                            f"⏱ У тебя {HERO_GUESS_STAGE_SECONDS} секунд.\n"
+                            f"🏆 Награда: <b>{reward} очков</b>"
+                        )
+                    else:
+                        caption = (
+                            "🔍 <b>Вторая попытка!</b>\n\n"
+                            "Теперь изображение немного понятнее.\n"
+                            f"⏱ Ещё {HERO_GUESS_STAGE_SECONDS} секунд.\n"
+                            f"🏆 Награда: <b>{reward} очков</b>"
+                        )
+
+                    try:
+                        await context.bot.send_photo(
+                            chat_id=chat.id,
+                            message_thread_id=thread_id,
+                            photo=photo,
+                            caption=caption,
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Угадай героя: не удалось отправить карту %s",
+                            card_id,
+                        )
+                        photo_failed = True
+                        break
+                    finally:
+                        photo.close()
+
+                    await hero_guess_wait_until_resumed(session)
+
+                    session["answers"] = answers
+                    session["reward"] = reward
+                    session["remaining"] = float(HERO_GUESS_STAGE_SECONDS)
+                    session["deadline"] = (
+                        asyncio.get_running_loop().time()
+                        + HERO_GUESS_STAGE_SECONDS
+                    )
+                    session["phase"] = "answering"
+                    session["accepting_answers"] = True
+
+                    winner = await hero_guess_wait_for_answer(session)
+
+                    session["accepting_answers"] = False
+                    session["phase"] = "preparing"
+
+                    if winner:
+                        guessed = True
+                        session["guessed_cards"] += 1
+
+                        await context.bot.send_message(
+                            chat_id=chat.id,
+                            message_thread_id=thread_id,
+                            text=(
+                                f"✅ <b>{html.escape(winner['name'])}</b> "
+                                f"угадала или угадал!\n\n"
+                                f"🃏 Это <b>{html.escape(name)}</b>\n"
+                                f"🏆 +{winner['points']} очков"
+                            ),
+                            parse_mode=ParseMode.HTML,
+                        )
+                        break
+
+                session["answers"] = set()
+
+                if photo_failed:
+                    session["skipped_cards"] += 1
+                    continue
+
+                if not guessed:
+                    await hero_guess_wait_until_resumed(session)
+
+                    await context.bot.send_message(
+                        chat_id=chat.id,
+                        message_thread_id=thread_id,
+                        text=(
+                            "⏰ <b>Никто не угадал!</b>\n"
+                            f"На картинке был герой: "
+                            f"<b>{html.escape(name)}</b>"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                    )
+
+                await asyncio.sleep(2)
+
+            session["phase"] = "finished"
+            session["accepting_answers"] = False
+
+            if HERO_GUESS_ROUNDS.get(key) is session:
+                HERO_GUESS_ROUNDS.pop(key, None)
+
+            await context.bot.send_message(
+                chat_id=chat.id,
+                message_thread_id=thread_id,
+                text=format_hero_guess_results(session),
+                parse_mode=ParseMode.HTML,
+            )
+
+        except asyncio.CancelledError:
+            raise
+
+        except Exception:
+            logger.exception("Ошибка игры «Угадай героя»")
+
+            try:
+                await context.bot.send_message(
+                    chat_id=chat.id,
+                    message_thread_id=thread_id,
+                    text=(
+                        "⚠️ Игра прервана из-за ошибки. "
+                        "Подробности находятся в логах бота."
+                    ),
+                )
+            except Exception:
+                logger.exception(
+                    "Не удалось отправить сообщение об ошибке игры"
+                )
+
+        finally:
+            session["accepting_answers"] = False
+
+            if HERO_GUESS_ROUNDS.get(key) is session:
+                HERO_GUESS_ROUNDS.pop(key, None)
+
+    session["task"] = asyncio.create_task(run_hero_game())
+
+
+async def hero_guess_answer_handler(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+
+    if not message or not message.text or not chat or not user:
+        return
+
+    if user.is_bot:
+        return
+
+    thread_id = getattr(message, "message_thread_id", None)
+    key = hero_guess_key(chat.id, thread_id)
+    session = HERO_GUESS_ROUNDS.get(key)
+
+    if not session:
+        return
+
+    if session["paused"] or not session["accepting_answers"]:
+        return
+
+    if asyncio.get_running_loop().time() >= session["deadline"]:
+        return
+
+    answer = normalize_hero_guess(message.text)
+
+    if answer not in session["answers"]:
+        return
+
+    session["accepting_answers"] = False
+
+    reward = session["reward"]
+    display_name = user.first_name or user.username or "Игрок"
+
+    player = session["scores"].setdefault(
+        user.id,
+        {
+            "name": display_name,
+            "points": 0,
+            "correct": 0,
+        },
+    )
+
+    player["name"] = display_name
+    player["points"] += reward
+    player["correct"] += 1
+
+    session["winner"] = {
+        "name": display_name,
+        "points": reward,
+    }
+
+    session["wake"].set()
+
+
+async def pause_hero_guess(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    chat = update.effective_chat
+    message = update.effective_message
+    user = update.effective_user
+
+    if not chat or not message or not user:
+        return
+
+    if user.id != ADMIN_ID:
+        await message.reply_text(
+            "⛔️ Поставить игру на паузу может только создатель бота."
+        )
+        return
+
+    thread_id = getattr(message, "message_thread_id", None)
+    key = hero_guess_key(chat.id, thread_id)
+    session = HERO_GUESS_ROUNDS.get(key)
+
+    if not session:
+        await message.reply_text("Сейчас игра не запущена.")
+        return
+
+    if session["paused"]:
+        await message.reply_text("⏸ Игра уже находится на паузе.")
+        return
+
+    session["paused"] = True
+
+    if session["phase"] == "answering" and session["accepting_answers"]:
+        session["remaining"] = max(
+            0.0,
+            session["deadline"] - asyncio.get_running_loop().time(),
+        )
+
+    session["wake"].set()
+
+    await message.reply_text(
+        "⏸ <b>Игра на паузе.</b>\n"
+        "Ответы пока не принимаются.\n"
+        "Продолжить: /resumehero",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def resume_hero_guess(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    chat = update.effective_chat
+    message = update.effective_message
+    user = update.effective_user
+
+    if not chat or not message or not user:
+        return
+
+    if user.id != ADMIN_ID:
+        await message.reply_text(
+            "⛔️ Продолжить игру может только создатель бота."
+        )
+        return
+
+    thread_id = getattr(message, "message_thread_id", None)
+    key = hero_guess_key(chat.id, thread_id)
+    session = HERO_GUESS_ROUNDS.get(key)
+
+    if not session:
+        await message.reply_text("Сейчас игра не запущена.")
+        return
+
+    if not session["paused"]:
+        await message.reply_text("Игра не находится на паузе.")
+        return
+
+    if session["phase"] == "answering" and session["accepting_answers"]:
+        session["deadline"] = (
+            asyncio.get_running_loop().time()
+            + session["remaining"]
+        )
+
+    session["paused"] = False
+    session["wake"].set()
+
+    await message.reply_text(
+        "▶️ <b>Игра продолжается!</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def stop_hero_guess(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    chat = update.effective_chat
+    message = update.effective_message
+    user = update.effective_user
+
+    if not chat or not message or not user:
+        return
+
+    if user.id != ADMIN_ID:
+        await message.reply_text(
+            "⛔️ Завершить игру может только создатель бота."
+        )
+        return
+
+    thread_id = getattr(message, "message_thread_id", None)
+    key = hero_guess_key(chat.id, thread_id)
+    session = HERO_GUESS_ROUNDS.get(key)
+
+    if not session:
+        await message.reply_text("Сейчас игра не запущена.")
+        return
+
+    session["accepting_answers"] = False
+
+    task = session.get("task")
+
+    if task and not task.done():
+        task.cancel()
+
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    if HERO_GUESS_ROUNDS.get(key) is session:
+        HERO_GUESS_ROUNDS.pop(key, None)
+
+    await message.reply_text(
+        format_hero_guess_results(session, stopped=True),
+        parse_mode=ParseMode.HTML,
+    )
 #приветствие бота и отчет мне
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     result = update.my_chat_member
@@ -7093,6 +7689,12 @@ def main():
     application.add_handler(CommandHandler("registerstar", register_star_payment_command))
     application.add_handler(CommandHandler("stopgameworld", stop_gameworld_round))
     application.add_handler( CommandHandler("gameworldsetting", gameworld_settings_command))
+    application.add_handler(CommandHandler("guesshero", start_hero_guess))
+    application.add_handler(CommandHandler("pausehero", pause_hero_guess))
+    application.add_handler(CommandHandler("resumehero", resume_hero_guess))
+    application.add_handler(CommandHandler("stophero", stop_hero_guess))
+    application.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.TEXT& ~filters.COMMAND,hero_guess_answer_handler,),group=-1,)
+
 
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
