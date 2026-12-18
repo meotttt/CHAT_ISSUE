@@ -19,7 +19,7 @@ from psycopg2.extras import DictCursor
 from telegram.constants import ParseMode
 from telegram.helpers import mention_html
 from dateutil import parser as date_parser
-from hero_guess_data import HERO_GUESS_CARDS
+from cards_data import HERO_GUESS_CARDS
 from typing import Optional, Tuple, List, Dict
 from collections import defaultdict, OrderedDict
 from datetime import datetime, timezone, timedelta
