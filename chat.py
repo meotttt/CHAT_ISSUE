@@ -105,6 +105,32 @@ HERO_GUESS_ALIASES = {
     "miya": {"мия"},
 }
 
+async def get_custom_emoji_id(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    message = update.effective_message
+
+    if not message or not message.reply_to_message:
+        await message.reply_text(
+            "Ответь этой командой на сообщение с кастомным эмодзи."
+        )
+        return
+
+    source_message = message.reply_to_message
+    entities = source_message.entities or []
+
+    for entity in entities:
+        if entity.type == "custom_emoji":
+            await message.reply_text(
+                f"ID кастомного эмодзи:\n<code>{entity.custom_emoji_id}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
+    await message.reply_text(
+        "В сообщении не найдено кастомное эмодзи."
+    )
 
 
 def normalize_hero_guess(value: str) -> str:
@@ -7719,6 +7745,7 @@ def main():
     ensure_broadcast_tables()
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler(CommandHandler("gameworld", start_gameworld_round))
+    application.add_handler( CommandHandler("emojiid", get_custom_emoji_id) )
     application.add_handler(CommandHandler("gameworldsetting", gameworld_settings_command))
     application.add_handler(CommandHandler("sendd", send_broadcast_command))
     application.add_handler(CommandHandler("offsendd", stop_broadcast_command))
