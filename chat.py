@@ -19,6 +19,7 @@ from psycopg2.extras import DictCursor
 from telegram.constants import ParseMode
 from telegram.helpers import mention_html
 from dateutil import parser as date_parser
+from hero_guess_data import HERO_GUESS_CARDS
 from typing import Optional, Tuple, List, Dict
 from collections import defaultdict, OrderedDict
 from datetime import datetime, timezone, timedelta
@@ -259,7 +260,7 @@ async def start_hero_guess(
 
     cards = []
 
-    for card_id, card in CARDS.items():
+    for card_id, card in cards_data.items():
         if not isinstance(card, dict):
             continue
 
@@ -334,7 +335,7 @@ async def start_hero_guess(
                 guessed = False
                 photo_failed = False
 
-                for stage, pixel_width in ((1, 12), (2, 36)):
+                for stage, pixel_width in ((1, 4), (2, 11)):
                     await hero_guess_wait_until_resumed(session)
 
                     session["phase"] = "preparing"
