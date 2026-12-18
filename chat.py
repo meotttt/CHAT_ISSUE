@@ -98,6 +98,12 @@ HERO_GUESS_ALIASES = {
     "angela": {"ангела"},
     "karrie": {"карри", "кэрри"},
 }
+HERO_GUESS_ALIASES = {
+    "angela": {"ангела"},
+    "karrie": {"карри", "кэрри"},
+    "layla": {"лейла", "лайла"},
+    "miya": {"мия"},
+}
 
 
 
