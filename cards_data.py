@@ -1,7 +1,7 @@
 from datetime import datetime
 import os
 PHOTO_BASE_PATH = os.path.dirname(os.path.abspath(__file__))
-HERO_GUESS_PHOTO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__))
+HERO_GUESS_PHOTO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)))
 
 HERO_GUESS_CARDS = {
     1: {"name": "Мия", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "1.jpg")},
