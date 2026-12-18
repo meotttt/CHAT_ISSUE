@@ -25,8 +25,8 @@ HERO_GUESS_CARDS = {
     19: {"name": "Ханзо", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "19.jpg")},
     20: {"name": "Обсидия","path": os.path.join(HERO_GUESS_PHOTO_PATH, "20.jpg")},
     21: {"name": "Акай","path": os.path.join(HERO_GUESS_PHOTO_PATH, "21.jpg")},
-    22: {"name": "Белерик","path": os.path.join(HERO_GUESS_PHOTO_PATH, "22.jpg")}.
-    23: {"name": "Броуди","path": os.path.join(HERO_GUESS_PHOTO_PATH, "23.jpg")}.
+    22: {"name": "Белерик","path": os.path.join(HERO_GUESS_PHOTO_PATH, "22.jpg")},
+    23: {"name": "Броуди","path": os.path.join(HERO_GUESS_PHOTO_PATH, "23.jpg")},
     24: {"name": "Леоморд","path": os.path.join(HERO_GUESS_PHOTO_PATH, "24.jpg")},
     25: {"name": "Милисса","path": os.path.join(HERO_GUESS_PHOTO_PATH, "25.jpg")},
     26: {"name": "гвинерва","path": os.path.join(HERO_GUESS_PHOTO_PATH, "26.jpg")},
