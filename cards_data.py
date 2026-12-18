@@ -1,6 +1,43 @@
 from datetime import datetime
 import os
 PHOTO_BASE_PATH = os.path.dirname(os.path.abspath(__file__))
+HERO_GUESS_PHOTO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__))
+
+HERO_GUESS_CARDS = {
+    1: {"name": "Мия", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "1.jpg"),},
+    2: {"name": "Бальмонд","path": os.path.join(HERO_GUESS_PHOTO_PATH, "2.jpg"),},
+    3: {"name": "Ланселот","path": os.path.join(HERO_GUESS_PHOTO_PATH, "3.jpg"),},}    
+    4: {"name": "Гатоткача", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "4.jpg"),},
+    5: {"name": "Чичи","path": os.path.join(HERO_GUESS_PHOTO_PATH, "5.jpg"),},
+    6: {"name": "Альфа","path": os.path.join(HERO_GUESS_PHOTO_PATH, "6.jpg"),},}    
+    7: {"name": "Флора", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "7.jpg"),},
+    8: {"name": "Karrie","path": os.path.join(HERO_GUESS_PHOTO_PATH, "8.jpg"),},
+    9: {"name": "Аргус","path": os.path.join(HERO_GUESS_PHOTO_PATH, "9.jpg"),},}    
+    10: {"name": "Ли Сун Син", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "10.jpg"),},
+    11: {"name": "Кагура","path": os.path.join(HERO_GUESS_PHOTO_PATH, "11.jpg"),},
+    12: {"name": "Бартс","path": os.path.join(HERO_GUESS_PHOTO_PATH, "12.jpg"),},}    
+    13: {"name": "Ло Йи", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "13.jpg"),},
+    14: {"name": "Сора","path": os.path.join(HERO_GUESS_PHOTO_PATH, "14.jpg"),},
+    15: {"name": "Арлот","path": os.path.join(HERO_GUESS_PHOTO_PATH, "15.jpg"),},}    
+    16: {"name": "Атлас", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "16.jpg"),},
+    17: {"name": "Фрея","path": os.path.join(HERO_GUESS_PHOTO_PATH, "17.jpg"),},
+    18: {"name": "Цзе Тянь","path": os.path.join(HERO_GUESS_PHOTO_PATH, "18.jpg"),},}    
+    19: {"name": "Ханзо", "path": os.path.join(HERO_GUESS_PHOTO_PATH, "19.jpg"),},
+    20: {"name": "Обсидия","path": os.path.join(HERO_GUESS_PHOTO_PATH, "20.jpg"),},
+    21: {"name": "Акай","path": os.path.join(HERO_GUESS_PHOTO_PATH, "21.jpg"),},}
+    22: {"name": "Белерик","path": os.path.join(HERO_GUESS_PHOTO_PATH, "22.jpg"),},}
+    23: {"name": "Броуди","path": os.path.join(HERO_GUESS_PHOTO_PATH, "23.jpg"),},}
+    24: {"name": "Леоморд","path": os.path.join(HERO_GUESS_PHOTO_PATH, "24.jpg"),},}
+    25: {"name": "Милисса","path": os.path.join(HERO_GUESS_PHOTO_PATH, "25.jpg"),},}
+    26: {"name": "гвинерва","path": os.path.join(HERO_GUESS_PHOTO_PATH, "26.jpg"),},}
+    27: {"name": "Новария","path": os.path.join(HERO_GUESS_PHOTO_PATH, "27.jpg"),},}
+    28: {"name": "Чжу Синь","path": os.path.join(HERO_GUESS_PHOTO_PATH, "28.jpg"),},}
+    29: {"name": "Фарамис","path": os.path.join(HERO_GUESS_PHOTO_PATH, "29.jpg"),},}
+    30: {"name": "Эстес","path": os.path.join(HERO_GUESS_PHOTO_PATH, "30.jpg"),},}
+
+
+
+
 CARDS = {
     1: {"name": "Angela", "collection": "KISHIN DENSETSU", "points": 1500,
         "path": os.path.join(PHOTO_BASE_PATH, "1.jpg")},
