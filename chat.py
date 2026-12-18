@@ -113,17 +113,14 @@ def normalize_hero_guess(value: str) -> str:
 
 def hero_guess_answers(card: dict) -> set[str]:
     name = str(card.get("name", "")).strip()
-
     if not name:
         return set()
-
-    normalized_name = normalize_hero_guess(name)
-    answers = {normalized_name}
-
-    for alias in HERO_GUESS_ALIASES.get(normalized_name, set()):
-        answers.add(normalize_hero_guess(alias))
-
+    norm = name.lower().replace("ё", "е")
+    answers = {norm}
+    for alias in HERO_GUESS_ALIASES.get(norm, set()):
+        answers.add(alias.lower().replace("ё", "е"))
     return answers
+
 
 
 def make_pixelated_hero_photo(path: str, pixel_width: int) -> BytesIO:
@@ -7065,10 +7062,54 @@ async def gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prayer_count = user_data['prayer_count']
     total_piety_score = user_data['total_piety_score']
     await update.message.reply_text(f'📜 Ваше евангелие:\n\nМолитвы — {prayer_count}📿\nНабожность — {total_piety_score:.1f} ✨')
+async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not message or not message.text or not chat or not user or user.is_bot:
+        return False
+
+    thread_id = getattr(message, "message_thread_id", None)
+    # Ищем сессию для этой темы или для всего чата
+    session = HERO_GUESS_ROUNDS.get((chat.id, thread_id)) or HERO_GUESS_ROUNDS.get((chat.id, None))
+    if not session:
+        return False
+
+    if session.get("paused") or not session.get("accepting_answers"):
+        return False
+
+    # Нормализуем текст (убираем лишние пробелы, приводим к нижнему регистру, меняем ё на е)
+    user_text = message.text.strip().lower().replace("ё", "е")
+    valid_answers = {str(a).strip().lower().replace("ё", "е") for a in session.get("answers", set())}
+
+    if user_text not in valid_answers:
+        return False
+
+    # Ответ правильный! Фиксируем победу
+    session["accepting_answers"] = False
+    reward = session.get("reward", 450)
+    display_name = user.first_name or user.username or "Игрок"
+
+    player = session["scores"].setdefault(
+        user.id,
+        {"name": display_name, "points": 0, "correct": 0}
+    )
+    player["name"] = display_name
+    player["points"] += reward
+    player["correct"] += 1
+
+    session["winner"] = {
+        "name": display_name,
+        "points": reward,
+    }
+    session["wake"].set()
+    return True
 
 async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if not message or not message.text:
+        return
+    if await check_hero_guess_answer(update, context):
         return
     user = update.effective_user
     chat = update.effective_chat
@@ -7700,7 +7741,6 @@ def main():
     application.add_handler(CommandHandler("pausehero", pause_hero_guess))
     application.add_handler(CommandHandler("resumehero", resume_hero_guess))
     application.add_handler(CommandHandler("stophero", stop_hero_guess))
-    application.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.TEXT& ~filters.COMMAND,hero_guess_answer_handler,),group=-1,)
 
 
     if application.job_queue is None:
