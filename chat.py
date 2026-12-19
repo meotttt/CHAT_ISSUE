@@ -255,7 +255,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                 chat_id=chat.id,
                 message_thread_id=thread_id,
                 text=(
-                    "<tg-emoji emoji-id="5267416993543268989">🔥</tg-emoji><b>Угадай героя по пикселям!</b>\n\n"
+                    "<tg-emoji emoji-id='5267416993543268989'>🔥</tg-emoji><b>Угадай героя по пикселям!</b>\n\n"
                     "<blockquote>"
                     f"🃏 Карт в раунде: <b>{len(cards)}</b>\n"
                     f"1️⃣ Первая картинка: "
