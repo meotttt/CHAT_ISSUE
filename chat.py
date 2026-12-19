@@ -284,7 +284,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     continue
                 guessed = False
                 photo_failed = False
-                for stage, pixel_width in ((1, 4), (2, 11)):
+                for stage, pixel_width in ((1, 5), (2, 10)):
                     await hero_guess_wait_until_resumed(session)
                     session["phase"] = "preparing"
                     session["accepting_answers"] = False
