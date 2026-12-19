@@ -286,10 +286,11 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     await hero_guess_wait_until_resumed(session)
                     reward = ( HERO_GUESS_FIRST_REWARD if stage == 1 else HERO_GUESS_SECOND_REWARD)
                     if stage == 1:
-                        caption = ( f"🧩 <b>Карта {index}/{len(cards)}</b>\n\n"
+                        caption = ( f"<tg-emoji emoji-id='5269530929201718967'></tg-emoji> <b>Карта {index}/{len(cards)}</b>\n\n"
                             "Кто изображён на картинке?\n"
-                            f"⏱ У тебя {HERO_GUESS_STAGE_SECONDS} секунд.\n"
-                            f"🏆 Награда: <b>{reward} очков</b>")
+                            "<blockquote>\n"
+                             f"{reward} Очков"        
+                            "</blockquote>\n")
                     else:
                         caption = ("🔍 <b>Вторая попытка!</b>\n\n"
                             "Теперь изображение немного понятнее.\n"
@@ -327,76 +328,40 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     continue
                 if not guessed:
                     await hero_guess_wait_until_resumed(session)
-
-                    await context.bot.send_message(
-                        chat_id=chat.id,
-                        message_thread_id=thread_id,
-                        text=(
-                            "⏰ <b>Никто не угадал!</b>\n"
+                    await context.bot.send_message(  chat_id=chat.id,  message_thread_id=thread_id,
+                        text=(  "⏰ <b>Никто не угадал!</b>\n"
                             f"На картинке был герой: "
-                            f"<b>{html.escape(name)}</b>"
-                        ),
-                        parse_mode=ParseMode.HTML,
-                    )
-
+                            f"<b>{html.escape(name)}</b>"  ),   parse_mode=ParseMode.HTML,  )
                 await asyncio.sleep(2)
-
             session["phase"] = "finished"
             session["accepting_answers"] = False
-
             if HERO_GUESS_ROUNDS.get(key) is session:
                 HERO_GUESS_ROUNDS.pop(key, None)
-
-            await context.bot.send_message(
-                chat_id=chat.id,
-                message_thread_id=thread_id,
-                text=format_hero_guess_results(session),
-                parse_mode=ParseMode.HTML,
-            )
-
+            await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id,  text=format_hero_guess_results(session),  parse_mode=ParseMode.HTML,)
         except asyncio.CancelledError:
             raise
-
         except Exception:
             logger.exception("Ошибка игры «Угадай героя»")
-
             try:
-                await context.bot.send_message(
-                    chat_id=chat.id,
-                    message_thread_id=thread_id,
-                    text=(
-                        "⚠️ Игра прервана из-за ошибки. "
-                        "Подробности находятся в логах бота."
-                    ),
-                )
-            except Exception:
-                logger.exception(
-                    "Не удалось отправить сообщение об ошибке игры"
-                )
-
+                await context.bot.send_message(  chat_id=chat.id, message_thread_id=thread_id,
+                    text=( "⚠️ Игра прервана из-за ошибки. "
+                        "Подробности находятся в логах бота." ),  )
+            except Exception: logger.exception( "Не удалось отправить сообщение об ошибке игры" )
         finally:
             session["accepting_answers"] = False
-
             if HERO_GUESS_ROUNDS.get(key) is session:
                 HERO_GUESS_ROUNDS.pop(key, None)
-
     session["task"] = asyncio.create_task(run_hero_game())
 
 
-async def hero_guess_answer_handler(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def hero_guess_answer_handler( update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     chat = update.effective_chat
     user = update.effective_user
-
     if not message or not message.text or not chat or not user:
         return
-
     if user.is_bot:
         return
-
     thread_id = getattr(message, "message_thread_id", None)
     key = hero_guess_key(chat.id, thread_id)
     session = HERO_GUESS_ROUNDS.get(key)
