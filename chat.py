@@ -349,8 +349,6 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
             raise
         except Exception:
             logger.exception("Ошибка игры «Угадай героя»")
-            try:
-            except Exception: logger.exception( "Не удалось отправить сообщение об ошибке игры" )
         finally:
             session["accepting_answers"] = False
             if HERO_GUESS_ROUNDS.get(key) is session:
