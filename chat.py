@@ -343,9 +343,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                 if not guessed:
                     await hero_guess_wait_until_resumed(session)
                     await context.bot.send_message(  chat_id=chat.id,  message_thread_id=thread_id,
-                        text=(  "<tg-emoji emoji-id='5267271759224157061'>🔥</tg-emoji> <b>Никто не угадал!</b>\n"
-                            f"На картинке был герой: "
-                            f"<b>{html.escape(name)}</b>"  ),   parse_mode=ParseMode.HTML,  )
+                        text=(  "<tg-emoji emoji-id='5267271759224157061'>🔥</tg-emoji> <b>Никто не угадал!</b>\n" ),   parse_mode=ParseMode.HTML,  )
                 await asyncio.sleep(2)
             session["phase"] = "finished"
             session["accepting_answers"] = False
