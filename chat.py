@@ -146,35 +146,47 @@ def hero_guess_key(chat_id: int, thread_id: int | None) -> tuple:
 
 
 def format_hero_guess_results(session: dict, stopped: bool = False) -> str:
-    title = ("🛑 <b>Игра остановлена!</b>"
-        if stopped
-        else "🏁 <b>Раунд завершён!</b>" )
-
-    text = (f"{title}\n\n"
-        "<blockquote>"
-        f"🃏 Карт в раунде: <b>{session['total_cards']}</b>\n"
-        f"✅ Угадано: <b>{session['guessed_cards']}</b>\n"
-        f"⏭ Пропущено из-за ошибки фото: "
-        f"<b>{session['skipped_cards']}</b>"
-        "</blockquote>"  )
-
-    scores = session["scores"]
-
+    scores = session.get("scores", {})
+    title = ("<tg-emoji emoji-id='5267470813778462417'>🔥</tg-emoji> "
+        "<b>Конец игры!</b>"  )
     if not scores:
-        return text + "\n\nВ этом раунде никто не набрал очков."
+        return (
+            f"{title}\n\n"
+            "В этот раз никто не набрал очков.\n"
+            "Спасибо, что поучаствовали в нашей мини-игре!" )
     sorted_scores = sorted(
         scores.items(),
         key=lambda item: (
-            -item[1]["points"],
-            -item[1]["correct"],
-            item[1]["name"].casefold(),  ),)
-    lines = []
-    for place, (_, player) in enumerate(sorted_scores, start=1):
-        name = html.escape(player["name"])
-        lines.append( f"{place}. <b>{name}</b> — "
-            f"<b>{player['points']} очков</b> "
-            f"· угадано: {player['correct']}"  )
-    return text + "\n\n🏆 <b>Рейтинг игроков</b>\n" + "\n".join(lines)
+            -item[1].get("points", 0),
+            -item[1].get("correct", 0),
+            item[1].get("name", "").casefold(),   ),  )
+    lines = [title, ""]
+    for index, (user_id, player) in enumerate(sorted_scores, start=1):
+        name = html.escape(player.get("name") or "Игрок")
+        username = player.get("username")
+        points = player.get("points", 0)
+        if username:
+            username_text = f" (@{html.escape(username)})"
+        else:
+            username_text = ""
+        if index == 1:
+            lines.append(  f"<b>Победитель</b> — {name}{username_text} — "
+                f"<b>{points} очков!</b>"  )
+            lines.append(  "<blockquote>2 недели алмазного пропуска!</blockquote>" )
+        elif index == 2:
+            lines.append("")
+            lines.append( f"<b>Топ 2</b> — {name}{username_text} — "
+                f"<b>{points} очков!</b>" )
+            lines.append("<blockquote>150 алмазов!</blockquote>")
+        else:
+            lines.append("")
+            lines.append( f"<b>Топ {index}</b> — {name}{username_text} — "
+                f"<b>{points} очков!</b>"  )
+    lines.extend([  "",
+        "Победителям просьба отписаться "
+        "✈️ <a href='https://t.me/KYSSODIA'>@KYSSODIA</a>",
+        "Спасибо, что поучаствовали в нашей мини-игре!",    ])
+    return "\n".join(lines)
 
 
 async def hero_guess_wait_until_resumed(session: dict):
@@ -287,7 +299,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     reward = ( HERO_GUESS_FIRST_REWARD if stage == 1 else HERO_GUESS_SECOND_REWARD)
                     if stage == 1:
                         caption = ( f"<tg-emoji emoji-id='5269530929201718967'>🔥</tg-emoji> <b>Карта {index}/{len(cards)}</b>\n\n"
-                            "<tg-emoji emoji-id='5267470813778462417'>🔥</tg-emoji> <b>Кто изображён на картинке?</b>\n"
+                            "<tg-emoji emoji-id='5271713214969718685'>🔥</tg-emoji> <b>Кто изображён на картинке?</b>\n"
                             "<blockquote>"
                              f"<b>{reward} Очков</b>"        
                             "</blockquote>\n")
