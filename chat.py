@@ -6926,6 +6926,8 @@ async def gospel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prayer_count = user_data['prayer_count']
     total_piety_score = user_data['total_piety_score']
     await update.message.reply_text(f'📜 Ваше евангелие:\n\nМолитвы — {prayer_count}📿\nНабожность — {total_piety_score:.1f} ✨')
+
+
 async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
     chat = update.effective_chat
@@ -6958,7 +6960,7 @@ async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_
         user.id,
         {"name": display_name, "points": 0, "correct": 0}
     )
-    player["name"] = display_name
+    player["username"] = user.username
     player["points"] += reward
     player["correct"] += 1
 
