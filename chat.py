@@ -93,44 +93,20 @@ HERO_GUESS_ROUNDS = {}
 HERO_GUESS_STAGE_SECONDS = 30
 HERO_GUESS_FIRST_REWARD = 450
 HERO_GUESS_SECOND_REWARD = 200
+HERO_GUESS_ALIASES = {  "angela": {"ангела"},  "karrie": {"карри", "кэрри"},}
 
-HERO_GUESS_ALIASES = {
-    "angela": {"ангела"},
-    "karrie": {"карри", "кэрри"},
-}
-HERO_GUESS_ALIASES = {
-    "angela": {"ангела"},
-    "karrie": {"карри", "кэрри"},
-    "layla": {"лейла", "лайла"},
-    "miya": {"мия"},
-}
-
-async def get_custom_emoji_id(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def get_custom_emoji_id( update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
-
     if not message or not message.reply_to_message:
-        await message.reply_text(
-            "Ответь этой командой на сообщение с кастомным эмодзи."
-        )
+        await message.reply_text( "Ответь этой командой на сообщение с кастомным эмодзи." )
         return
-
     source_message = message.reply_to_message
     entities = source_message.entities or []
-
     for entity in entities:
         if entity.type == "custom_emoji":
-            await message.reply_text(
-                f"ID кастомного эмодзи:\n<code>{entity.custom_emoji_id}</code>",
-                parse_mode=ParseMode.HTML,
-            )
+            await message.reply_text( f"ID кастомного эмодзи:\n<code>{entity.custom_emoji_id}</code>",  parse_mode=ParseMode.HTML, )
             return
-
-    await message.reply_text(
-        "В сообщении не найдено кастомное эмодзи."
-    )
+    await message.reply_text(  "В сообщении не найдено кастомное эмодзи."  )
 
 
 def normalize_hero_guess(value: str) -> str:
@@ -153,26 +129,15 @@ def make_pixelated_hero_photo(path: str, pixel_width: int) -> BytesIO:
     with Image.open(path) as source:
         image = source.convert("RGB")
         image.thumbnail((1200, 1200))
-
         width, height = image.size
         small_width = min(pixel_width, width)
         small_height = max(1, round(height * small_width / width))
-
-        small = image.resize(
-            (small_width, small_height),
-            Image.Resampling.NEAREST,
-        )
-
-        pixelated = small.resize(
-            (width, height),
-            Image.Resampling.NEAREST,
-        )
-
+        small = image.resize(  (small_width, small_height),  Image.Resampling.NEAREST, )
+        pixelated = small.resize((width, height),Image.Resampling.NEAREST )
         output = BytesIO()
         output.name = "hero.jpg"
         pixelated.save(output, format="JPEG", quality=90)
         output.seek(0)
-
         return output
 
 
@@ -181,46 +146,34 @@ def hero_guess_key(chat_id: int, thread_id: int | None) -> tuple:
 
 
 def format_hero_guess_results(session: dict, stopped: bool = False) -> str:
-    title = (
-        "🛑 <b>Игра остановлена!</b>"
+    title = ("🛑 <b>Игра остановлена!</b>"
         if stopped
-        else "🏁 <b>Раунд завершён!</b>"
-    )
+        else "🏁 <b>Раунд завершён!</b>" )
 
-    text = (
-        f"{title}\n\n"
+    text = (f"{title}\n\n"
         "<blockquote>"
         f"🃏 Карт в раунде: <b>{session['total_cards']}</b>\n"
         f"✅ Угадано: <b>{session['guessed_cards']}</b>\n"
         f"⏭ Пропущено из-за ошибки фото: "
         f"<b>{session['skipped_cards']}</b>"
-        "</blockquote>"
-    )
+        "</blockquote>"  )
 
     scores = session["scores"]
 
     if not scores:
         return text + "\n\nВ этом раунде никто не набрал очков."
-
     sorted_scores = sorted(
         scores.items(),
         key=lambda item: (
             -item[1]["points"],
             -item[1]["correct"],
-            item[1]["name"].casefold(),
-        ),
-    )
-
+            item[1]["name"].casefold(),  ),)
     lines = []
-
     for place, (_, player) in enumerate(sorted_scores, start=1):
         name = html.escape(player["name"])
-        lines.append(
-            f"{place}. <b>{name}</b> — "
+        lines.append( f"{place}. <b>{name}</b> — "
             f"<b>{player['points']} очков</b> "
-            f"· угадано: {player['correct']}"
-        )
-
+            f"· угадано: {player['correct']}"  )
     return text + "\n\n🏆 <b>Рейтинг игроков</b>\n" + "\n".join(lines)
 
 
@@ -234,78 +187,51 @@ async def hero_guess_wait_until_resumed(session: dict):
 
 async def hero_guess_wait_for_answer(session: dict):
     loop = asyncio.get_running_loop()
-
     while True:
         session["wake"].clear()
-
         if session["winner"] is not None:
             return session["winner"]
-
         if session["paused"]:
             await session["wake"].wait()
             continue
-
         remaining = session["deadline"] - loop.time()
-
         if remaining <= 0:
             session["accepting_answers"] = False
             return None
-
         try:
-            await asyncio.wait_for(
-                session["wake"].wait(),
-                timeout=remaining,
-            )
+            await asyncio.wait_for(  session["wake"].wait(),   timeout=remaining  )
         except asyncio.TimeoutError:
             pass
 
 
-async def start_hero_guess(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TYP):
     chat = update.effective_chat
     message = update.effective_message
     user = update.effective_user
-
     if not chat or not message or not user:
         return
-
     if user.id != ADMIN_ID:
         await message.reply_text(
-            "⛔️ Запустить эту игру может только создатель бота."
-        )
+            "⛔️ Запустить эту игру может только создатель бота." )
         return
-
     thread_id = getattr(message, "message_thread_id", None)
     key = hero_guess_key(chat.id, thread_id)
-
     if key in HERO_GUESS_ROUNDS:
         await message.reply_text(
             "⏳ Игра уже идёт в этом чате или теме.\n"
-            "Остановить её: /stophero"
-        )
+            "Остановить её: /stophero"  )
         return
-
     cards = []
-
     for card_id, card in HERO_GUESS_CARDS.items():
         if not isinstance(card, dict):
             continue
-
         if not card.get("name") or not card.get("path"):
             continue
-
         cards.append((card_id, card))
-
     if not cards:
-        await message.reply_text(
-            "❌ Не нашёл карт с именами и путями к фотографиям."
-        )
+        await message.reply_text( "❌ Не нашёл карт с именами и путями к фотографиям."   )
         return
-
     random.shuffle(cards)
-
     session = {
         "task": None,
         "wake": asyncio.Event(),
@@ -319,18 +245,17 @@ async def start_hero_guess(
         "scores": {},
         "total_cards": len(cards),
         "guessed_cards": 0,
-        "skipped_cards": 0,
-    }
-
+        "skipped_cards": 0 }
     HERO_GUESS_ROUNDS[key] = session
 
+    
     async def run_hero_game():
         try:
             await context.bot.send_message(
                 chat_id=chat.id,
                 message_thread_id=thread_id,
                 text=(
-                    "🧩 <b>Угадай героя по пикселям!</b>\n\n"
+                    "emoji-id="5267416993543268989" <b>Угадай героя по пикселям!</b>\n\n"
                     "<blockquote>"
                     f"🃏 Карт в раунде: <b>{len(cards)}</b>\n"
                     f"1️⃣ Первая картинка: "
@@ -340,87 +265,49 @@ async def start_hero_guess(
                     f"⏱ На каждую картинку: "
                     f"<b>{HERO_GUESS_STAGE_SECONDS} секунд</b>"
                     "</blockquote>\n\n"
-                    "Напиши имя героя в чат!"
-                ),
-                parse_mode=ParseMode.HTML,
-            )
-
+                    "Напиши имя героя в чат!" ),
+                parse_mode=ParseMode.HTML  )
             for index, (card_id, card) in enumerate(cards, start=1):
                 await hero_guess_wait_until_resumed(session)
-
                 name = str(card["name"]).strip()
                 path = card["path"]
                 answers = hero_guess_answers(card)
-
                 if not answers or not os.path.isfile(path):
                     session["skipped_cards"] += 1
-                    logger.warning(
-                        "Угадай героя: нет фото или имени карты %s, путь: %s",
-                        card_id,
-                        path,
-                    )
+                    logger.warning("Угадай героя: нет фото или имени карты %s, путь: %s", card_id,   path,  )
                     continue
 
                 guessed = False
                 photo_failed = False
-
                 for stage, pixel_width in ((1, 4), (2, 11)):
                     await hero_guess_wait_until_resumed(session)
-
                     session["phase"] = "preparing"
                     session["accepting_answers"] = False
                     session["winner"] = None
-
                     try:
-                        photo = await asyncio.to_thread(
-                            make_pixelated_hero_photo,
-                            path,
-                            pixel_width,
-                        )
+                        photo = await asyncio.to_thread(  make_pixelated_hero_photo,   path, pixel_width )
                     except Exception:
-                        logger.exception(
-                            "Угадай героя: не удалось обработать карту %s",
-                            card_id,
-                        )
+                        logger.exception( "Угадай героя: не удалось обработать карту %s",  card_id, )
                         photo_failed = True
                         break
-
                     await hero_guess_wait_until_resumed(session)
-
-                    reward = (
-                        HERO_GUESS_FIRST_REWARD
-                        if stage == 1
-                        else HERO_GUESS_SECOND_REWARD
-                    )
-
+                    reward = ( HERO_GUESS_FIRST_REWARD if stage == 1 else HERO_GUESS_SECOND_REWARD)
                     if stage == 1:
-                        caption = (
-                            f"🧩 <b>Карта {index}/{len(cards)}</b>\n\n"
+                        caption = ( f"🧩 <b>Карта {index}/{len(cards)}</b>\n\n"
                             "Кто изображён на картинке?\n"
                             f"⏱ У тебя {HERO_GUESS_STAGE_SECONDS} секунд.\n"
-                            f"🏆 Награда: <b>{reward} очков</b>"
-                        )
+                            f"🏆 Награда: <b>{reward} очков</b>"     )
                     else:
                         caption = (
                             "🔍 <b>Вторая попытка!</b>\n\n"
                             "Теперь изображение немного понятнее.\n"
                             f"⏱ Ещё {HERO_GUESS_STAGE_SECONDS} секунд.\n"
-                            f"🏆 Награда: <b>{reward} очков</b>"
-                        )
+                            f"🏆 Награда: <b>{reward} очков</b>"   )
 
                     try:
-                        await context.bot.send_photo(
-                            chat_id=chat.id,
-                            message_thread_id=thread_id,
-                            photo=photo,
-                            caption=caption,
-                            parse_mode=ParseMode.HTML,
-                        )
+                        await context.bot.send_photo( chat_id=chat.id, message_thread_id=thread_id,   photo=photo,  caption=caption,   parse_mode=ParseMode.HTML, )
                     except Exception:
-                        logger.exception(
-                            "Угадай героя: не удалось отправить карту %s",
-                            card_id,
-                        )
+                        logger.exception(  "Угадай героя: не удалось отправить карту %s",    card_id, )
                         photo_failed = True
                         break
                     finally:
