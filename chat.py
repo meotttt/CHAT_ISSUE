@@ -319,7 +319,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                         session["guessed_cards"] += 1
                         await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id, text=(  
                             f"<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> <tg-emoji emoji-id='5269344695124798711'>🔥</tg-emoji> <b> {html.escape(name)}! Верно! {html.escape(winner['name'])}</b> "
-                            "<blockquote>\n"           
+                            "<blockquote>"           
                             f"<b>Начислено {winner['points']} очков</b>" 
                            "</blockquote>\n"),  
                            parse_mode=ParseMode.HTML)
