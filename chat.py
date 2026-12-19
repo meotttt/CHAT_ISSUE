@@ -254,7 +254,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
             await context.bot.send_message(
                 chat_id=chat.id,
                 message_thread_id=thread_id,
-                text=("<tg-emoji emoji-id='5267416993543268989'>😮</tg-emoji><b> Угадай героя по пикселям!</b>\n\n"
+                text=("<tg-emoji emoji-id='5267416993543268989'>😮</tg-emoji><b> Угадай героя по пикселям!</b>\n"
                     "<blockquote>"
                     f"<tg-emoji emoji-id='5269530929201718967'>😮</tg-emoji><b> Карт в раунде • {len(cards)}</b>\n"
                     f"<b>⏱ На попытку •</b> "
@@ -286,16 +286,16 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     await hero_guess_wait_until_resumed(session)
                     reward = ( HERO_GUESS_FIRST_REWARD if stage == 1 else HERO_GUESS_SECOND_REWARD)
                     if stage == 1:
-                        caption = ( f"<tg-emoji emoji-id='5269530929201718967'></tg-emoji> <b>Карта {index}/{len(cards)}</b>\n\n"
-                            "<tg-emoji emoji-id='5267470813778462417'>🔥</tg-emoji>Кто изображён на картинке?\n"
+                        caption = ( f"<tg-emoji emoji-id='5269530929201718967'>🔥</tg-emoji> <b>Карта {index}/{len(cards)}</b>\n\n"
+                            "<tg-emoji emoji-id='5267470813778462417'>🔥</tg-emoji> <b>Кто изображён на картинке?</b>\n"
                             "<blockquote>"
                              f"<b>{reward} Очков</b>"        
                             "</blockquote>\n")
                     else:
-                        caption = ("🔍 <b>Вторая попытка!</b>\n\n"
-                            "Теперь изображение немного понятнее.\n"
-                            f"⏱ Ещё {HERO_GUESS_STAGE_SECONDS} секунд.\n"
-                            f"🏆 Награда: <b>{reward} очков</b>")
+                        caption = ("<tg-emoji emoji-id='5269530929201718967'>🔥</tg-emoji> <b> Вторая попытка!</b>\n"
+                            "<blockquote>"
+                             f"<b>{reward} Очков</b>"        
+                            "</blockquote>\n")
                     try:
                         await context.bot.send_photo( chat_id=chat.id, message_thread_id=thread_id,   photo=photo,  caption=caption,   parse_mode=ParseMode.HTML, )
                     except Exception:
@@ -317,10 +317,12 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     if winner:
                         guessed = True
                         session["guessed_cards"] += 1
-                        await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id, text=(   f"✅ <b>{html.escape(winner['name'])}</b> "
-                                f"угадала или угадал!\n\n"
-                                f"🃏 Это <b>{html.escape(name)}</b>\n"
-                                f"🏆 +{winner['points']} очков" ),  parse_mode=ParseMode.HTML, )
+                        await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id, text=(  
+                            f"<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> <tg-emoji emoji-id='5269344695124798711'>🔥</tg-emoji> <b> {html.escape(name)}! Верно! {html.escape(winner['name'])}</b> "
+                            "<blockquote>\n"           
+                            f"<b>Начислено {winner['points']} очков</b>" 
+                           "</blockquote>\n"),  
+                           parse_mode=ParseMode.HTML)
                         break
                 session["answers"] = set()
                 if photo_failed:
@@ -329,7 +331,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                 if not guessed:
                     await hero_guess_wait_until_resumed(session)
                     await context.bot.send_message(  chat_id=chat.id,  message_thread_id=thread_id,
-                        text=(  "⏰ <b>Никто не угадал!</b>\n"
+                        text=(  "<tg-emoji emoji-id='5267271759224157061'>🔥</tg-emoji> <b>Никто не угадал!</b>\n"
                             f"На картинке был герой: "
                             f"<b>{html.escape(name)}</b>"  ),   parse_mode=ParseMode.HTML,  )
                 await asyncio.sleep(2)
