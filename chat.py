@@ -204,7 +204,7 @@ async def hero_guess_wait_for_answer(session: dict):
             pass
 
 
-async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TYP):
+async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
     message = update.effective_message
     user = update.effective_user
@@ -254,8 +254,7 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
             await context.bot.send_message(
                 chat_id=chat.id,
                 message_thread_id=thread_id,
-                text=(
-                    "<tg-emoji emoji-id='5267416993543268989'>🔥</tg-emoji><b>Угадай героя по пикселям!</b>\n\n"
+                text=("<tg-emoji emoji-id='5267416993543268989'>🔥</tg-emoji><b>Угадай героя по пикселям!</b>\n\n"
                     "<blockquote>"
                     f"🃏 Карт в раунде: <b>{len(cards)}</b>\n"
                     f"1️⃣ Первая картинка: "
@@ -276,7 +275,6 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     session["skipped_cards"] += 1
                     logger.warning("Угадай героя: нет фото или имени карты %s, путь: %s", card_id,   path,  )
                     continue
-
                 guessed = False
                 photo_failed = False
                 for stage, pixel_width in ((1, 4), (2, 11)):
@@ -296,14 +294,12 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                         caption = ( f"🧩 <b>Карта {index}/{len(cards)}</b>\n\n"
                             "Кто изображён на картинке?\n"
                             f"⏱ У тебя {HERO_GUESS_STAGE_SECONDS} секунд.\n"
-                            f"🏆 Награда: <b>{reward} очков</b>"     )
+                            f"🏆 Награда: <b>{reward} очков</b>")
                     else:
-                        caption = (
-                            "🔍 <b>Вторая попытка!</b>\n\n"
+                        caption = ("🔍 <b>Вторая попытка!</b>\n\n"
                             "Теперь изображение немного понятнее.\n"
                             f"⏱ Ещё {HERO_GUESS_STAGE_SECONDS} секунд.\n"
-                            f"🏆 Награда: <b>{reward} очков</b>"   )
-
+                            f"🏆 Награда: <b>{reward} очков</b>")
                     try:
                         await context.bot.send_photo( chat_id=chat.id, message_thread_id=thread_id,   photo=photo,  caption=caption,   parse_mode=ParseMode.HTML, )
                     except Exception:
@@ -312,47 +308,28 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                         break
                     finally:
                         photo.close()
-
                     await hero_guess_wait_until_resumed(session)
-
                     session["answers"] = answers
                     session["reward"] = reward
                     session["remaining"] = float(HERO_GUESS_STAGE_SECONDS)
-                    session["deadline"] = (
-                        asyncio.get_running_loop().time()
-                        + HERO_GUESS_STAGE_SECONDS
-                    )
+                    session["deadline"] = ( asyncio.get_running_loop().time() + HERO_GUESS_STAGE_SECONDS )
                     session["phase"] = "answering"
                     session["accepting_answers"] = True
-
                     winner = await hero_guess_wait_for_answer(session)
-
                     session["accepting_answers"] = False
                     session["phase"] = "preparing"
-
                     if winner:
                         guessed = True
                         session["guessed_cards"] += 1
-
-                        await context.bot.send_message(
-                            chat_id=chat.id,
-                            message_thread_id=thread_id,
-                            text=(
-                                f"✅ <b>{html.escape(winner['name'])}</b> "
+                        await context.bot.send_message( chat_id=chat.id, message_thread_id=thread_id, text=(   f"✅ <b>{html.escape(winner['name'])}</b> "
                                 f"угадала или угадал!\n\n"
                                 f"🃏 Это <b>{html.escape(name)}</b>\n"
-                                f"🏆 +{winner['points']} очков"
-                            ),
-                            parse_mode=ParseMode.HTML,
-                        )
+                                f"🏆 +{winner['points']} очков" ),  parse_mode=ParseMode.HTML, )
                         break
-
                 session["answers"] = set()
-
                 if photo_failed:
                     session["skipped_cards"] += 1
                     continue
-
                 if not guessed:
                     await hero_guess_wait_until_resumed(session)
 
