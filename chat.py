@@ -223,15 +223,11 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
     if not chat or not message or not user:
         return
     if user.id != ADMIN_ID:
-        await message.reply_text(
-            "⛔️ Запустить эту игру может только создатель бота." )
         return
+
     thread_id = getattr(message, "message_thread_id", None)
     key = hero_guess_key(chat.id, thread_id)
     if key in HERO_GUESS_ROUNDS:
-        await message.reply_text(
-            "⏳ Игра уже идёт в этом чате или теме.\n"
-            "Остановить её: /stophero"  )
         return
     cards = []
     for card_id, card in HERO_GUESS_CARDS.items():
@@ -241,7 +237,6 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
             continue
         cards.append((card_id, card))
     if not cards:
-        await message.reply_text( "❌ Не нашёл карт с именами и путями к фотографиям."   )
         return
     random.shuffle(cards)
     session = {
@@ -355,9 +350,6 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
         except Exception:
             logger.exception("Ошибка игры «Угадай героя»")
             try:
-                await context.bot.send_message(  chat_id=chat.id, message_thread_id=thread_id,
-                    text=( "⚠️ Игра прервана из-за ошибки. "
-                        "Подробности находятся в логах бота." ),  )
             except Exception: logger.exception( "Не удалось отправить сообщение об ошибке игры" )
         finally:
             session["accepting_answers"] = False
@@ -477,9 +469,6 @@ async def resume_hero_guess(
         return
 
     if user.id != ADMIN_ID:
-        await message.reply_text(
-            "⛔️ Продолжить игру может только создатель бота."
-        )
         return
 
     thread_id = getattr(message, "message_thread_id", None)
@@ -497,62 +486,37 @@ async def resume_hero_guess(
     if session["phase"] == "answering" and session["accepting_answers"]:
         session["deadline"] = (
             asyncio.get_running_loop().time()
-            + session["remaining"]
-        )
-
+            + session["remaining"] )
     session["paused"] = False
     session["wake"].set()
-
-    await message.reply_text(
-        "▶️ <b>Игра продолжается!</b>",
-        parse_mode=ParseMode.HTML,
-    )
+    await message.reply_text(  "▶️ <b>Игра продолжается!</b>", parse_mode=ParseMode.HTML,)
 
 
-async def stop_hero_guess(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-):
+async def stop_hero_guess(  update: Update, context: ContextTypes.DEFAULT_TYPE,):
     chat = update.effective_chat
     message = update.effective_message
     user = update.effective_user
-
     if not chat or not message or not user:
         return
-
     if user.id != ADMIN_ID:
-        await message.reply_text(
-            "⛔️ Завершить игру может только создатель бота."
-        )
         return
-
     thread_id = getattr(message, "message_thread_id", None)
     key = hero_guess_key(chat.id, thread_id)
     session = HERO_GUESS_ROUNDS.get(key)
-
     if not session:
         await message.reply_text("Сейчас игра не запущена.")
         return
-
     session["accepting_answers"] = False
-
     task = session.get("task")
-
     if task and not task.done():
         task.cancel()
-
         try:
             await task
         except asyncio.CancelledError:
             pass
-
     if HERO_GUESS_ROUNDS.get(key) is session:
         HERO_GUESS_ROUNDS.pop(key, None)
-
-    await message.reply_text(
-        format_hero_guess_results(session, stopped=True),
-        parse_mode=ParseMode.HTML,
-    )
+    await message.reply_text(   format_hero_guess_results(session, stopped=True), parse_mode=ParseMode.HTML,  )
 #приветствие бота и отчет мне
 async def on_bot_added_to_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     result = update.my_chat_member
