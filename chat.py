@@ -254,12 +254,12 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
             await context.bot.send_message(
                 chat_id=chat.id,
                 message_thread_id=thread_id,
-                text=("<tg-emoji emoji-id='5267416993543268989'></tg-emoji><b> Угадай героя по пикселям!</b>\n\n"
+                text=("<tg-emoji emoji-id='5267416993543268989'>😮</tg-emoji><b> Угадай героя по пикселям!</b>\n\n"
                     "<blockquote>"
-                    f"<tg-emoji emoji-id='5269530929201718967'></tg-emoji> Карт в раунде • <b>{len(cards)}</b>\n"
-                    f"⏱ На попытку • 30 сек "
+                    f"<tg-emoji emoji-id='5269530929201718967'>😮</tg-emoji><b> Карт в раунде • {len(cards)}</b>\n"
+                    f"<b>⏱ На попытку •b> "
                     f"<b>{HERO_GUESS_STAGE_SECONDS} секунд</b>"
-                    "</blockquote>\n\n"
+                    "</blockquote>\n"
                     "<b>Пиши быстрее имя героя в чат!</b>" ),   parse_mode=ParseMode.HTML  )
             for index, (card_id, card) in enumerate(cards, start=1):
                 await hero_guess_wait_until_resumed(session)
@@ -287,9 +287,9 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
                     reward = ( HERO_GUESS_FIRST_REWARD if stage == 1 else HERO_GUESS_SECOND_REWARD)
                     if stage == 1:
                         caption = ( f"<tg-emoji emoji-id='5269530929201718967'></tg-emoji> <b>Карта {index}/{len(cards)}</b>\n\n"
-                            "Кто изображён на картинке?\n"
-                            "<blockquote>\n"
-                             f"{reward} Очков"        
+                            "<tg-emoji emoji-id='5267470813778462417'>🔥</tg-emoji>Кто изображён на картинке?\n"
+                            "<blockquote>"
+                             f"<b>{reward} Очков</b>"        
                             "</blockquote>\n")
                     else:
                         caption = ("🔍 <b>Вторая попытка!</b>\n\n"
