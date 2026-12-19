@@ -254,18 +254,13 @@ async def start_hero_guess(    update: Update,  context: ContextTypes.DEFAULT_TY
             await context.bot.send_message(
                 chat_id=chat.id,
                 message_thread_id=thread_id,
-                text=("<tg-emoji emoji-id='5267416993543268989'>🔥</tg-emoji><b>Угадай героя по пикселям!</b>\n\n"
+                text=("<tg-emoji emoji-id='5267416993543268989'></tg-emoji><b> Угадай героя по пикселям!</b>\n\n"
                     "<blockquote>"
-                    f"🃏 Карт в раунде: <b>{len(cards)}</b>\n"
-                    f"1️⃣ Первая картинка: "
-                    f"<b>{HERO_GUESS_FIRST_REWARD} очков</b>\n"
-                    f"2️⃣ Вторая картинка: "
-                    f"<b>{HERO_GUESS_SECOND_REWARD} очков</b>\n"
-                    f"⏱ На каждую картинку: "
+                    f"<tg-emoji emoji-id='5269530929201718967'></tg-emoji> Карт в раунде • <b>{len(cards)}</b>\n"
+                    f"⏱ На попытку • 30 сек "
                     f"<b>{HERO_GUESS_STAGE_SECONDS} секунд</b>"
                     "</blockquote>\n\n"
-                    "Напиши имя героя в чат!" ),
-                parse_mode=ParseMode.HTML  )
+                    "<b>Пиши быстрее имя героя в чат!</b>" ),   parse_mode=ParseMode.HTML  )
             for index, (card_id, card) in enumerate(cards, start=1):
                 await hero_guess_wait_until_resumed(session)
                 name = str(card["name"]).strip()
