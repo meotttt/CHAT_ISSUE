@@ -6948,7 +6948,7 @@ async def _open_love_is_menu(  user_id: int,  username: str,   context: ContextT
     caption = ( f"📙 <b>Блокнот Love is…</b>\n"
         f"<blockquote>🔖 Собрано вкладышей: <b>{cards_count}/{NUM_PHOTOS}</b>\n"
         f"🧧 Жетоны: <b>{spins}</b>\n 🧩 Фрагменты: <b>{crystals}</b></blockquote>")
-    keyboard = [[InlineKeyboardButton(callback_data="cards_col_loveis_0_from_notebook", )],
+    keyboard = [[InlineKeyboardButton"📒 Мои карты Love is", callback_data="cards_col_loveis_0_from_notebook")],
                 [InlineKeyboardButton("🌙 Достижения", callback_data="show_achievements"),
                  InlineKeyboardButton("🧧 Жетоны", callback_data="buy_spins"), ], ]
     reply_markup = InlineKeyboardMarkup(keyboard)
