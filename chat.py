@@ -7499,9 +7499,10 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     if await handle_hero_up_request(update, context):
         return
 
-    if full_message_text.strip().lower() == "мастерство":
+    if message.text.strip().lower() == "мастерство":
         await masterstvo_command(update, context)
         return
+
 
     if await check_hero_guess_answer(update, context):
         return
