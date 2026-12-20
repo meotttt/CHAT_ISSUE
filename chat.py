@@ -2813,11 +2813,13 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     win = random.randint(1, 100) <= win_chance
     coins = random.randint(42, 97)
     user["coins"] += coins
-    user = update.effective_user
-    if user is None:
+    telegram_user = update.effective_user
+    if telegram_user is None:
         return
-    user_id = user.id
+
+    user_id = telegram_user.id
     hero_text = await apply_active_hero_regnut(user_id)
+
     user["reg_total"] = user.get("reg_total", 0) + 1
     user["vseregnyt"] = user.get("vseregnyt", 0) + 1
     if win:
