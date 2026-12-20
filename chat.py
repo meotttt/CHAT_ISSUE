@@ -2313,8 +2313,7 @@ async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         "❌ Отмена</tg-button>"
         "</tg-button-row>" )
     await send_rich_message( bot_token=context.bot.token,  chat_id=update.effective_chat.id,  html_content=rich_html, reply_to_message_id=update.message.message_id, message_thread_id=getattr(   update.message, "message_thread_id",  None,)  )
-    else:
-        logger.debug(f"Сообщение '{text}' не подошло под паттерн ID")
+
 
 
 async def confirm_id_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
