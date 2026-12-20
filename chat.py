@@ -2130,11 +2130,11 @@ def get_rank_info(stars):
         return "Игрок AFK в этом сезоне", ""  # Возвращаем 2 значения
     rank_configs = [
         ("Воин", 3, 3),  # 1-9 звезды
-        ("Элита", 3, 4),  # 10-21 звезды
-        ("Мастер", 4, 4),  # 22-37 звезды
-        ("Грандмастер", 5, 5),  # 38-62 звезды
-        ("Эпик", 5, 5),  # 63-87 звезды
-        ("Легенда", 5, 5)   ]
+        ("<tg-emoji emoji-id='5267151710593265040'>🔥</tg-emoji> Элита", 3, 4),  # 10-21 звезды
+        ("<tg-emoji emoji-id='5267429028041636568'>🔥</tg-emoji> Мастер", 4, 4),  # 22-37 звезды
+        ("<tg-emoji emoji-id='5267059523415225779'>🔥</tg-emoji> Грандмастер", 5, 5),  # 38-62 звезды
+        ("<tg-emoji emoji-id='5269377925286766154'>🔥</tg-emoji> Эпик", 5, 5),  # 63-87 звезды
+        ("<tg-emoji emoji-id='5269274562603820885'>🔥</tg-emoji> Легенда", 5, 5)   ]
     current_threshold = 0
     for name, divs, stars_per_div in rank_configs:
         rank_total_stars = divs * stars_per_div
@@ -2147,13 +2147,13 @@ def get_rank_info(stars):
         current_threshold += rank_total_stars
     mythic_stars = stars - 112
     if mythic_stars < 25:
-        return "Мифический", f"{mythic_stars}⭐️"
+        return "<tg-emoji emoji-id='5269329061443841838'>🔥</tg-emoji> Мифический", f"{mythic_stars}⭐️"
     elif mythic_stars < 50:
-        return "Мифическая Честь", f"{mythic_stars}⭐️"
+        return "<tg-emoji emoji-id='5267258784127956358'>🔥</tg-emoji> Мифическая Честь", f"{mythic_stars}⭐️"
     elif mythic_stars < 100:
-        return "Мифическая Слава", f"{mythic_stars}⭐️"
+        return "<tg-emoji emoji-id='5269238222885531451'>🔥</tg-emoji> Мифическая Слава", f"{mythic_stars}⭐️"
     else:
-        return "Мифический Бессмертный", f"{mythic_stars}⭐️"
+        return "<tg-emoji emoji-id='5267206230908124361'>🔥</tg-emoji> Мифический Бессмертный", f"{mythic_stars}⭐️"
 
 
 async def grant_premium_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
