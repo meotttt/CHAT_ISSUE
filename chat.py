@@ -2302,12 +2302,17 @@ async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         logger.info(f"ID обнаружен: {text} от пользователя {user_id}")
         normalized_id = re.sub(r"\s*\(", " (", text)
         context.user_data["temp_mlbb_id"] = normalized_id
-        keyboard = [ [ InlineKeyboardButton("✅ Добавить", callback_data=f"confirm_add_id:{user_id}"),
-                InlineKeyboardButton("❌ Отмена", callback_data=f"cancel_add_id:{user_id}"),]]
-        await update.message.reply_text(
-            f"<b>👾 Добавить айди {normalized_id} в профиль?</b>",
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode=ParseMode.HTML,)
+    rich_html = (  f"<b>👾 Добавить айди {html.escape(normalized_id)} "
+        "в профиль?</b>"
+        "<tg-button-row>"
+        f'<tg-button type="callback_data" '
+        f'data="confirm_add_id:{user_id}" '
+        'style="success">✅ Добавить</tg-button>'
+        f'<tg-button type="callback_data" '
+        f'data="cancel_add_id:{user_id}">'
+        "❌ Отмена</tg-button>"
+        "</tg-button-row>" )
+    await send_rich_message( bot_token=context.bot.token,  chat_id=update.effective_chat.id,  html_content=rich_html, reply_to_message_id=update.message.message_id, message_thread_id=getattr(   update.message, "message_thread_id",  None,)  )
     else:
         logger.debug(f"Сообщение '{text}' не подошло под паттерн ID")
 
