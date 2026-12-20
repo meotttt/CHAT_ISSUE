@@ -2288,7 +2288,7 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     save_moba_user(user)
     res = (f"<b>{change} {msg}</b>\n\n"
            f"<blockquote>{rank_change_text}</blockquote>\n"
-           f"<b><i>{rank_name} ({star_info})  💰 БО + {coins}! </i></b>\n")
+           f"<b><i>{rank_name} ({star_info})  <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО + {coins}! </i></b>\n")
     await update.message.reply_text(res, parse_mode=ParseMode.HTML)
 
 
@@ -2692,7 +2692,7 @@ async def start_gameworld_round(
         f"Сложность: <b>{html.escape(diff.upper())}</b>\n"
         f"Режим: <b>{'Слова' if mode == 'words' else 'Словосочетания'}</b>\n"
         f"Время на слово: <b>{timer_val} сек.</b>\n"
-        f"Награда за слово: <b>+{reward_per_word} 💰 БО</b>\n"
+        f"Награда за слово: <b>+{reward_per_word} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО</b>\n"
         f"Всего слов: <b>{len(selected_words)}</b>"
         f"</blockquote>\n"
         "Приготовьтесь писать быстрее всех!",
@@ -3452,7 +3452,7 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🃏<b> {card_info.get('collection', 'COMMON')} • {card_info['name']}</b>\n"
             f"<blockquote><b>+ {gained_points} ОЧКОВ !</b></blockquote>\n\n"
             f"✨ <b>Редкость • </b>{rarity}\n"
-            f"💰 <b>БО •</b> {gained_bo}\n"
+            f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <b>БО •</b> {gained_bo}\n"
             f"💎 <b>Алмазы •</b> {dia_reward}" + (" [x5 🔥]" if is_repeat else "") + "\n"
                                                                                    f"\n{msg_type}" )
     try:
@@ -3573,7 +3573,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"<b>🎗 Win rate •</b> <i>{season_winrate:.1f}%</i>\n"
         f"<b>⚜️ Макс ранг •</b> <i>{max_rank}</i>\n\n"
         f"<b>✨ Очки •</b> <i>{user['points']}</i>\n"
-        f"<b>💰 БО • </b><i>{user['coins']}</i>\n"
+        f"<b><tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО • </b><i>{user['coins']}</i>\n"
         f"<b>💎 Алмазы • </b><i>{user['diamonds']}</i>\n\n"
         f"<blockquote>{prem_status}</blockquote>" )
 
@@ -3801,7 +3801,7 @@ async def premium_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"{status_text}\n"
         "<blockquote>• 🔥 Шанс на особые карты увеличен на 10%\n"
         "• ⏳ Время получения следующей карты снижено на 25%\n"
-        "• 💰 Выпадение БО увеличено на 20 %\n"
+        "• <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  Выпадение БО увеличено на 20 %\n"
         "• 🚀 Значок в топе\n\n"
         "Срок действия при покупке • 30 дней</blockquote>")
     if is_admin:
@@ -4345,7 +4345,7 @@ async def create_shop_keyboard(user, bot):
     keyboard = [[InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item"),
          InlineKeyboardButton("💎 Алмазы", callback_data="diamond_item")],
         [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item"),
-         InlineKeyboardButton("💰 БО", callback_data="coins_item")],
+         InlineKeyboardButton("<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО", callback_data="coins_item")],
         [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}",callback_data="protect_item"),
          InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
         [premium_btn]]
@@ -4546,7 +4546,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 user["coins"] += amount
                 await asyncio.to_thread(save_moba_user, user)
                 text = ( f"🎁 <b>Успешно зачислено!</b>\n\n"
-                    f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
+                    f"Вы получили <b>{amount} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
                     f"Ваш баланс: <b>{user['coins']} БО</b>" )
                 await _edit_or_send_rich(query, context, text, back_kb)
             except Exception:
@@ -4641,7 +4641,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         except BadRequest as e:
             logger.warning(f"Failed to edit coins_item menu for user {user_id}: {e}")
             text = (
-                "💰 <b>Покупка БО за Звезды Telegram</b>\n"
+                "<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  <b>Покупка БО за Звезды Telegram</b>\n"
                 f"<b>Время сервера: {datetime.now(timezone.utc).strftime('%H:%M:%S')}</b>\n\n"
                 "Нажмите на кнопку ниже, чтобы перейти к оплате:\n" )
             coins_pack_1_link = await context.bot.create_invoice_link(
@@ -4738,7 +4738,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         price_safe = html.escape(str(price))
         currency_safe = html.escape(currency)
         name_safe = html.escape(name)
-        confirm_text = f"🛍 Подтверждение покупки\n {name_safe} • Цена [💰{price_safe} {currency_safe}]"
+        confirm_text = f"🛍 Подтверждение покупки\n {name_safe} • Цена [<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> {price_safe} {currency_safe}]"
         keyboard = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
             [InlineKeyboardButton("< Назад", callback_data=f"{item_type}_item")],]
         await _edit_or_send_rich(query, context, confirm_text, keyboard)
@@ -4768,9 +4768,9 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
 async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     user_id = query.from_user.id
     is_admin = (user_id == ADMIN_ID)  
-    text = ("<b>💰 Магазин БО </b>\n"
+    text = ("<b><tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  Магазин БО </b>\n"
         "<blockquote>Используются для полезных покупок. Защита, Удача, Бустер — приятные бонусы за БО!</blockquote>"
-        f"<b>Баланс: 💰 {user.get('coins', 0)} БО</b>\n")
+        f"<b>Баланс: <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  {user.get('coins', 0)} БО</b>\n")
     packages = [(1000, 7),
         (5000, 34),
         (10000, 66),
@@ -4781,7 +4781,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     row = []
     for count, stars in packages:
         if is_admin:
-            row.append(InlineKeyboardButton(f"{count} 💰 ", callback_data=f"admin_free_coins_{count}"))
+            row.append(InlineKeyboardButton(f"{count} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  ", callback_data=f"admin_free_coins_{count}"))
         else:
             link = await context.bot.create_invoice_link(
                 title=f"{count} БО",
@@ -4790,7 +4790,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
                 provider_token="",
                 currency="XTR",
                 prices=[LabeledPrice(f"{count} БО", stars)])
-            row.append(InlineKeyboardButton(f"{count} 💰 [{stars} ⭐️]", url=link))
+            row.append(InlineKeyboardButton(f"{count} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  [{stars} ⭐️]", url=link))
         if len(row) == 1:
             keyboard.append(row)
             row = []
@@ -4860,7 +4860,7 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     buttons_html = inline_rows_to_rich_html(keyboard_rows)
     return ( f"<b>🛍 Магазин</b>"
         f"<table>"
-        f"<tr><th>💰 БО •  {coins}</th><th>💎 Алмазы •  {diamonds}</th></tr>"
+        f"<tr><th><tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО •  {coins}</th><th>💎 Алмазы •  {diamonds}</th></tr>"
         f"</table>"
         f" <b>Время сервера: {time_str} </b>\n"
         f"{buttons_html}" )
@@ -4936,7 +4936,7 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_booster_today"] += 1
         user["pending_boosters"] = user.get("pending_boosters", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
-        return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>⚡️Бустер • [{user['pending_boosters']} шт] в сумке</blockquote><b>Списано : 💰 2500 БО</b>"
+        return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>⚡️Бустер • [{user['pending_boosters']} шт] в сумке</blockquote><b>Списано : <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  2500 БО</b>"
     elif item_type == "luck":
         price = 5000
         if user["coins"] < price: return "💢 Недостаточно БО"
@@ -4946,7 +4946,7 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_luck_week"] += 1
         user["luck_active"] = user.get("luck_active", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
-        return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🍀 Удача • [{user['luck_active']} шт] в сумке</blockquote><b>Списано : 💰 5000 БО</b>"
+        return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🍀 Удача • [{user['luck_active']} шт] в сумке</blockquote><b>Списано : <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  5000 БО</b>"
     elif item_type == "protect":
         price = 5000
         if user["coins"] < price: return "💢 Недостаточно БО"
@@ -4956,7 +4956,7 @@ async def handle_shop_purchase(query, user, item_type):
         user["bought_protection_week"] += 1
         user["protection_active"] = user.get("protection_active", 0) + 1
         await asyncio.to_thread(save_moba_user, user)
-        return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🛡️Защита • [{user['protection_active']} шт ]  в сумке</blockquote><b>Списано : 💰 5000 БО</b>"
+        return f"<b>🛍️ Покупка успешна!</b>\n<blockquote>🛡️Защита • [{user['protection_active']} шт ]  в сумке</blockquote><b>Списано : <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  5000 БО</b>"
     return "❌ Ошибка: предмет не найден."
 
 
@@ -5199,9 +5199,9 @@ async def successful_payment_callback(update: Update, context: ContextTypes.DEFA
                 payment.total_amount,
                 payment.currency,  )
 
-            await notify_admin_star_payment( context, tg_user,payment, f"✅ Начислено: {amount} 💰 БО", )
-            await update.message.reply_text( f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} 💰 БО</blockquote>\n"
-                                            f"Ваш текущий баланс: <b>{user['coins']} 💰 БО</b>",parse_mode=ParseMode.HTML, )
+            await notify_admin_star_payment( context, tg_user,payment, f"✅ Начислено: {amount} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО", )
+            await update.message.reply_text( f"✅ <b> Успешная оплата!</b> \n<blockquote>Вы получили {amount} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО</blockquote>\n"
+                                            f"Ваш текущий баланс: <b>{user['coins']} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО</b>",parse_mode=ParseMode.HTML, )
         except (IndexError, ValueError) as e:
             logger.error(f"Error parsing coin amount from payload '{payload}': {e}", exc_info=True)
             await notify_admin_star_payment(context, tg_user,payment, "❌ Ошибка начисления БО", )
@@ -5446,7 +5446,7 @@ def _moba_card_caption(card_row: dict, index: int, total: int) -> str:
     caption = (f"<b>🃏 {collection} {name}</b>\n"
                f"<blockquote>Принесла вам  <b>{points}</b> очков!</blockquote>\n\n"
                f"✨ <b>Редкость</b> • <i>{rarity}</i>\n"
-               f"💰<b> БО </b>•  <i>{bo}</i>\n\n"
+               f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <b> БО </b>•  <i>{bo}</i>\n\n"
                f"<blockquote>Карта из твоей коллекции! Помнишь как выбил ее?</blockquote>")
     return caption
 
@@ -6972,7 +6972,7 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
             if user.id not in session["scores"]:
                 session["scores"][user.id] = {"name": user_display, "points": 0}
             session["scores"][user.id]["points"] += reward
-            await message.reply_text( f"+{reward} 💰 БО! <b>{html.escape(user_display)}</b> быстрее всех на свете!", parse_mode=ParseMode.HTML,  )
+            await message.reply_text( f"+{reward} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО! <b>{html.escape(user_display)}</b> быстрее всех на свете!", parse_mode=ParseMode.HTML,  )
             return
 
 
@@ -7121,7 +7121,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
 
                 await query.edit_message_text(
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
-                    f"Вы получили <b>{amount} 💰 БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
+                    f"Вы получили <b>{amount} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
                     f"Ваш баланс: <b>{user['coins']} БО</b>",
                     reply_markup=InlineKeyboardMarkup( [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),    parse_mode=ParseMode.HTML )
             except Exception as e:
@@ -7409,7 +7409,7 @@ async def send_moba_top_data(update: Update, context: ContextTypes.DEFAULT_TYPE,
         cat_buttons = []
         if "cards" in top_sections_data and "points" in top_sections_data:
             cat_buttons.append(InlineKeyboardButton("🃏 Карты", callback_data="moba_top_chat_page_1"))
-            cat_buttons.append(InlineKeyboardButton("💰 Очки", callback_data="moba_top_points_chat_page_1"))
+            cat_buttons.append(InlineKeyboardButton("<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  Очки", callback_data="moba_top_points_chat_page_1"))
             keyboard_rows.append(cat_buttons)
         if "season_stars" in top_sections_data and "all_stars" in top_sections_data:
             cat_buttons = []
