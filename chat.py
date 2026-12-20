@@ -2297,7 +2297,7 @@ async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         return
     user_id = update.effective_user.id
     text = update.message.text.strip()
-    pattern = r"^\d{8,10}\s*\(\d{4,5}\)$"
+    pattern = r"^[0-9]{1,10}\s*\([0-9]{1,6}\)$"
     if re.match(pattern, text):
         logger.info(f"ID обнаружен: {text} от пользователя {user_id}")
         normalized_id = re.sub(r"\s*\(", " (", text)
