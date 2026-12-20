@@ -30,7 +30,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, Message, LabeledPrice, CallbackQuery
 from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,ContextTypes, filters, MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler, ChatMemberHandler)
-from cards_data import CARDS, HERO_GUESS_CARDS, GAMEWORLD_DICTIONARY,  GAMEWORLD_SETTINGS, ACTIVE_GAMEWORLD_ROUNDS, GAMEWORLD_REWARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
+from cards_data import CARDS, MLBB_HEROES, HERO_GUESS_CARDS, GAMEWORLD_DICTIONARY,  GAMEWORLD_SETTINGS, ACTIVE_GAMEWORLD_ROUNDS, GAMEWORLD_REWARDS, PACK_RARITIES_MAP, PACK_PRICES,  COLLECTION_SHORT_MAP, DIAMONDS_REWARD_BASE, FIXED_CARD_RARITIES, PHOTO_DETAILS, ACHIEVEMENTS, RARITY_STATS, RARITY_CHANCES, PREMIUM_RARITY_CHANCES, season_data, RANK_NAMES, WIN_PHRASES, LOSE_PHRASES, NUM_PHOTOS
 
 ADMIN_ID = 2123680656  # Ваш ID
 PAGE_SIZE = 15  # Количество записей на одной странице топа
@@ -86,6 +86,16 @@ logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
 
+HERO_MASTERY_BADGES = [
+    (10, "🌸"),
+    (25, "💎"),
+    (40, "🔥"),
+    (60, "⚡️"),
+    (80, "✨"),
+]
+
+HERO_MASTERY_PER_PAGE = 10
+
 
 
 HERO_GUESS_ROUNDS = {}
@@ -94,6 +104,549 @@ HERO_GUESS_STAGE_SECONDS = 30
 HERO_GUESS_FIRST_REWARD = 450
 HERO_GUESS_SECOND_REWARD = 200
 HERO_GUESS_ALIASES = {  "angela": {"ангела"},  "karrie": {"карри", "кэрри"},}
+
+HERO_RANK_THRESHOLDS = [
+    (500, "Легенда"),
+    (120, "Мастер"),
+    (80, "Профи"),
+    (70, "Отлично"),
+    (45, "Класс"),
+    (20, "Круто"),
+]
+
+
+def _normalize_hero_query(value: str) -> str:
+    cleaned = str(value).strip().lower().replace("ё", "е")
+    cleaned = re.sub(r"[^a-zа-я0-9]+", " ", cleaned)
+    return " ".join(cleaned.split())
+
+
+MLBB_HERO_LOOKUP = {}
+for _hero_key, _info in MLBB_HEROES.items():
+    for _candidate in (_hero_key, _info["name"], _info["prep"], *_info.get("aliases", ())):
+        _norm = _normalize_hero_query(_candidate)
+        if _norm:
+            MLBB_HERO_LOOKUP[_norm] = _hero_key
+
+
+def find_mlbb_hero(query_text: str) -> tuple[str, dict] | None:
+    norm = _normalize_hero_query(query_text)
+    hero_key = MLBB_HERO_LOOKUP.get(norm)
+    if not hero_key:
+        return None
+    return hero_key, MLBB_HEROES[hero_key]
+
+
+def get_hero_status(games: int) -> str | None:
+    for threshold, label in HERO_RANK_THRESHOLDS:
+        if games >= threshold:
+            return label
+    return None
+
+
+def init_hero_rating_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS moba_user_active_hero (
+                    user_id BIGINT PRIMARY KEY,
+                    hero_key TEXT NOT NULL,
+                    hero_name TEXT NOT NULL,
+                    hero_prep TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS moba_user_hero_games (
+                    user_id BIGINT NOT NULL,
+                    hero_key TEXT NOT NULL,
+                    games INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (user_id, hero_key)
+                )
+                """
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def set_active_moba_hero(user_id: int, hero_key: str) -> dict:
+    info = MLBB_HEROES[hero_key]
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO moba_user_active_hero (user_id, hero_key, hero_name, hero_prep)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (user_id)
+                DO UPDATE SET
+                    hero_key = EXCLUDED.hero_key,
+                    hero_name = EXCLUDED.hero_name,
+                    hero_prep = EXCLUDED.hero_prep
+                """,
+                (user_id, hero_key, info["name"], info["prep"]),
+            )
+            cur.execute(
+                """
+                SELECT games FROM moba_user_hero_games
+                WHERE user_id = %s AND hero_key = %s
+                """,
+                (user_id, hero_key),
+            )
+            row = cur.fetchone()
+            games = int(row[0]) if row else 0
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "hero_key": hero_key,
+        "hero_name": info["name"],
+        "hero_prep": info["prep"],
+        "games": games,
+    }
+
+
+
+def record_active_hero_game(user_id: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT hero_key, hero_name, hero_prep
+                FROM moba_user_active_hero
+                WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            hero_key, hero_name, hero_prep = row
+            cur.execute(
+                """
+                INSERT INTO moba_user_hero_games (user_id, hero_key, games)
+                VALUES (%s, %s, 1)
+                ON CONFLICT (user_id, hero_key)
+                DO UPDATE SET games = moba_user_hero_games.games + 1
+                RETURNING games
+                """,
+                (user_id, hero_key),
+            )
+            games = int(cur.fetchone()[0])
+            cur.execute(
+                """
+                WITH ranked AS (
+                    SELECT
+                        user_id,
+                        RANK() OVER (ORDER BY games DESC) AS rnk,
+                        COUNT(*) OVER () AS total_players
+                    FROM moba_user_hero_games
+                    WHERE hero_key = %s AND games > 0
+                )
+                SELECT rnk, total_players
+                FROM ranked
+                WHERE user_id = %s
+                """,
+                (hero_key, user_id),
+            )
+            rank_row = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+
+    rank = int(rank_row[0]) if rank_row else None
+    total_players = int(rank_row[1]) if rank_row else 0
+    old_status = get_hero_status(games - 1)
+    new_status = get_hero_status(games)
+
+    return {
+        "hero_key": hero_key,
+        "hero_name": hero_name,
+        "hero_prep": hero_prep,
+        "games": games,
+        "rank": rank,
+        "total_players": total_players,
+        "badge": get_hero_mastery_badge(rank, total_players),
+        "status": new_status,
+        "status_upgraded": new_status is not None and new_status != old_status,
+    }
+
+
+
+
+def build_masterstvo_rich_html(
+    user_id: int,
+    display_name: str,
+    active_info: dict | None,
+    items: list[dict],
+    page: int = 0,
+) -> str:
+    title = f"<b>🏅 Мастерство героев — {html.escape(display_name)}</b>"
+    header_lines = []
+    if active_info:
+        hero_name = html.escape(active_info["hero_name"])
+        if active_info["games"] > 0 and active_info["rank"]:
+            badge = f"{active_info['badge']} " if active_info["badge"] else ""
+            header_lines.append(
+                f"Текущий герой: {badge}<b>топ {active_info['rank']} {hero_name}</b> "
+                f"({active_info['games']} очк.)"
+            )
+        else:
+            header_lines.append(f"Текущий герой: ⚔️ <b>{hero_name}</b> (0 очк.)")
+
+    if not items:
+        body = (
+            "Вы ещё не сыграли ни одной игры с выбранным героем.\n"
+            "Напишите <b>ап &lt;герой&gt;</b>, например: <code>ап Лилия</code>"
+        )
+        if header_lines:
+            body = "\n".join(header_lines) + "\n\n" + body
+        return f"{title}<blockquote>{body}</blockquote>"
+
+    total_pages = (len(items) + HERO_MASTERY_PER_PAGE - 1) // HERO_MASTERY_PER_PAGE
+    page = max(0, min(page, total_pages - 1))
+    start = page * HERO_MASTERY_PER_PAGE
+    chunk = items[start : start + HERO_MASTERY_PER_PAGE]
+
+    lines = []
+    if header_lines:
+        lines.extend(header_lines)
+        lines.append("")
+
+    for item in chunk:
+        badge = f"{item['badge']} " if item["badge"] else "▫️ "
+        hero_name = html.escape(item["hero_name"])
+        status_part = f" · {html.escape(item['status'])}" if item["status"] else ""
+        lines.append(
+            f"{badge}<b>{hero_name}</b> — топ {item['rank']}/{item['total_players']} "
+            f"· <b>{item['games']}</b> очк.{status_part}"
+        )
+
+    if total_pages > 1:
+        lines.append("")
+        lines.append(f"<i>Страница {page + 1} из {total_pages}</i>")
+
+    rich_html = f"{title}<blockquote>{'<br>'.join(lines)}</blockquote>"
+
+    if total_pages > 1:
+        buttons = []
+        if page > 0:
+            buttons.append(
+                f'<tg-button type="callback_data" data="mast_p:{user_id}:{page - 1}">◀ Назад</tg-button>'
+            )
+        if page < total_pages - 1:
+            buttons.append(
+                f'<tg-button type="callback_data" data="mast_p:{user_id}:{page + 1}">Вперёд ▶</tg-button>'
+            )
+        if buttons:
+            rich_html += f"<tg-button-row>{''.join(buttons)}</tg-button-row>"
+
+    return rich_html
+
+
+
+
+async def masterstvo_page_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.message or not query.data:
+        return
+
+    parts = query.data.split(":")
+    if len(parts) != 3:
+        await query.answer()
+        return
+
+    try:
+        owner_id = int(parts[1])
+        page = int(parts[2])
+    except ValueError:
+        await query.answer()
+        return
+
+    if query.from_user.id != owner_id:
+        await query.answer("Это меню другого игрока.", show_alert=True)
+        return
+
+    active_info = await asyncio.to_thread(get_user_active_hero_info, owner_id)
+    items = await asyncio.to_thread(get_user_hero_mastery_list, owner_id)
+    display_name = query.from_user.first_name or query.from_user.username or "Игрок"
+
+    rich_html = build_masterstvo_rich_html(
+        user_id=owner_id,
+        display_name=display_name,
+        active_info=active_info,
+        items=items,
+        page=page,
+    )
+    await query.answer()
+    try:
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=rich_html,
+        )
+    except BadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            logger.exception("Ошибка обновления страницы мастерства: %s", exc)
+
+async def masterstvo_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not user or not chat:
+        return
+
+    active_info = await asyncio.to_thread(get_user_active_hero_info, user.id)
+    items = await asyncio.to_thread(get_user_hero_mastery_list, user.id)
+    display_name = user.first_name or user.username or "Игрок"
+
+    rich_html = build_masterstvo_rich_html(
+        user_id=user.id,
+        display_name=display_name,
+        active_info=active_info,
+        items=items,
+        page=0,
+    )
+    await send_rich_message(
+        bot_token=context.bot.token,
+        chat_id=chat.id,
+        html_content=rich_html,
+        reply_to_message_id=message.message_id,
+        message_thread_id=getattr(message, "message_thread_id", None),
+    )
+
+async def apply_active_hero_regnut(user_id: int) -> str:
+    result = await asyncio.to_thread(record_active_hero_game, user_id)
+    if not result:
+        return ""
+    badge = f"{result['badge']} " if result["badge"] else ""
+    rank_part = f" · <b>топ {result['rank']}</b>" if result["rank"] else ""
+    text = (
+        f"\n\n⚔️ Вы играли на <b>{html.escape(result['hero_prep'])}</b>.\n"
+        f"{badge}Мастерство: <b>{result['games']}</b> очк.{rank_part}"
+    )
+    if result["status"]:
+        text += f"\n🏅 Статус: <b>{html.escape(result['status'])}</b>"
+    if result["status_upgraded"]:
+        text += f"\n🎉 Получен новый статус: <b>{html.escape(result['status'])}</b>!"
+    return text
+
+async def get_profile_hero_line(user_id: int) -> str:
+    info = await asyncio.to_thread(get_user_active_hero_info, user_id)
+    if not info:
+        return ""
+    hero_name = html.escape(info["hero_name"])
+    if info["games"] > 0 and info["rank"]:
+        badge = f"{info['badge']} " if info["badge"] else ""
+        return f"{badge}<b>топ {info['rank']} {hero_name}</b> · {info['games']} очк."
+    return f"⚔️ <b>{hero_name}</b> · 0 очк."
+
+def get_hero_mastery_badge(rank: int | None, total_players: int) -> str:
+    if not rank or total_players <= 0:
+        return ""
+    for pct, badge in HERO_MASTERY_BADGES:
+        cutoff = (total_players * pct + 99) // 100
+        if rank <= cutoff:
+            return badge
+    return ""
+
+
+def get_user_active_hero_info(user_id: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT hero_key, hero_name, hero_prep
+                FROM moba_user_active_hero
+                WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            hero_key, hero_name, hero_prep = row
+            cur.execute(
+                """
+                WITH ranked AS (
+                    SELECT
+                        user_id,
+                        games,
+                        RANK() OVER (ORDER BY games DESC) AS rnk,
+                        COUNT(*) OVER () AS total_players
+                    FROM moba_user_hero_games
+                    WHERE hero_key = %s AND games > 0
+                )
+                SELECT games, rnk, total_players
+                FROM ranked
+                WHERE user_id = %s
+                """,
+                (hero_key, user_id),
+            )
+            stat = cur.fetchone()
+    finally:
+        conn.close()
+
+    if stat:
+        games, rank, total_players = int(stat[0]), int(stat[1]), int(stat[2])
+    else:
+        games, rank, total_players = 0, None, 0
+
+    return {
+        "hero_key": hero_key,
+        "hero_name": hero_name,
+        "hero_prep": hero_prep,
+        "games": games,
+        "rank": rank,
+        "total_players": total_players,
+        "badge": get_hero_mastery_badge(rank, total_players),
+        "status": get_hero_status(games),
+    }
+def get_user_hero_mastery_list(user_id: int) -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH ranked AS (
+                    SELECT
+                        user_id,
+                        hero_key,
+                        games,
+                        RANK() OVER (PARTITION BY hero_key ORDER BY games DESC) AS rnk,
+                        COUNT(*) OVER (PARTITION BY hero_key) AS total_players
+                    FROM moba_user_hero_games
+                    WHERE games > 0
+                )
+                SELECT hero_key, games, rnk, total_players
+                FROM ranked
+                WHERE user_id = %s
+                ORDER BY games DESC, rnk ASC, hero_key ASC
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    result = []
+    for hero_key, games, rank, total_players in rows:
+        hero_info = MLBB_HEROES.get(hero_key)
+        hero_name = hero_info["name"] if hero_info else hero_key
+        games = int(games)
+        rank = int(rank)
+        total_players = int(total_players)
+        result.append(
+            {
+                "hero_key": hero_key,
+                "hero_name": hero_name,
+                "games": games,
+                "rank": rank,
+                "total_players": total_players,
+                "badge": get_hero_mastery_badge(rank, total_players),
+                "status": get_hero_status(games),
+            }
+        )
+    return result
+
+
+async def handle_hero_up_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not message.text or not user or not chat:
+        return False
+
+    match = re.match(r"^ап\s+(.+)$", message.text.strip(), re.IGNORECASE)
+    if not match:
+        return False
+
+    found = find_mlbb_hero(match.group(1))
+    if not found:
+        return False
+
+    hero_key, hero_info = found
+    rich_html = (
+        "<b>⚔️ Рейтинг героя</b>"
+        f"<blockquote>Хотите начать апать рейтинг на <b>{html.escape(hero_info['prep'])}</b>?</blockquote>"
+        "<tg-button-row>"
+        f'<tg-button type="callback_data" data="hup_yes:{user.id}:{hero_key}" style="success">✅ Да</tg-button>'
+        f'<tg-button type="callback_data" data="hup_no:{user.id}" style="danger">❌ Нет</tg-button>'
+        "</tg-button-row>"
+    )
+    await send_rich_message(
+        bot_token=context.bot.token,
+        chat_id=chat.id,
+        html_content=rich_html,
+        reply_to_message_id=message.message_id,
+        message_thread_id=getattr(message, "message_thread_id", None),
+    )
+    return True
+
+
+async def hero_up_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.message or not query.data:
+        return
+
+    parts = query.data.split(":")
+    if len(parts) < 2:
+        await query.answer()
+        return
+
+    action = parts[0]
+    try:
+        owner_id = int(parts[1])
+    except ValueError:
+        await query.answer()
+        return
+
+    if query.from_user.id != owner_id:
+        await query.answer("Эта кнопка предназначена не для вас.", show_alert=True)
+        return
+
+    if action == "hup_no":
+        await query.answer("Отменено")
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=(
+                "<b>⚔️ Рейтинг героя</b>"
+                "<blockquote>Отменено. Текущий герой не изменён.</blockquote>"
+            ),
+        )
+        return
+
+    if action == "hup_yes" and len(parts) == 3:
+        hero_key = parts[2]
+        if hero_key not in MLBB_HEROES:
+            await query.answer("Герой не найден.", show_alert=True)
+            return
+
+        data = await asyncio.to_thread(set_active_moba_hero, owner_id, hero_key)
+        status = get_hero_status(data["games"])
+        status_line = f"\n🏅 Статус: <b>{html.escape(status)}</b>" if status else ""
+
+        await query.answer("Герой выбран!")
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=(
+                "<b>⚔️ Герой выбран!</b>"
+                f"<blockquote>Теперь вы апаете рейтинг на <b>{html.escape(data['hero_prep'])}</b>.\n"
+                f"🎮 Сыграно игр: <b>{data['games']}</b>{status_line}</blockquote>"
+            ),
+        )
+
 
 async def get_custom_emoji_id( update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
@@ -2260,6 +2813,7 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     win = random.randint(1, 100) <= win_chance
     coins = random.randint(42, 97)
     user["coins"] += coins
+    hero_text = await apply_active_hero_regnut(user_id)
     user["reg_total"] = user.get("reg_total", 0) + 1
     user["vseregnyt"] = user.get("vseregnyt", 0) + 1
     if win:
@@ -2270,19 +2824,19 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if user["stars"] > user["max_stars"]:
             user["max_stars"] = user["stars"]
         msg = random.choice(WIN_PHRASES)
-        change = "<b>⚡️ VICTORY ! </b>"
+        change = f"<b>⚡️ VICTORY на {hero_text}! </b>"
         rank_change_text = "<b>Текущий ранг повышен!</b>"
     else:
         if user.get("protection_active", 0) > 0:
             user["protection_active"] -= 1
             msg = "🛡 Защита сохранила вашу звезду!"
-            change = "<b>💢 DEFEAT ! </b>"
+            change = f"<b>💢 DEFEAT на {hero_text}! </b>"
             rank_change_text = "Ранг сохранен!"
         else:
             if user["stars"] > 0:
                 user["stars"] -= 1
             msg = random.choice(LOSE_PHRASES)
-            change = "<b>💢 DEFEAT ! </b>"
+            change = f"<b>💢 DEFEAT на {hero_text}! </b>"
             rank_change_text = "<b>Текущий ранг понижен!</b>"
     rank_name, star_info = get_rank_info(user["stars"])
     save_moba_user(user)
@@ -3563,10 +4117,12 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if str(card_id).isdigit() and int(quantity or 0) > 0 }
     total_card_count = len(moba_unique_ids) + len(love_unique_ids)
     display_id = user.get('game_id') if user.get('game_id') else "Не добавлен"
+    hero_line = await get_profile_hero_line(user_id)
     display_server = html.escape(str(user.get('server'))) if user.get('server') else "Не указан"
     text = (
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n"
         f" <b>📍 SERVER •</b> <i>{display_server}</i>\n\n"
+        f"\n{hero_line}"
         f"<b> <i>{current_season_display_id}</i></b>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
         f"<b>🎮 Игр в сезоне •</b> <i>{season_games}</i>\n"
@@ -6018,6 +6574,7 @@ def init_db():
                     EXECUTE FUNCTION update_last_activity_timestamp();  END IF;  END  $$; """)
 
         conn.commit()
+        init_hero_rating_tables()
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
         logger.error(f"Ошибка при инициализации базы данных: {e}")
@@ -6939,6 +7496,13 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     message = update.effective_message
     if not message or not message.text:
         return
+    if await handle_hero_up_request(update, context):
+        return
+
+    if full_message_text.strip().lower() == "мастерство":
+        await masterstvo_command(update, context)
+        return
+
     if await check_hero_guess_answer(update, context):
         return
     user = update.effective_user
@@ -7572,6 +8136,7 @@ def main():
     application.add_handler(CommandHandler("pausehero", pause_hero_guess))
     application.add_handler(CommandHandler("resumehero", resume_hero_guess))
     application.add_handler(CommandHandler("stophero", stop_hero_guess))
+    application.add_handler(CommandHandler("masterstvo", masterstvo_command))
 
 
     if application.job_queue is None:
@@ -7579,6 +8144,8 @@ def main():
     application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
     application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly")
     application.add_handler(CallbackQueryHandler(gameworld_settings_callback, pattern=r"^gw_(toggle|lock)_"))
+    application.add_handler(CallbackQueryHandler(hero_up_callback, pattern=r"^hup_(yes|no):"))
+    application.add_handler(CallbackQueryHandler(masterstvo_page_callback, pattern=r"^mast_p:"))
     application.add_handler(CallbackQueryHandler(gameworld_settings_callback,pattern=r"^gw_(toggle|lock)_",))
     application.add_handler(CallbackQueryHandler(set_name_confirm_callback, pattern=r"^nick_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(handle_all_season_info, pattern=r"^all_season_info$"))
