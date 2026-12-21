@@ -4058,7 +4058,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"<blockquote><b>👾 GAME ID •</b> <i>{display_id}</i></blockquote>\n"
         f" <b>📍 SERVER •</b> <i>{display_server}</i>\n\n"
         f"<b> <i>{current_season_display_id}</i></b>\n"
-        f"\n<blockquote>{hero_line}</blockquote>"
+        f"\n<blockquote>{hero_line}</blockquote>\n"
         f"<b>🏆 Ранг •</b> <i>{curr_rank} ({curr_stars})</i>\n"
         f"<b>🎮 Игр в сезоне •</b> <i>{season_games}</i>\n"
         f"<b>🎗 Win rate •</b> <i>{season_winrate:.1f}%</i>\n"
