@@ -400,7 +400,7 @@ async def apply_active_hero_regnut(user_id: int) -> tuple[str, str]:
     badge = f"{result['badge']} " if result.get("badge") else ""
     hero_name = html.escape(result["hero_name"])
     if result.get("rank"):
-        hero_header = f"{badge}Топ {result['rank']} {hero_name}\n"
+        hero_header = f"<blockquote>{badge}Топ {result['rank']} {hero_name}</blockquote>\n"
     else:
         hero_header = f"{hero_name}\n"
     mastery_suffix = " <b>+ 1 мастерство</b>"
@@ -431,20 +431,17 @@ def get_user_active_hero_info(user_id: int) -> dict | None:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
+            cur.execute("""
                 SELECT hero_key, hero_name, hero_prep
                 FROM moba_user_active_hero
                 WHERE user_id = %s
                 """,
-                (user_id,),
-            )
+                (user_id,) )
             row = cur.fetchone()
             if not row:
                 return None
             hero_key, hero_name, hero_prep = row
-            cur.execute(
-                """
+            cur.execute(  """
                 WITH ranked AS (
                     SELECT
                         user_id,
@@ -458,33 +455,29 @@ def get_user_active_hero_info(user_id: int) -> dict | None:
                 FROM ranked
                 WHERE user_id = %s
                 """,
-                (hero_key, user_id),
-            )
+                (hero_key, user_id)  )
             stat = cur.fetchone()
     finally:
         conn.close()
-
     if stat:
         games, rank, total_players = int(stat[0]), int(stat[1]), int(stat[2])
     else:
         games, rank, total_players = 0, None, 0
-
-    return {
-        "hero_key": hero_key,
+    return {"hero_key": hero_key,
         "hero_name": hero_name,
         "hero_prep": hero_prep,
         "games": games,
         "rank": rank,
         "total_players": total_players,
         "badge": get_hero_mastery_badge(rank, total_players),
-        "status": get_hero_status(games),
-    }
+        "status": get_hero_status(games)}
+
+
 def get_user_hero_mastery_list(user_id: int) -> list[dict]:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
+            cur.execute( """
                 WITH ranked AS (
                     SELECT
                         user_id,
@@ -499,13 +492,10 @@ def get_user_hero_mastery_list(user_id: int) -> list[dict]:
                 FROM ranked
                 WHERE user_id = %s
                 ORDER BY games DESC, rnk ASC, hero_key ASC
-                """,
-                (user_id,),
-            )
+                """,(user_id,) )
             rows = cur.fetchall()
     finally:
         conn.close()
-
     result = []
     for hero_key, games, rank, total_players in rows:
         hero_info = MLBB_HEROES.get(hero_key)
@@ -513,17 +503,13 @@ def get_user_hero_mastery_list(user_id: int) -> list[dict]:
         games = int(games)
         rank = int(rank)
         total_players = int(total_players)
-        result.append(
-            {
-                "hero_key": hero_key,
+        result.append({ "hero_key": hero_key,
                 "hero_name": hero_name,
                 "games": games,
                 "rank": rank,
                 "total_players": total_players,
                 "badge": get_hero_mastery_badge(rank, total_players),
-                "status": get_hero_status(games),
-            }
-        )
+                "status": get_hero_status(games)}  )
     return result
 
 
@@ -533,31 +519,21 @@ async def handle_hero_up_request(update: Update, context: ContextTypes.DEFAULT_T
     chat = update.effective_chat
     if not message or not message.text or not user or not chat:
         return False
-
     match = re.match(r"^ап\s+(.+)$", message.text.strip(), re.IGNORECASE)
     if not match:
         return False
-
     found = find_mlbb_hero(match.group(1))
     if not found:
         return False
-
     hero_key, hero_info = found
-    rich_html = (
-        "<b>⚔️ Рейтинг героя</b>"
+    rich_html = ( "<b>⚔️ Рейтинг героя</b>"
         f"<blockquote>Хотите начать апать рейтинг на <b>{html.escape(hero_info['prep'])}</b>?</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="callback_data" data="hup_yes:{user.id}:{hero_key}" style="success">✅ Да</tg-button>'
         f'<tg-button type="callback_data" data="hup_no:{user.id}" style="danger">❌ Нет</tg-button>'
-        "</tg-button-row>"
-    )
+        "</tg-button-row>" )
     await send_rich_message(
-        bot_token=context.bot.token,
-        chat_id=chat.id,
-        html_content=rich_html,
-        reply_to_message_id=message.message_id,
-        message_thread_id=getattr(message, "message_thread_id", None),
-    )
+        bot_token=context.bot.token, chat_id=chat.id, html_content=rich_html,reply_to_message_id=message.message_id, message_thread_id=getattr(message, "message_thread_id", None))
     return True
 
 
@@ -584,38 +560,20 @@ async def hero_up_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if action == "hup_no":
         await query.answer("Отменено")
-        await edit_rich_message(
-            bot_token=context.bot.token,
-            chat_id=query.message.chat_id,
-            message_id=query.message.message_id,
-            html_content=(
-                "<b>⚔️ Рейтинг героя</b>"
-                "<blockquote>Отменено. Текущий герой не изменён.</blockquote>"
-            ),
-        )
+        await edit_rich_message(bot_token=context.bot.token, chat_id=query.message.chat_id, message_id=query.message.message_id,html_content=(  "<b>⚔️ Рейтинг героя</b>"  "<blockquote>Отменено. Текущий герой не изменён.</blockquote>" ), )
         return
-
     if action == "hup_yes" and len(parts) == 3:
         hero_key = parts[2]
         if hero_key not in MLBB_HEROES:
             await query.answer("Герой не найден.", show_alert=True)
             return
-
         data = await asyncio.to_thread(set_active_moba_hero, owner_id, hero_key)
         status = get_hero_status(data["games"])
         status_line = f"\n🏅 Статус: <b>{html.escape(status)}</b>" if status else ""
-
         await query.answer("Герой выбран!")
-        await edit_rich_message(
-            bot_token=context.bot.token,
-            chat_id=query.message.chat_id,
-            message_id=query.message.message_id,
-            html_content=(
-                "<b>⚔️ Герой выбран!</b>"
+        await edit_rich_message(bot_token=context.bot.token,chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=( "<b>⚔️ Герой выбран!</b>"
                 f"<blockquote>Теперь вы апаете рейтинг на <b>{html.escape(data['hero_prep'])}</b>.\n"
-                f"🎮 Сыграно игр: <b>{data['games']}</b>{status_line}</blockquote>"
-            ),
-        )
+                f"🎮 Сыграно игр: <b>{data['games']}</b>{status_line}</blockquote>"  ) )
 
 
 async def get_custom_emoji_id( update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -629,7 +587,7 @@ async def get_custom_emoji_id( update: Update, context: ContextTypes.DEFAULT_TYP
         if entity.type == "custom_emoji":
             await message.reply_text( f"ID кастомного эмодзи:\n<code>{entity.custom_emoji_id}</code>",  parse_mode=ParseMode.HTML, )
             return
-    await message.reply_text(  "В сообщении не найдено кастомное эмодзи."  )
+    await message.reply_text( "В сообщении не найдено кастомное эмодзи."  )
 
 
 def normalize_hero_guess(value: str) -> str:
@@ -645,7 +603,6 @@ def hero_guess_answers(card: dict) -> set[str]:
     for alias in HERO_GUESS_ALIASES.get(norm, set()):
         answers.add(alias.lower().replace("ё", "е"))
     return answers
-
 
 
 def make_pixelated_hero_photo(path: str, pixel_width: int) -> BytesIO:
@@ -673,8 +630,7 @@ def format_hero_guess_results(session: dict, stopped: bool = False) -> str:
     title = ("<tg-emoji emoji-id='5267470813778462417'>🔥</tg-emoji> "
         "<b>Конец игры!</b>"  )
     if not scores:
-        return (
-            f"{title}\n\n"
+        return (f"{title}\n\n"
             "В этот раз никто не набрал очков.\n"
             "Спасибо, что поучаствовали в нашей мини-игре!" )
     sorted_scores = sorted(
