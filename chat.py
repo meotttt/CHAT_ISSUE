@@ -4834,11 +4834,11 @@ async def create_shop_keyboard(user, bot):
             prices=[LabeledPrice("Цена", 10)])
         premium_btn = InlineKeyboardButton("🚀 Premium", url=premium_invoice_link)
     keyboard = [[InlineKeyboardButton(f"⚡️ Бустер {user.get('bought_booster_today', 0)}/{SHOP_BOOSTER_DAILY_LIMIT}", callback_data="booster_item"),
-         InlineKeyboardButton("<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  Алмазы", callback_data="diamond_item")],
+         InlineKeyboardButton(f"💎 Алмазы", callback_data="diamond_item")],
         [InlineKeyboardButton(f"🍀 Удача {user.get('bought_luck_week', 0)}/{SHOP_LUCK_WEEKLY_LIMIT}", callback_data="luck_item"),
-         InlineKeyboardButton("<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО", callback_data="coins_item")],
+         InlineKeyboardButton(f"💰 БО", callback_data="coins_item")],
         [InlineKeyboardButton(f"🛡 Защита {user.get('bought_protection_week', 0)}/{SHOP_PROTECT_WEEKLY_LIMIT}",callback_data="protect_item"),
-         InlineKeyboardButton("🔖 Наборы", callback_data="shop_packs")],
+         InlineKeyboardButton(f"🔖 Наборы", callback_data="shop_packs")],
         [premium_btn]]
     return keyboard
 from datetime import datetime, timedelta, timezone
