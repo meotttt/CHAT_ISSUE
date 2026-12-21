@@ -5395,8 +5395,8 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
                 payload=f"diamonds_{count}",
                 provider_token="",
                 currency="XTR",
-                prices=[LabeledPrice(f"{count} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ", stars)])
-            row.append(InlineKeyboardButton(f"{count} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  [ {stars} ⭐️]", url=link))
+                prices=[LabeledPrice(f"{count} 💎", stars)])
+            row.append(InlineKeyboardButton(f"{count} 💎 [ {stars} ⭐️]", url=link))
         if len(row) == 1:
             keyboard.append(row)
             row = []
