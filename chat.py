@@ -515,7 +515,7 @@ async def handle_hero_up_request(update: Update, context: ContextTypes.DEFAULT_T
     if not found:
         return False
     hero_key, hero_info = found
-    badge = f"{info['badge']} " if info["badge"] else ""
+
 
     rich_html = ( "<b><tg-emoji emoji-id='5280816247829735575'>🔥</tg-emoji> Рейтинг героя</b>"
         f"<blockquote>Хотите начать апать рейтинг на <b>{html.escape(hero_info['prep'])}</b>?</blockquote>"
@@ -532,23 +532,19 @@ async def hero_up_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query or not query.message or not query.data:
         return
-
     parts = query.data.split(":")
     if len(parts) < 2:
         await query.answer()
         return
-
     action = parts[0]
     try:
         owner_id = int(parts[1])
     except ValueError:
         await query.answer()
         return
-
     if query.from_user.id != owner_id:
         await query.answer("Эта кнопка предназначена не для вас.", show_alert=True)
         return
-
     if action == "hup_no":
         await query.answer("Отменено")
         await edit_rich_message(bot_token=context.bot.token, chat_id=query.message.chat_id, message_id=query.message.message_id,html_content=(  "<b>⚔️ Рейтинг героя</b>"  "<blockquote>Отменено. Текущий герой не изменён.</blockquote>" ), )
@@ -560,11 +556,32 @@ async def hero_up_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         data = await asyncio.to_thread(set_active_moba_hero, owner_id, hero_key)
         status = get_hero_status(data["games"])
-        status_line = f"\n🏅 Статус: <b>{html.escape(status)}</b>" if status else ""
-        await query.answer("Герой выбран!")
-        await edit_rich_message(bot_token=context.bot.token,chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=( "<b><tg-emoji emoji-id='5280816247829735575'>🔥</tg-emoji> Герой выбран!</b>"
-                f"<blockquote>Все последующие катки будут сыграны на <b>{html.escape(data['hero_prep'])}</b>.\n"
-                f"{badge} <b> Текущее мастерство героя ·{mastery_text}</b>" ) )
+        status_line = (  f"<br>🏅 Статус: <b>{html.escape(status)}</b>"   if status  else "" ) 
+        await query.answer("Герой выбран!") 
+        info = await asyncio.to_thread(  get_user_active_hero_info,  owner_id,  ) 
+        if info and info["hero_key"] == hero_key:
+            badge = info["badge"] or ""
+            mastery_text = f"{info['games']}/{info['max_games']}"
+        else:
+            badge = ""
+            mastery_text = str(data["games"]) 
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=(  "<b>"
+                "<tg-emoji emoji-id='5280816247829735575'>🔥</tg-emoji> "
+                "Рейтинг героя"
+                "</b>"
+                "<blockquote>"
+                "Все последующие катки будут сыграны на "
+                f"<b>{html.escape(data['hero_prep'])}</b>."
+                "</blockquote>"
+                "<p>"
+                f"{badge}Текущее мастерство героя · "
+                f"<b>{mastery_text}</b>"
+                f"{status_line}"
+                "</p>"   ) )
 
 
 async def get_custom_emoji_id( update: Update, context: ContextTypes.DEFAULT_TYPE):
