@@ -403,7 +403,7 @@ async def apply_active_hero_regnut(user_id: int) -> tuple[str, str]:
         hero_header = f"{badge}Топ {result['rank']} {hero_name}\n"
     else:
         hero_header = f"{hero_name}\n"
-    mastery_suffix = " + 1 мастерство"
+    mastery_suffix = " <b>+ 1 мастерство</b>"
     return hero_header, mastery_suffix
 
 
