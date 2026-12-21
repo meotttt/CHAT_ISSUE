@@ -2724,7 +2724,7 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode=ParseMode.HTML)
         return
     user["last_reg_time"] = now
-    win_chance = 100 if user["stars"] < 2 else (60 if user["stars"] < 38 else 50)
+    win_chance = 100 if user["stars"] < 2 else (65 if user["stars"] < 38 else 55)
     win = random.randint(1, 100) <= win_chance
     coins = random.randint(42, 97)
     user["coins"] += coins
