@@ -391,7 +391,7 @@ async def get_profile_hero_line(user_id: int) -> str:
     if games > 0 and info["rank"]:
         badge = f"{info['badge']} " if info["badge"] else ""
         return f"{badge}<b>топ {info['rank']} {hero_name}</b> · {games}/{max_games}"
-    return f"⚔️ <b>{hero_name}</b> · 0/{max_games}"
+    return f"<tg-emoji emoji-id='5280816247829735575'>🔥</tg-emoji> <b>{hero_name}</b> · 0/{max_games}"
 
 
 def get_hero_mastery_badge(rank: int | None, total_players: int) -> str:
@@ -515,7 +515,9 @@ async def handle_hero_up_request(update: Update, context: ContextTypes.DEFAULT_T
     if not found:
         return False
     hero_key, hero_info = found
-    rich_html = ( "<b>⚔️ Рейтинг героя</b>"
+    badge = f"{info['badge']} " if info["badge"] else ""
+
+    rich_html = ( "<b><tg-emoji emoji-id='5280816247829735575'>🔥</tg-emoji> Рейтинг героя</b>"
         f"<blockquote>Хотите начать апать рейтинг на <b>{html.escape(hero_info['prep'])}</b>?</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="callback_data" data="hup_yes:{user.id}:{hero_key}" style="success">✅ Да</tg-button>'
@@ -560,9 +562,9 @@ async def hero_up_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status = get_hero_status(data["games"])
         status_line = f"\n🏅 Статус: <b>{html.escape(status)}</b>" if status else ""
         await query.answer("Герой выбран!")
-        await edit_rich_message(bot_token=context.bot.token,chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=( "<b>⚔️ Герой выбран!</b>"
-                f"<blockquote>Теперь вы апаете рейтинг на <b>{html.escape(data['hero_prep'])}</b>.\n"
-                f"🎮 Сыграно игр: <b>{data['games']}</b>{status_line}</blockquote>"  ) )
+        await edit_rich_message(bot_token=context.bot.token,chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=( "<b><tg-emoji emoji-id='5280816247829735575'>🔥</tg-emoji> Герой выбран!</b>"
+                f"<blockquote>Все последующие катки будут сыграны на <b>{html.escape(data['hero_prep'])}</b>.\n"
+                f"{badge} <b> Текущее мастерство героя ·{mastery_text}</b>" ) )
 
 
 async def get_custom_emoji_id( update: Update, context: ContextTypes.DEFAULT_TYPE):
