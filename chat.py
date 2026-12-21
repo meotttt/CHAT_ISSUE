@@ -279,76 +279,50 @@ def record_active_hero_game(user_id: int) -> dict | None:
 
 
 
-def build_masterstvo_rich_html(
-    user_id: int,
-    display_name: str,
-    active_info: dict | None,
-    items: list[dict],
-    page: int = 0,
-) -> str:
+def build_masterstvo_rich_html(  user_id: int,  display_name: str,  active_info: dict | None, items: list[dict],   page: int = 0, ) -> str:
     title = f"<b>🏅 Мастерство героев — {html.escape(display_name)}</b>"
     header_lines = []
     if active_info:
         hero_name = html.escape(active_info["hero_name"])
         if active_info["games"] > 0 and active_info["rank"]:
             badge = f"{active_info['badge']} " if active_info["badge"] else ""
-            header_lines.append(
-                f"Текущий герой: {badge}<b>топ {active_info['rank']} {hero_name}</b> "
-                f"({active_info['games']} очк.)"
-            )
+            header_lines.append( f"({active_info['games']}/{active_info['max_games']})" )
         else:
-            header_lines.append(f"Текущий герой: ⚔️ <b>{hero_name}</b> (0 очк.)")
-
+            header_lines.append( f"({active_info['games']}/{active_info['max_games']})" ) 
     if not items:
-        body = (
-            "Вы ещё не сыграли ни одной игры с выбранным героем.\n"
-            "Напишите <b>ап &lt;герой&gt;</b>, например: <code>ап Лилия</code>"
-        )
+        body = ( "Вы ещё не сыграли ни одной игры с выбранным героем.\n"
+            "Напишите <b>ап &lt;герой&gt;</b>, например: <code>ап Лилия</code>"  )
         if header_lines:
             body = "\n".join(header_lines) + "\n\n" + body
-        return f"{title}<blockquote>{body}</blockquote>"
-
+        return f"{title}<blockquote>{body}</blockquote>" 
     total_pages = (len(items) + HERO_MASTERY_PER_PAGE - 1) // HERO_MASTERY_PER_PAGE
     page = max(0, min(page, total_pages - 1))
     start = page * HERO_MASTERY_PER_PAGE
-    chunk = items[start : start + HERO_MASTERY_PER_PAGE]
-
+    chunk = items[start : start + HERO_MASTERY_PER_PAGE] 
     lines = []
     if header_lines:
         lines.extend(header_lines)
-        lines.append("")
-
+        lines.append("") 
     for item in chunk:
         badge = f"{item['badge']} " if item["badge"] else "▫️ "
         hero_name = html.escape(item["hero_name"])
         status_part = f" · {html.escape(item['status'])}" if item["status"] else ""
-        lines.append(
-            f"{badge}<b>{hero_name}</b> — топ {item['rank']}/{item['total_players']} "
-            f"· <b>{item['games']}</b> очк.{status_part}"
-        )
-
+        lines.append( f"{badge}<b>{hero_name}</b> — топ {item['rank']}/{item['total_players']} "
+            f"· <b>{item['games']}</b> очк.{status_part}"  ) 
     if total_pages > 1:
         lines.append("")
-        lines.append(f"<i>Страница {page + 1} из {total_pages}</i>")
-
-    rich_html = f"{title}<blockquote>{'<br>'.join(lines)}</blockquote>"
-
+        lines.append(f"<i>Страница {page + 1} из {total_pages}</i>") 
+    rich_html = f"{title}<blockquote>{'<br>'.join(lines)}</blockquote>" 
     if total_pages > 1:
         buttons = []
         if page > 0:
             buttons.append(
-                f'<tg-button type="callback_data" data="mast_p:{user_id}:{page - 1}">◀ Назад</tg-button>'
-            )
+                f'<tg-button type="callback_data" data="mast_p:{user_id}:{page - 1}">◀ Назад</tg-button>'  )
         if page < total_pages - 1:
-            buttons.append(
-                f'<tg-button type="callback_data" data="mast_p:{user_id}:{page + 1}">Вперёд ▶</tg-button>'
-            )
+            buttons.append( f'<tg-button type="callback_data" data="mast_p:{user_id}:{page + 1}">Вперёд ▶</tg-button>' )
         if buttons:
-            rich_html += f"<tg-button-row>{''.join(buttons)}</tg-button-row>"
-
-    return rich_html
-
-
+            rich_html += f"<tg-button-row>{''.join(buttons)}</tg-button-row>" 
+    return rich_html 
 
 
 async def masterstvo_page_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -412,10 +386,13 @@ async def get_profile_hero_line(user_id: int) -> str:
     if not info:
         return ""
     hero_name = html.escape(info["hero_name"])
-    if info["games"] > 0 and info["rank"]:
+    games = info["games"]
+    max_games = info["max_games"]
+    if games > 0 and info["rank"]:
         badge = f"{info['badge']} " if info["badge"] else ""
-        return f"{badge}<b>топ {info['rank']} {hero_name}</b> · {info['games']} очк."
-    return f"⚔️ <b>{hero_name}</b> · 0 очк."
+        return f"{badge}<b>топ {info['rank']} {hero_name}</b> · {games}/{max_games}"
+    return f"⚔️ <b>{hero_name}</b> · 0/{max_games}"
+
 
 def get_hero_mastery_badge(rank: int | None, total_players: int) -> str:
     if not rank or total_players <= 0:
@@ -431,12 +408,11 @@ def get_user_active_hero_info(user_id: int) -> dict | None:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("""
+            cur.execute(   """
                 SELECT hero_key, hero_name, hero_prep
                 FROM moba_user_active_hero
                 WHERE user_id = %s
-                """,
-                (user_id,) )
+                """,  (user_id,), )
             row = cur.fetchone()
             if not row:
                 return None
@@ -447,63 +423,76 @@ def get_user_active_hero_info(user_id: int) -> dict | None:
                         user_id,
                         games,
                         RANK() OVER (ORDER BY games DESC) AS rnk,
-                        COUNT(*) OVER () AS total_players
+                        COUNT(*) OVER () AS total_players,
+                        MAX(games) OVER () AS max_games
                     FROM moba_user_hero_games
-                    WHERE hero_key = %s AND games > 0
-                )
-                SELECT games, rnk, total_players
+                    WHERE hero_key = %s AND games > 0   )
+                SELECT games, rnk, total_players, max_games
                 FROM ranked
                 WHERE user_id = %s
-                """,
-                (hero_key, user_id)  )
+                """,  (hero_key, user_id),  )
             stat = cur.fetchone()
+            if stat:
+                games = int(stat[0])
+                rank = int(stat[1])
+                total_players = int(stat[2])
+                max_games = int(stat[3])
+            else:
+                games = 0
+                rank = None
+                total_players = 0
+                cur.execute(  """
+                    SELECT COALESCE(MAX(games), 0)
+                    FROM moba_user_hero_games
+                    WHERE hero_key = %s AND games > 0
+                    """,    (hero_key,), )
+                max_games = int(cur.fetchone()[0])
     finally:
         conn.close()
-    if stat:
-        games, rank, total_players = int(stat[0]), int(stat[1]), int(stat[2])
-    else:
-        games, rank, total_players = 0, None, 0
-    return {"hero_key": hero_key,
+
+    return {  "hero_key": hero_key,
         "hero_name": hero_name,
         "hero_prep": hero_prep,
         "games": games,
         "rank": rank,
         "total_players": total_players,
+        "max_games": max_games,
         "badge": get_hero_mastery_badge(rank, total_players),
-        "status": get_hero_status(games)}
+        "status": get_hero_status(games) }
+
 
 
 def get_user_hero_mastery_list(user_id: int) -> list[dict]:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute( """
-                WITH ranked AS (
+            cur.execute(  """  WITH ranked AS (
                     SELECT
                         user_id,
                         hero_key,
                         games,
                         RANK() OVER (PARTITION BY hero_key ORDER BY games DESC) AS rnk,
-                        COUNT(*) OVER (PARTITION BY hero_key) AS total_players
+                        COUNT(*) OVER (PARTITION BY hero_key) AS total_players,
+                        MAX(games) OVER (PARTITION BY hero_key) AS max_games
                     FROM moba_user_hero_games
-                    WHERE games > 0
-                )
-                SELECT hero_key, games, rnk, total_players
+                    WHERE games > 0  )
+                SELECT hero_key, games, rnk, total_players, max_games
                 FROM ranked
                 WHERE user_id = %s
                 ORDER BY games DESC, rnk ASC, hero_key ASC
-                """,(user_id,) )
+                """,   (user_id,), )
             rows = cur.fetchall()
     finally:
         conn.close()
     result = []
-    for hero_key, games, rank, total_players in rows:
+    for hero_key, games, rank, total_players, max_games in rows:
         hero_info = MLBB_HEROES.get(hero_key)
         hero_name = hero_info["name"] if hero_info else hero_key
         games = int(games)
         rank = int(rank)
         total_players = int(total_players)
         result.append({ "hero_key": hero_key,
+                "max_games": int(max_games),
                 "hero_name": hero_name,
                 "games": games,
                 "rank": rank,
