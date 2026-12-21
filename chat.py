@@ -2798,27 +2798,31 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if user["stars"] > user["max_stars"]:
             user["max_stars"] = user["stars"]
         msg = random.choice(WIN_PHRASES)
-        change = f"<b>{hero_header} \n⚡️ VICTORY! </b>"
+        change = "⚡️ VICTORY!"
         rank_change_text = "<b>Текущий ранг повышен!</b>"
     else:
         if user.get("protection_active", 0) > 0:
             user["protection_active"] -= 1
             msg = "🛡 Защита сохранила вашу звезду!"
-            change = f"<b>{hero_header} \n💢 DEFEAT! </b>"
+            change = "💢 DEFEAT!"
             rank_change_text = "Ранг сохранен!"
         else:
             if user["stars"] > 0:
                 user["stars"] -= 1
             msg = random.choice(LOSE_PHRASES)
-            change = f"<b>{hero_header} \n 💢 DEFEAT! </b>"
+            change = "💢 DEFEAT!"
             rank_change_text = "<b>Текущий ранг понижен!</b>"
+            
     rank_name, star_info = get_rank_info(user["stars"])
-    save_moba_user(user)
-    hero_header, mastery_suffix = await apply_active_hero_regnut(user_id)
-    res = (f"<b>{change} {msg}</b>\n\n"
-           f"<blockquote>{rank_change_text}</blockquote>\n"
-           f"<b><i>{rank_name} ({star_info})  <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО + {coins}! </i></b>\n")
-    await update.message.reply_text(res, parse_mode=ParseMode.HTML)
+    save_moba_user(user) 
+    hero_header, mastery_suffix = await apply_active_hero_regnut(user_id) 
+    res = (   f"{hero_header}"
+        f"<b>{change} {msg}</b>\n\n"
+        f"<blockquote>{rank_change_text}{mastery_suffix}</blockquote>\n"
+        f"<b><i>{rank_name} ({star_info})  "
+        f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  "
+        f"БО + {coins}!</i></b>"  ) 
+    await update.message.reply_text(  res, parse_mode=ParseMode.HTML )
 
 
 async def id_detection_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
