@@ -355,45 +355,30 @@ async def masterstvo_page_callback(update: Update, context: ContextTypes.DEFAULT
     query = update.callback_query
     if not query or not query.message or not query.data:
         return
-
     parts = query.data.split(":")
     if len(parts) != 3:
         await query.answer()
         return
-
     try:
         owner_id = int(parts[1])
         page = int(parts[2])
     except ValueError:
         await query.answer()
         return
-
     if query.from_user.id != owner_id:
         await query.answer("Это меню другого игрока.", show_alert=True)
         return
-
     active_info = await asyncio.to_thread(get_user_active_hero_info, owner_id)
     items = await asyncio.to_thread(get_user_hero_mastery_list, owner_id)
     display_name = query.from_user.first_name or query.from_user.username or "Игрок"
-
-    rich_html = build_masterstvo_rich_html(
-        user_id=owner_id,
-        display_name=display_name,
-        active_info=active_info,
-        items=items,
-        page=page,
-    )
+    rich_html = build_masterstvo_rich_html(  user_id=owner_id,   display_name=display_name, active_info=active_info, items=items,  page=page )
     await query.answer()
     try:
-        await edit_rich_message(
-            bot_token=context.bot.token,
-            chat_id=query.message.chat_id,
-            message_id=query.message.message_id,
-            html_content=rich_html,
-        )
+        await edit_rich_message(   bot_token=context.bot.token,   chat_id=query.message.chat_id,  message_id=query.message.message_id, html_content=rich_html  )
     except BadRequest as exc:
         if "message is not modified" not in str(exc).lower():
             logger.exception("Ошибка обновления страницы мастерства: %s", exc)
+
 
 async def masterstvo_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
@@ -401,41 +386,26 @@ async def masterstvo_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     chat = update.effective_chat
     if not message or not user or not chat:
         return
-
     active_info = await asyncio.to_thread(get_user_active_hero_info, user.id)
     items = await asyncio.to_thread(get_user_hero_mastery_list, user.id)
     display_name = user.first_name or user.username or "Игрок"
+    rich_html = build_masterstvo_rich_html(   user_id=user.id,   display_name=display_name,  active_info=active_info,    items=items,   page=0,  )
+    await send_rich_message(  bot_token=context.bot.token,  chat_id=chat.id,  html_content=rich_html,   reply_to_message_id=message.message_id,   message_thread_id=getattr(message, "message_thread_id", None)  )
 
-    rich_html = build_masterstvo_rich_html(
-        user_id=user.id,
-        display_name=display_name,
-        active_info=active_info,
-        items=items,
-        page=0,
-    )
-    await send_rich_message(
-        bot_token=context.bot.token,
-        chat_id=chat.id,
-        html_content=rich_html,
-        reply_to_message_id=message.message_id,
-        message_thread_id=getattr(message, "message_thread_id", None),
-    )
 
-async def apply_active_hero_regnut(user_id: int) -> str:
+async def apply_active_hero_regnut(user_id: int) -> tuple[str, str]:
     result = await asyncio.to_thread(record_active_hero_game, user_id)
     if not result:
-        return ""
-    badge = f"{result['badge']} " if result["badge"] else ""
-    rank_part = f" · <b>топ {result['rank']}</b>" if result["rank"] else ""
-    text = (
-        f"\n\n⚔️ Вы играли на <b>{html.escape(result['hero_prep'])}</b>.\n"
-        f"{badge}Мастерство: <b>{result['games']}</b> очк.{rank_part}"
-    )
-    if result["status"]:
-        text += f"\n🏅 Статус: <b>{html.escape(result['status'])}</b>"
-    if result["status_upgraded"]:
-        text += f"\n🎉 Получен новый статус: <b>{html.escape(result['status'])}</b>!"
-    return text
+        return "", ""
+    badge = f"{result['badge']} " if result.get("badge") else ""
+    hero_name = html.escape(result["hero_name"])
+    if result.get("rank"):
+        hero_header = f"{badge}Топ {result['rank']} {hero_name}\n"
+    else:
+        hero_header = f"{hero_name}\n"
+    mastery_suffix = " + 1 мастерство"
+    return hero_header, mastery_suffix
+
 
 async def get_profile_hero_line(user_id: int) -> str:
     info = await asyncio.to_thread(get_user_active_hero_info, user_id)
@@ -2818,8 +2788,6 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     user_id = telegram_user.id
-    hero_text = await apply_active_hero_regnut(user_id)
-
     user["reg_total"] = user.get("reg_total", 0) + 1
     user["vseregnyt"] = user.get("vseregnyt", 0) + 1
     if win:
@@ -2830,22 +2798,23 @@ async def regnut_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if user["stars"] > user["max_stars"]:
             user["max_stars"] = user["stars"]
         msg = random.choice(WIN_PHRASES)
-        change = f"<b>⚡️ VICTORY на {hero_text}! </b>"
+        change = f"<b>{hero_header} \n⚡️ VICTORY! </b>"
         rank_change_text = "<b>Текущий ранг повышен!</b>"
     else:
         if user.get("protection_active", 0) > 0:
             user["protection_active"] -= 1
             msg = "🛡 Защита сохранила вашу звезду!"
-            change = f"<b>💢 DEFEAT на {hero_text}! </b>"
+            change = f"<b>{hero_header} \n💢 DEFEAT! </b>"
             rank_change_text = "Ранг сохранен!"
         else:
             if user["stars"] > 0:
                 user["stars"] -= 1
             msg = random.choice(LOSE_PHRASES)
-            change = f"<b>💢 DEFEAT на {hero_text}! </b>"
+            change = f"<b>{hero_header} \n 💢 DEFEAT! </b>"
             rank_change_text = "<b>Текущий ранг понижен!</b>"
     rank_name, star_info = get_rank_info(user["stars"])
     save_moba_user(user)
+    hero_header, mastery_suffix = await apply_active_hero_regnut(user_id)
     res = (f"<b>{change} {msg}</b>\n\n"
            f"<blockquote>{rank_change_text}</blockquote>\n"
            f"<b><i>{rank_name} ({star_info})  <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО + {coins}! </i></b>\n")
