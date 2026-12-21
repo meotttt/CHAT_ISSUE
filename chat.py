@@ -5348,12 +5348,30 @@ def _build_shop_rich_html(user: dict, now: datetime, keyboard_rows) -> str:
     time_str = now.strftime("%H:%M:%S")
     coins = user.get('coins', 0)
     diamonds = user.get('diamonds', 0)
-    buttons_html = inline_rows_to_rich_html(keyboard_rows)
-    return ( f"<b>🛍 Магазин</b>"
+    custom_button_labels = {"diamond_item": '<tg-emoji emoji-id="5267077867220547369">💎</tg-emoji> Алмазы',
+        "coins_item": '<tg-emoji emoji-id="5266998105382895459">🔥</tg-emoji> БО',}
+    rows_html = []
+    for row in keyboard_rows:
+        btn_parts = []
+        for btn in row:
+            cb_data = getattr(btn, "callback_data", None)
+            btn_url = getattr(btn, "url", None)
+            label_html = custom_button_labels.get(  cb_data, html.escape(str(btn.text)),  )
+            if cb_data is not None:
+                safe_data = html.escape(str(cb_data), quote=True)
+                btn_parts.append(f'<tg-button type="callback_data" data="{safe_data}">{label_html}</tg-button>'  )
+            elif btn_url is not None:
+                safe_url = html.escape(str(btn_url), quote=True)
+                btn_parts.append(f'<tg-button type="url" url="{safe_url}">{label_html}</tg-button>')
+        if btn_parts:
+            rows_html.append(f"<tg-button-row>{''.join(btn_parts)}</tg-button-row>")
+    buttons_html = "".join(rows_html)
+    return (f"<b>🛍 Магазин</b>"
         f"<table>"
-        f"<tr><th><tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО •  {coins}</th><th><tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  Алмазы •  {diamonds}</th></tr>"
+        f"<tr><th><tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО •  {coins}</th>"
+        f"<th><tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  Алмазы •  {diamonds}</th></tr>"
         f"</table>"
-        f" <b>Время сервера: {time_str} </b>\n"
+        f"<b>Время сервера: {time_str}</b>\n"
         f"{buttons_html}" )
 
 
