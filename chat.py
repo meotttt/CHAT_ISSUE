@@ -87,11 +87,11 @@ logger = logging.getLogger(__name__)
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
 
 HERO_MASTERY_BADGES = [
-    (10, "🌸"),
-    (25, "💎"),
-    (40, "🔥"),
-    (60, "⚡️"),
-    (80, "✨"),
+    (10, "<tg-emoji emoji-id='5271554425733817398'>🔥</tg-emoji> "),
+    (25, "<tg-emoji emoji-id='5271946629262389108'>🔥</tg-emoji> "),
+    (40, "<tg-emoji emoji-id='5271919545198622974'>🔥</tg-emoji> "),
+    (60, "<tg-emoji emoji-id='5269614303106876236'>🔥</tg-emoji> "),
+    (80, "<tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> "),
 ]
 
 HERO_MASTERY_PER_PAGE = 10
