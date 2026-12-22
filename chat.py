@@ -332,16 +332,16 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
-    "<b>голосование началось</b><tg-emoji emoji-id='5282761563072146927'>🔥</tg-emoji>"
+    "<b>Голосование началось</b><tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji>"
     
 
         "<blockquote>Выберите от 1 до 3 человек в каждой номинации. "
-        "Голосовать и менять свои голоса можно до окончания голосования.</blockquote>"
-         "<b>Регистрация будет закрыта 30 декабря! Далее список участников будет сформирован!</b>"
+        "Голосовать и менять свои голоса можно до окончания регистрации</blockquote>"
+         "<b>Регистрация будет закрыта 30 декабря!</b>"
 
         "<tg-button-row>"
         '<tg-button type="callback_data" data="v_start_new" style="success">'
-        "Голосовать<tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></tg-button>"
+        "Голосовать<tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji></tg-button>"
         "</tg-button-row>")
 
     sent_ok = 0
@@ -459,7 +459,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
            "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
            "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
            "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>\n"
+           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
                 
                 "<b>Вы зарегистрировались на новогоднюю номинацию!</b>"
                 "<blockquote>"
@@ -622,9 +622,24 @@ async def _show_nomination_step(query, context, nom_id, send_new: bool = False):
         conn.close()
 
     header_html = (
-        f"<b>📍 Номинация {nom_id}/{len(POLL_NOMINATIONS)}</b>"
-        f"<blockquote><b>{nom_name}</b><br>"
-        "Выберите от 1 до 3 человек. Нажмите ещё раз, чтобы снять выбор.</blockquote>"
+           "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji></b>"
+        
+        f"<b>{nom_name} {nom_id}/{len(POLL_NOMINATIONS)}</b>"
+        f"<blockquote>Выберите от 1 до 3 человек</blockquote>"
     )
 
     btn_rows = ""
