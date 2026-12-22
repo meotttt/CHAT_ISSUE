@@ -466,11 +466,11 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
            "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
             "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-            "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
            "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>\n"
+           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
                      
-            "<b><tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji> Список участников:</b>"
+            "\n<tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji><b> Список участников:</b>"
             f"<blockquote>{'<br>'.join(lines)}</blockquote>"
             "<b>Голосование начнется 24 декабря! </b>")
 
