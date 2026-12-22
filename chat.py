@@ -655,7 +655,7 @@ async def _show_nomination_step(query, context, nom_id, send_new: bool = False):
            "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
            "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
            "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji></b>"
+           "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
         
         f"<b>{nom_name} {nom_id}/{len(POLL_NOMINATIONS)}</b>"
         f"<blockquote>Выберите от 1 до 3 человек</blockquote>"
