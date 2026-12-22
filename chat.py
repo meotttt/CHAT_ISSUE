@@ -86,34 +86,732 @@ logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 SHORT_TO_COLLECTION_MAP = {v: k for k, v in COLLECTION_SHORT_MAP.items()}
 
-HERO_MASTERY_BADGES = [
-    (10, "<tg-emoji emoji-id='5271554425733817398'>🔥</tg-emoji> "),
+HERO_MASTERY_BADGES = [ (10, "<tg-emoji emoji-id='5271554425733817398'>🔥</tg-emoji> "),
     (25, "<tg-emoji emoji-id='5271946629262389108'>🔥</tg-emoji> "),
     (40, "<tg-emoji emoji-id='5271919545198622974'>🔥</tg-emoji> "),
     (60, "<tg-emoji emoji-id='5269614303106876236'>🔥</tg-emoji> "),
-    (80, "<tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> "),
-]
+    (80, "<tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> "), ]
 
 HERO_MASTERY_PER_PAGE = 10
-
-
-
 HERO_GUESS_ROUNDS = {}
-
 HERO_GUESS_STAGE_SECONDS = 30
 HERO_GUESS_FIRST_REWARD = 450
 HERO_GUESS_SECOND_REWARD = 200
 HERO_GUESS_ALIASES = {  "angela": {"ангела"},  "karrie": {"карри", "кэрри"},}
 
-HERO_RANK_THRESHOLDS = [
-    (500, "Легенда"),
+HERO_RANK_THRESHOLDS = [(500, "Легенда"),
     (120, "Мастер"),
     (80, "Профи"),
     (70, "Отлично"),
     (45, "Класс"),
-    (20, "Круто"),
-]
+    (20, "Круто"),]
 
+BROADCAST_WIZARD_STATE: dict[int, dict] = {}
+BROADCAST_PRESET_INTERVALS = {
+    60: "раз в 1 час",
+    120: "раз в 2 часа",
+    240: "раз в 4 часа",
+    720: "раз в 12 часов",
+}
+
+
+def init_scheduled_broadcast_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS admin_scheduled_broadcasts (
+                    id SERIAL PRIMARY KEY,
+                    created_by BIGINT NOT NULL,
+                    target_chat_id TEXT NOT NULL,
+                    target_chat_title TEXT,
+                    thread_id INTEGER,
+                    html_content TEXT NOT NULL,
+                    interval_minutes INTEGER NOT NULL,
+                    max_sends INTEGER,
+                    sent_count INTEGER NOT NULL DEFAULT 0,
+                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                    next_run_at TIMESTAMPTZ NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    last_error TEXT
+                )
+                """
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _cast_broadcast_chat_id(target_chat_id: str | int) -> int | str:
+    val = str(target_chat_id).strip()
+    if re.fullmatch(r"-?\d+", val):
+        return int(val)
+    return val
+
+
+def _format_broadcast_schedule(interval_minutes: int, max_sends: int | None) -> str:
+    if max_sends is None and interval_minutes in BROADCAST_PRESET_INTERVALS:
+        return f"{BROADCAST_PRESET_INTERVALS[interval_minutes]} (до остановки)"
+    if max_sends is None:
+        return f"каждые {interval_minutes} мин (до остановки)"
+    return f"{max_sends} раз(а), интервал {interval_minutes} мин"
+
+
+def _splice_custom_emojis_utf16(raw_text: str, entities) -> str:
+    if not entities:
+        return raw_text
+    custom_entities = [
+        e for e in entities
+        if e.type == "custom_emoji" and getattr(e, "custom_emoji_id", None)
+    ]
+    if not custom_entities:
+        return raw_text
+    buf = bytearray(raw_text.encode("utf-16-le"))
+    for ent in sorted(custom_entities, key=lambda e: e.offset, reverse=True):
+        start = ent.offset * 2
+        end = (ent.offset + ent.length) * 2
+        alt = buf[start:end].decode("utf-16-le")
+        safe_id = html.escape(str(ent.custom_emoji_id), quote=True)
+        safe_alt = html.escape(alt)
+        tag = f'<tg-emoji emoji-id="{safe_id}">{safe_alt}</tg-emoji>'
+        buf[start:end] = tag.encode("utf-16-le")
+    return buf.decode("utf-16-le")
+
+
+def _extract_broadcast_rich_html(message) -> str:
+    raw_text = message.text or ""
+    # Если админ вставил сырую Rich-разметку с кнопками — не экранируем её,
+    # только аккуратно подставляем выбранные из пикера премиум-эмодзи.
+    if re.search(r"<tg-button(?:-row)?\b", raw_text, re.IGNORECASE):
+        return _splice_custom_emojis_utf16(raw_text, message.entities)
+    # Иначе берём штатный HTML из Telegram (сохраняет жирный, цитаты, премиум-эмодзи)
+    # и заменяем переводы строк на <br>, чтобы Rich HTML не склеил строки.
+    html_text = message.text_html or html.escape(raw_text)
+    return html_text.replace("\n", "<br>")
+
+
+def _parse_target_chat_link(text: str) -> tuple[int | str | None, int | None, str | None]:
+    raw = text.strip().split()[0]
+    raw = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+
+    if re.search(r"(?:^|/)joinchat/|t\.me/\+", raw, re.IGNORECASE):
+        return (
+            None,
+            None,
+            "Инвайт-ссылка (<code>t.me/+...</code>) не подходит для Bot API. "
+            "Пришли <code>@username</code>, ссылку <code>https://t.me/username</code>, "
+            "ссылку на тему <code>https://t.me/c/.../...</code> или числовой ID чата (<code>-100...</code>).",
+        )
+
+    m_private_topic = re.match(r"^(?:https?://)?t\.me/c/(\d+)/(\d+)$", raw, re.IGNORECASE)
+    if m_private_topic:
+        return int(f"-100{m_private_topic.group(1)}"), int(m_private_topic.group(2)), None
+
+    m_private = re.match(r"^(?:https?://)?t\.me/c/(\d+)$", raw, re.IGNORECASE)
+    if m_private:
+        return int(f"-100{m_private.group(1)}"), None, None
+
+    m_public_topic = re.match(r"^(?:https?://)?t\.me/([A-Za-z0-9_]{4,})/(\d+)$", raw, re.IGNORECASE)
+    if m_public_topic:
+        return f"@{m_public_topic.group(1)}", int(m_public_topic.group(2)), None
+
+    m_public = re.match(r"^(?:https?://)?t\.me/([A-Za-z0-9_]{4,})$", raw, re.IGNORECASE)
+    if m_public:
+        return f"@{m_public.group(1)}", None, None
+
+    m_username = re.match(r"^@([A-Za-z0-9_]{4,})$", raw)
+    if m_username:
+        return f"@{m_username.group(1)}", None, None
+
+    m_id = re.match(r"^(-?\d+)(?:/(\d+))?$", raw)
+    if m_id:
+        thread_id = int(m_id.group(2)) if m_id.group(2) else None
+        return int(m_id.group(1)), thread_id, None
+
+    return (
+        None,
+        None,
+        "Не смог распознать ссылку. Пришли <code>@username</code>, "
+        "<code>https://t.me/username</code>, <code>https://t.me/c/ID/тема</code> "
+        "или числовой ID чата (<code>-100...</code>).",
+    )
+
+
+def _create_scheduled_broadcast_db(
+    created_by: int,
+    target_chat_id: int | str,
+    target_chat_title: str,
+    thread_id: int | None,
+    html_content: str,
+    interval_minutes: int,
+    max_sends: int | None,
+) -> int:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            # Сразу ставим next_run_at на следующий интервал, потому что
+            # первое сообщение отправим немедленно при запуске (без двойной отправки).
+            cur.execute(
+                """
+                INSERT INTO admin_scheduled_broadcasts (
+                    created_by, target_chat_id, target_chat_title, thread_id,
+                    html_content, interval_minutes, max_sends, next_run_at
+                )
+                VALUES (
+                    %s, %s, %s, %s,
+                    %s, %s, %s, NOW() + make_interval(mins => %s)
+                )
+                RETURNING id
+                """,
+                (
+                    created_by,
+                    str(target_chat_id),
+                    target_chat_title,
+                    thread_id,
+                    html_content,
+                    interval_minutes,
+                    max_sends,
+                    interval_minutes,
+                ),
+            )
+            bid = int(cur.fetchone()[0])
+        conn.commit()
+        return bid
+    finally:
+        conn.close()
+
+
+def _finish_broadcast_send_db(bid: int, ok: bool, error_text: str | None = None) -> tuple[int, int | None, bool]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            if ok:
+                cur.execute(
+                    """
+                    UPDATE admin_scheduled_broadcasts
+                    SET
+                        sent_count = sent_count + 1,
+                        last_error = NULL,
+                        is_active = CASE
+                            WHEN max_sends IS NOT NULL AND sent_count + 1 >= max_sends THEN FALSE
+                            ELSE is_active
+                        END
+                    WHERE id = %s
+                    RETURNING sent_count, max_sends, is_active
+                    """,
+                    (bid,),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE admin_scheduled_broadcasts
+                    SET last_error = %s
+                    WHERE id = %s
+                    RETURNING sent_count, max_sends, is_active
+                    """,
+                    (error_text, bid),
+                )
+            row = cur.fetchone()
+        conn.commit()
+        if not row:
+            return 0, None, False
+        return int(row[0]), (int(row[1]) if row[1] is not None else None), bool(row[2])
+    finally:
+        conn.close()
+
+
+def _claim_due_broadcasts_db() -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH due AS (
+                    SELECT id
+                    FROM admin_scheduled_broadcasts
+                    WHERE is_active = TRUE AND next_run_at <= NOW()
+                    ORDER BY id ASC
+                    LIMIT 10
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE admin_scheduled_broadcasts AS b
+                SET next_run_at = NOW() + make_interval(mins => b.interval_minutes)
+                FROM due
+                WHERE b.id = due.id
+                RETURNING b.id, b.target_chat_id, b.thread_id, b.html_content
+                """
+            )
+            rows = cur.fetchall()
+        conn.commit()
+    finally:
+        conn.close()
+
+    return [
+        {
+            "id": int(r[0]),
+            "target_chat_id": r[1],
+            "thread_id": r[2],
+            "html_content": r[3],
+        }
+        for r in rows
+    ]
+
+
+def _stop_scheduled_broadcast_db(bid: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE admin_scheduled_broadcasts
+                SET is_active = FALSE
+                WHERE id = %s AND is_active = TRUE
+                RETURNING id, target_chat_title, sent_count
+                """,
+                (bid,),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {"id": int(row[0]), "title": row[1] or "", "sent_count": int(row[2])}
+
+
+def _list_active_broadcasts_db() -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, target_chat_title, target_chat_id, thread_id,
+                       interval_minutes, max_sends, sent_count, next_run_at, last_error
+                FROM admin_scheduled_broadcasts
+                WHERE is_active = TRUE
+                ORDER BY id ASC
+                """
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    return [
+        {
+            "id": int(r[0]),
+            "title": r[1] or str(r[2]),
+            "chat_id": r[2],
+            "thread_id": r[3],
+            "interval_minutes": int(r[4]),
+            "max_sends": (int(r[5]) if r[5] is not None else None),
+            "sent_count": int(r[6]),
+            "next_run_at": r[7],
+            "last_error": r[8],
+        }
+        for r in rows
+    ]
+
+
+async def scheduled_broadcast_tick(context: ContextTypes.DEFAULT_TYPE):
+    due_rows = await asyncio.to_thread(_claim_due_broadcasts_db)
+    for row in due_rows:
+        chat_id = _cast_broadcast_chat_id(row["target_chat_id"])
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat_id,
+            html_content=row["html_content"],
+            message_thread_id=row["thread_id"],
+        )
+        if sent:
+            await asyncio.to_thread(_finish_broadcast_send_db, row["id"], True, None)
+        else:
+            logger.warning("Рассылка #%s: ошибка отправки в чат %s", row["id"], chat_id)
+            await asyncio.to_thread(
+                _finish_broadcast_send_db,
+                row["id"],
+                False,
+                "sendRichMessage вернул None (проверь логи)",
+            )
+
+
+def _interval_menu_rich_html() -> str:
+    return (
+        "<b>⏱ Как часто рассылать сообщение?</b>"
+        "<blockquote>Выбери готовый интервал или нажми <b>Свой интервал</b> "
+        "(формат <code>количество/минуты</code>, например <code>1/15</code>).</blockquote>"
+        "<tg-button-row>"
+        '<tg-button type="callback_data" data="ebc:iv:60">Раз в 1 час</tg-button>'
+        '<tg-button type="callback_data" data="ebc:iv:120">Раз в 2 часа</tg-button>'
+        "</tg-button-row>"
+        "<tg-button-row>"
+        '<tg-button type="callback_data" data="ebc:iv:240">Раз в 4 часа</tg-button>'
+        '<tg-button type="callback_data" data="ebc:iv:720">Раз в 12 часов</tg-button>'
+        "</tg-button-row>"
+        "<tg-button-row>"
+        '<tg-button type="callback_data" data="ebc:iv:custom" style="primary">✍️ Свой интервал</tg-button>'
+        '<tg-button type="callback_data" data="ebc:cancel" style="danger">❌ Отмена</tg-button>'
+        "</tg-button-row>"
+    )
+
+
+async def handle_admin_broadcast_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    user = update.effective_user
+    chat = update.effective_chat
+    if not message or not message.text or not user or not chat:
+        return False
+    if user.id != ADMIN_ID:
+        return False
+
+    text = message.text.strip()
+    text_lower = text.lower()
+    thread_id = getattr(message, "message_thread_id", None)
+
+    # Остановка конкретной рассылки: "е.стопрассылка 5"
+    stop_match = re.match(r"^е\.стопрассылка(?:\s+#?(\d+))?$", text_lower)
+    if stop_match:
+        bid_str = stop_match.group(1)
+        if not bid_str:
+            await message.reply_text(
+                "Укажи ID рассылки: <code>е.стопрассылка 1</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        stopped = await asyncio.to_thread(_stop_scheduled_broadcast_db, int(bid_str))
+        if stopped:
+            await message.reply_text(
+                f"🛑 Рассылка <b>#{stopped['id']}</b> ({html.escape(stopped['title'])}) остановлена.\n"
+                f"Всего отправлено: <b>{stopped['sent_count']}</b>",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await message.reply_text(
+                f"Активная рассылка <b>#{bid_str}</b> не найдена.",
+                parse_mode=ParseMode.HTML,
+            )
+        return True
+
+    # Список активных рассылок: "е.рассылки"
+    if text_lower == "е.рассылки":
+        rows = await asyncio.to_thread(_list_active_broadcasts_db)
+        if not rows:
+            await message.reply_text("Активных рассылок сейчас нет.")
+            return True
+        lines = []
+        for r in rows:
+            sched = _format_broadcast_schedule(r["interval_minutes"], r["max_sends"])
+            topic_part = f", тема {r['thread_id']}" if r["thread_id"] else ""
+            err_part = f" | ⚠️ есть ошибка" if r["last_error"] else ""
+            lines.append(
+                f"• <b>#{r['id']}</b> — {html.escape(r['title'])}{topic_part} | "
+                f"{sched} | отпр.: {r['sent_count']}{err_part}"
+            )
+        lines.append("\nОстановить: <code>е.стопрассылка ID</code>")
+        await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+        return True
+
+    # Отмена мастера: "е.отмена"
+    if text_lower == "е.отмена" and user.id in BROADCAST_WIZARD_STATE:
+        BROADCAST_WIZARD_STATE.pop(user.id, None)
+        await message.reply_text("Создание рассылки отменено.")
+        return True
+
+    # Шаг 1: запуск мастера "е.рассылка"
+    if text_lower == "е.рассылка":
+        BROADCAST_WIZARD_STATE[user.id] = {
+            "step": "await_text",
+            "wizard_chat_id": chat.id,
+            "wizard_thread_id": thread_id,
+        }
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat.id,
+            message_thread_id=thread_id,
+            reply_to_message_id=message.message_id,
+            html_content=(
+                "<b>📣 Новая рассылка</b>"
+                "<blockquote>Отправь текст сообщения следующим сообщением.<br>"
+                "Можно использовать премиум-эмодзи и цитаты Telegram, а также "
+                "сырую Rich-разметку с кнопками <code>&lt;tg-button-row&gt;...&lt;/tg-button-row&gt;</code>.<br>"
+                "Чтобы прервать — напиши <code>е.отмена</code>.</blockquote>"
+            ),
+        )
+        return True
+
+    state = BROADCAST_WIZARD_STATE.get(user.id)
+    if not state:
+        return False
+    # Перехватываем сообщения только из того же чата/темы, где запущен мастер.
+    if state.get("wizard_chat_id") != chat.id or state.get("wizard_thread_id") != thread_id:
+        return False
+
+    step = state.get("step")
+
+    # Шаг 2: получение текста и отправка превью + Шаг 3: вопрос "Всё ли это?"
+    if step == "await_text":
+        rich_html = _extract_broadcast_rich_html(message)
+        preview = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat.id,
+            message_thread_id=thread_id,
+            html_content=rich_html,
+        )
+        if not preview:
+            await message.reply_text(
+                "⚠️ Telegram не принял разметку сообщения (проверь логи <code>sendRichMessage</code>). "
+                "Исправь текст и отправь его снова, либо напиши <code>е.отмена</code>.",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+
+        state["html_content"] = rich_html
+        state["step"] = "await_confirm_text"
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat.id,
+            message_thread_id=thread_id,
+            html_content=(
+                "<b>📣 Предпросмотр выше — всё ли это?</b>"
+                "<tg-button-row>"
+                '<tg-button type="callback_data" data="ebc:confirm_yes" style="success">✅ Да</tg-button>'
+                '<tg-button type="callback_data" data="ebc:confirm_no" style="danger">❌ Нет</tg-button>'
+                "</tg-button-row>"
+            ),
+        )
+        return True
+
+    # Шаг 4 (ручной ввод): "1/15" — количество/интервал в минутах
+    if step == "await_custom_interval":
+        m = re.match(r"^(\d+)\s*/\s*(\d+)$", text)
+        if not m:
+            await message.reply_text(
+                "Неверный формат. Напиши в виде <code>количество/минуты</code>, "
+                "например <code>1/15</code> или <code>0/30</code> (0 = бесконечно).",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        count = int(m.group(1))
+        interval_min = int(m.group(2))
+        if interval_min < 1 or interval_min > 10080:
+            await message.reply_text("Интервал должен быть от 1 до 10080 минут (7 дней).")
+            return True
+        if count < 0 or count > 1000:
+            await message.reply_text("Количество должно быть от 0 (бесконечно) до 1000.")
+            return True
+
+        state["interval_minutes"] = interval_min
+        state["max_sends"] = None if count == 0 else count
+        state["step"] = "await_chat"
+        sched = _format_broadcast_schedule(state["interval_minutes"], state["max_sends"])
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat.id,
+            message_thread_id=thread_id,
+            html_content=(
+                "<b>📍 Где рассылать?</b>"
+                f"<blockquote>Расписание: <b>{html.escape(sched)}</b><br>"
+                "Пришли ссылку на чат (<code>https://t.me/username</code>, <code>@username</code>, "
+                "ссылку на тему <code>https://t.me/c/ID/тема</code>) или числовой ID чата (<code>-100...</code>).</blockquote>"
+                "<tg-button-row>"
+                '<tg-button type="callback_data" data="ebc:cancel" style="danger">❌ Отмена</tg-button>'
+                "</tg-button-row>"
+            ),
+        )
+        return True
+
+    # Шаг 5: получение ссылки на чат и переход к Шагу 6 (итоговое подтверждение)
+    if step == "await_chat":
+        parsed_chat, parsed_thread, err = _parse_target_chat_link(text)
+        if err:
+            await message.reply_text(err, parse_mode=ParseMode.HTML)
+            return True
+
+        try:
+            chat_obj = await context.bot.get_chat(parsed_chat)
+            target_id = chat_obj.id
+            target_title = chat_obj.title or chat_obj.username or str(chat_obj.id)
+        except TelegramError as exc:
+            await message.reply_text(
+                f"⚠️ Не удалось получить доступ к чату: <code>{html.escape(str(exc))}</code>\n"
+                "Убедись, что бот добавлен в этот чат, и пришли ссылку снова.",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+
+        state["target_chat_id"] = target_id
+        state["target_chat_title"] = target_title
+        state["target_thread_id"] = parsed_thread
+        state["step"] = "await_launch"
+
+        sched = _format_broadcast_schedule(state["interval_minutes"], state["max_sends"])
+        topic_line = f"<br>Тема (thread_id): <b>{parsed_thread}</b>" if parsed_thread else ""
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=chat.id,
+            message_thread_id=thread_id,
+            html_content=(
+                "<b>🚀 Проверь данные рассылки</b>"
+                f"<blockquote>Чат: <b>{html.escape(target_title)}</b> (<code>{target_id}</code>)"
+                f"{topic_line}<br>"
+                f"Расписание: <b>{html.escape(sched)}</b><br>"
+                "Первое сообщение отправится сразу после нажатия <b>Запустить</b>.</blockquote>"
+                "<tg-button-row>"
+                '<tg-button type="callback_data" data="ebc:launch" style="success">🚀 Запустить</tg-button>'
+                '<tg-button type="callback_data" data="ebc:cancel" style="danger">❌ Отмена</tg-button>'
+                "</tg-button-row>"
+            ),
+        )
+        return True
+
+    return False
+
+
+async def admin_broadcast_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.message or not query.data:
+        return
+    if query.from_user.id != ADMIN_ID:
+        await query.answer()
+        return
+
+    state = BROADCAST_WIZARD_STATE.get(query.from_user.id)
+    action = query.data
+    bot_token = context.bot.token
+    chat_id = query.message.chat_id
+    msg_id = query.message.message_id
+
+    if action == "ebc:cancel":
+        BROADCAST_WIZARD_STATE.pop(query.from_user.id, None)
+        await query.answer("Отменено")
+        await edit_rich_message(
+            bot_token,
+            chat_id,
+            msg_id,
+            "<b>📣 Рассылка отменена.</b>",
+        )
+        return
+
+    if not state:
+        await query.answer("Сессия создания рассылки устарела. Напиши е.рассылка.", show_alert=True)
+        return
+
+    if action == "ebc:confirm_no" and state.get("step") == "await_confirm_text":
+        state["step"] = "await_text"
+        state.pop("html_content", None)
+        await query.answer("Ок, отправь заново")
+        await edit_rich_message(
+            bot_token,
+            chat_id,
+            msg_id,
+            "<b>📣 Хорошо, отправь новый текст сообщения.</b>"
+            "<blockquote>Чтобы прервать — напиши <code>е.отмена</code>.</blockquote>",
+        )
+        return
+
+    if action == "ebc:confirm_yes" and state.get("step") == "await_confirm_text":
+        state["step"] = "await_interval"
+        await query.answer()
+        await edit_rich_message(bot_token, chat_id, msg_id, _interval_menu_rich_html())
+        return
+
+    if action.startswith("ebc:iv:") and state.get("step") == "await_interval":
+        val = action.split(":", 2)[2]
+        if val == "custom":
+            state["step"] = "await_custom_interval"
+            await query.answer()
+            await edit_rich_message(
+                bot_token,
+                chat_id,
+                msg_id,
+                "<b>✍️ Свой интервал</b>"
+                "<blockquote>Напиши в формате <code>количество/интервал_в_минутах</code>.<br>"
+                "Например: <code>1/15</code> — 1 раз с интервалом 15 минут; "
+                "<code>5/60</code> — 5 раз по разу в час; "
+                "<code>0/15</code> — каждые 15 минут до остановки.</blockquote>"
+                "<tg-button-row>"
+                '<tg-button type="callback_data" data="ebc:cancel" style="danger">❌ Отмена</tg-button>'
+                "</tg-button-row>",
+            )
+            return
+
+        interval_min = int(val)
+        state["interval_minutes"] = interval_min
+        state["max_sends"] = None
+        state["step"] = "await_chat"
+        sched = _format_broadcast_schedule(interval_min, None)
+        await query.answer()
+        await edit_rich_message(
+            bot_token,
+            chat_id,
+            msg_id,
+            "<b>📍 Где рассылать?</b>"
+            f"<blockquote>Расписание: <b>{html.escape(sched)}</b><br>"
+            "Пришли ссылку на чат (<code>https://t.me/username</code>, <code>@username</code>, "
+            "ссылку на тему <code>https://t.me/c/ID/тема</code>) или числовой ID чата (<code>-100...</code>).</blockquote>"
+            "<tg-button-row>"
+            '<tg-button type="callback_data" data="ebc:cancel" style="danger">❌ Отмена</tg-button>'
+            "</tg-button-row>",
+        )
+        return
+
+    if action == "ebc:launch" and state.get("step") == "await_launch":
+        BROADCAST_WIZARD_STATE.pop(query.from_user.id, None)
+        bid = await asyncio.to_thread(
+            _create_scheduled_broadcast_db,
+            query.from_user.id,
+            state["target_chat_id"],
+            state["target_chat_title"],
+            state.get("target_thread_id"),
+            state["html_content"],
+            state["interval_minutes"],
+            state.get("max_sends"),
+        )
+        await query.answer(f"Рассылка #{bid} запущена!")
+
+        first_sent = await send_rich_message(
+            bot_token=bot_token,
+            chat_id=state["target_chat_id"],
+            html_content=state["html_content"],
+            message_thread_id=state.get("target_thread_id"),
+        )
+        if first_sent:
+            sent_count, max_sends, is_active = await asyncio.to_thread(
+                _finish_broadcast_send_db, bid, True, None
+            )
+            status_line = (
+                f"Первое сообщение отправлено ({sent_count}/{max_sends})."
+                if max_sends is not None
+                else f"Первое сообщение отправлено (всего: {sent_count})."
+            )
+            if not is_active:
+                status_line += " Рассылка завершена."
+        else:
+            await asyncio.to_thread(
+                _finish_broadcast_send_db,
+                bid,
+                False,
+                "sendRichMessage вернул None при первом запуске",
+            )
+            status_line = (
+                "⚠️ Первое сообщение не удалось отправить (проверь права бота в чате и логи). "
+                "Задача остаётся активной до остановки."
+            )
+
+        sched = _format_broadcast_schedule(state["interval_minutes"], state.get("max_sends"))
+        await edit_rich_message(
+            bot_token,
+            chat_id,
+            msg_id,
+            f"<b>✅ Рассылка #{bid} запущена!</b>"
+            f"<blockquote>Чат: <b>{html.escape(state['target_chat_title'])}</b><br>"
+            f"Расписание: <b>{html.escape(sched)}</b><br>"
+            f"{html.escape(status_line)}<br>"
+            f"Остановить: <code>е.стопрассылка {bid}</code></blockquote>",
+        )
+        return
+
+    await query.answer("Эта кнопка уже неактуальна.", show_alert=True)
 
 def _normalize_hero_query(value: str) -> str:
     cleaned = str(value).strip().lower().replace("ё", "е")
@@ -148,26 +846,18 @@ def init_hero_rating_tables():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
+            cur.execute( """
                 CREATE TABLE IF NOT EXISTS moba_user_active_hero (
                     user_id BIGINT PRIMARY KEY,
                     hero_key TEXT NOT NULL,
                     hero_name TEXT NOT NULL,
-                    hero_prep TEXT NOT NULL
-                )
-                """
-            )
-            cur.execute(
-                """
+                    hero_prep TEXT NOT NULL   ) """  )
+            cur.execute( """
                 CREATE TABLE IF NOT EXISTS moba_user_hero_games (
                     user_id BIGINT NOT NULL,
                     hero_key TEXT NOT NULL,
                     games INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (user_id, hero_key)
-                )
-                """
-            )
+                    PRIMARY KEY (user_id, hero_key) ) """)
         conn.commit()
     finally:
         conn.close()
@@ -188,15 +878,13 @@ def set_active_moba_hero(user_id: int, hero_key: str) -> dict:
                     hero_name = EXCLUDED.hero_name,
                     hero_prep = EXCLUDED.hero_prep
                 """,
-                (user_id, hero_key, info["name"], info["prep"]),
-            )
+                (user_id, hero_key, info["name"], info["prep"]), )
             cur.execute(
                 """
                 SELECT games FROM moba_user_hero_games
                 WHERE user_id = %s AND hero_key = %s
                 """,
-                (user_id, hero_key),
-            )
+                (user_id, hero_key), )
             row = cur.fetchone()
             games = int(row[0]) if row else 0
         conn.commit()
@@ -206,66 +894,52 @@ def set_active_moba_hero(user_id: int, hero_key: str) -> dict:
         "hero_key": hero_key,
         "hero_name": info["name"],
         "hero_prep": info["prep"],
-        "games": games,
-    }
-
+        "games": games, }
 
 
 def record_active_hero_game(user_id: int) -> dict | None:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
+            cur.execute(  """
                 SELECT hero_key, hero_name, hero_prep
                 FROM moba_user_active_hero
                 WHERE user_id = %s
-                """,
-                (user_id,),
-            )
+                """, (user_id,),)
             row = cur.fetchone()
             if not row:
                 return None
             hero_key, hero_name, hero_prep = row
-            cur.execute(
-                """
+            cur.execute( """
                 INSERT INTO moba_user_hero_games (user_id, hero_key, games)
                 VALUES (%s, %s, 1)
                 ON CONFLICT (user_id, hero_key)
                 DO UPDATE SET games = moba_user_hero_games.games + 1
                 RETURNING games
-                """,
-                (user_id, hero_key),
-            )
+                """, (user_id, hero_key),)
             games = int(cur.fetchone()[0])
-            cur.execute(
-                """
+            cur.execute( """
                 WITH ranked AS (
                     SELECT
                         user_id,
                         RANK() OVER (ORDER BY games DESC) AS rnk,
                         COUNT(*) OVER () AS total_players
                     FROM moba_user_hero_games
-                    WHERE hero_key = %s AND games > 0
-                )
+                    WHERE hero_key = %s AND games > 0)
                 SELECT rnk, total_players
                 FROM ranked
                 WHERE user_id = %s
                 """,
-                (hero_key, user_id),
-            )
+                (hero_key, user_id), )
             rank_row = cur.fetchone()
         conn.commit()
     finally:
         conn.close()
-
     rank = int(rank_row[0]) if rank_row else None
     total_players = int(rank_row[1]) if rank_row else 0
     old_status = get_hero_status(games - 1)
     new_status = get_hero_status(games)
-
-    return {
-        "hero_key": hero_key,
+    return {"hero_key": hero_key,
         "hero_name": hero_name,
         "hero_prep": hero_prep,
         "games": games,
@@ -273,10 +947,7 @@ def record_active_hero_game(user_id: int) -> dict | None:
         "total_players": total_players,
         "badge": get_hero_mastery_badge(rank, total_players),
         "status": new_status,
-        "status_upgraded": new_status is not None and new_status != old_status,
-    }
-
-
+        "status_upgraded": new_status is not None and new_status != old_status,}
 
 
 def build_masterstvo_rich_html(  user_id: int,  display_name: str,  active_info: dict | None, items: list[dict],   page: int = 0, ) -> str:
@@ -6536,6 +7207,7 @@ def init_db():
 
         conn.commit()
         init_hero_rating_tables()
+        init_scheduled_broadcast_tables()
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
         logger.error(f"Ошибка при инициализации базы данных: {e}")
@@ -7456,14 +8128,13 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     message = update.effective_message
     if not message or not message.text:
         return
+    if await handle_admin_broadcast_text(update, context):
+        return
     if await handle_hero_up_request(update, context):
         return
-
     if message.text.strip().lower() == "мастерство":
         await masterstvo_command(update, context)
         return
-
-
     if await check_hero_guess_answer(update, context):
         return
     user = update.effective_user
@@ -7480,8 +8151,6 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     chat_id = message.chat_id
     full_message_text = message.text
     message_text_lower = full_message_text.lower().strip()
-
-    # === ПРОВЕРКА ОТВЕТА В GAMEWORLD ===
     session_key = (chat_id, getattr(message, "message_thread_id", None))
     if session_key in ACTIVE_GAMEWORLD_ROUNDS:
         session = ACTIVE_GAMEWORLD_ROUNDS[session_key]
@@ -7499,8 +8168,6 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
             session["scores"][user.id]["points"] += reward
             await message.reply_text( f"+{reward} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО! <b>{html.escape(user_display)}</b> быстрее всех на свете!", parse_mode=ParseMode.HTML,  )
             return
-
-
     if user and not user.is_bot:
         from_group = (chat_id == GROUP_CHAT_ID or (AQUATORIA_CHAT_ID and chat_id == AQUATORIA_CHAT_ID))
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
@@ -7523,9 +8190,7 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         elif message_text_lower == 'моя инфа':
             await update.message.reply_text(f'Ваш ID: {user.id}', parse_mode=ParseMode.HTML)
             return
-
 COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
-
 <b>👾 MOBA</b>
 /account — профиль, карты и сумка
 /shop — магазин предметов и наборов
@@ -7547,7 +8212,6 @@ COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
 
 async def send_command_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-
     if query is None:
         if update.effective_message:
             await update.effective_message.reply_text(  COMMAND_LIST_TEXT,  parse_mode=ParseMode.HTML, )
@@ -8135,7 +8799,10 @@ def main():
     application.add_handler(CallbackQueryHandler(set_server_confirm_callback, pattern=r"^server_confirm_(yes|no):\d+$"))
     application.add_handler(CallbackQueryHandler(confirm_id_callback, pattern=r"^confirm_add_id(?::\d+)?$"))
     application.add_handler(CallbackQueryHandler(cancel_id_callback, pattern=r"^cancel_add_id(?::\d+)?$"))
-    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern=r"^(nav_card_|show_achievements|buy_spins|exchange_crystals_for_|send_papa|gospel_top_|ignore_page_num)"))
+    application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern=r"^(nav_card_|show_achievements|buy_spins|exchange_crystals_for_|send_papa|gospel_top_|ignore_page_num)")) 
+    application.add_handler(CallbackQueryHandler(admin_broadcast_callback, pattern=r"^ebc:"))
+    if application.job_queue:  application.job_queue.run_repeating(   scheduled_broadcast_tick,  interval=30,  first=15, name="admin_scheduled_broadcasts",  )
+
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+(.+))?$"), ask_set_server_confirm))
     application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2)
