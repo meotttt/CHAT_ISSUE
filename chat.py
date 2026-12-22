@@ -251,7 +251,7 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
-   f"\n<b>Новогоднее голосование! <tg-emoji emoji-id='5282946293910515187'>🔥</tg-emoji></b>"
+   f"\n<b>Новогоднее голосование! <tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji></b>"
         "<blockquote>Чтобы участвовать в голосовании регистрируйся по кнопке ниже <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></blockquote>"
         "<b>Голосование начнется 24 декабря! </b>"
         "<tg-button-row>"
@@ -463,7 +463,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 
                 
                 "Вы зарегистрировались на новогоднюю номинацию!</b>"
-                "<blockquote>24 декабря • начало голосования!\n30 декабря • конец регистрации! Закрепление голосов\n31 декабря • конец и результаты голосования!</blockquote>"
+                f"<blockquote>24 декабря • начало голосования!\n30 декабря • конец регистрации! Закрепление голосов\n31 декабря • конец и результаты голосования!</blockquote>"
             )
             sent_dm = await send_rich_message(
                 bot_token=context.bot.token,
