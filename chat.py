@@ -127,50 +127,39 @@ def init_poll_tables():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS poll_participants (
+            cur.execute("""CREATE TABLE IF NOT EXISTS poll_participants (
                     user_id BIGINT PRIMARY KEY,
                     full_name TEXT NOT NULL,
-                    username TEXT
-                )
-            """)
+                    username TEXT ) """)
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS poll_votes (
                     voter_id BIGINT NOT NULL,
                     nomination_id INTEGER NOT NULL,
                     candidate_id BIGINT NOT NULL,
-                    PRIMARY KEY (voter_id, nomination_id, candidate_id)
-                )
-            """)
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS poll_status (
+                    PRIMARY KEY (voter_id, nomination_id, candidate_id)  )  """)
+            cur.execute(""" CREATE TABLE IF NOT EXISTS poll_status (
                     id SERIAL PRIMARY KEY,
                     is_registration_open BOOLEAN DEFAULT FALSE,
                     is_voting_open BOOLEAN DEFAULT FALSE,
-                    poll_number INTEGER NOT NULL DEFAULT 0
-                )
-            """)
-            # Безопасно добавляем колонку, если таблица уже была создана раньше
-            cur.execute("""
-                ALTER TABLE poll_status
-                ADD COLUMN IF NOT EXISTS poll_number INTEGER NOT NULL DEFAULT 0
-            """)
+                    poll_number INTEGER NOT NULL DEFAULT 0 )  """)
+            cur.execute(""" ALTER TABLE poll_status
+                ADD COLUMN IF NOT EXISTS poll_number INTEGER NOT NULL DEFAULT 0 """)
             cur.execute("INSERT INTO poll_status (id) VALUES (1) ON CONFLICT DO NOTHING")
         conn.commit()
     finally:
         conn.close()
 
+
 def _get_poll_config():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT is_registration_open, is_voting_open, poll_number "
-                "FROM poll_status WHERE id = 1"
-            )
+            cur.execute( "SELECT is_registration_open, is_voting_open, poll_number "
+                "FROM poll_status WHERE id = 1")
             return cur.fetchone()
     finally:
         conn.close()
+
 
 def _update_poll_config(reg=None, vote=None):
     conn = get_db_connection()
@@ -183,6 +172,7 @@ def _update_poll_config(reg=None, vote=None):
         conn.commit()
     finally:
         conn.close()
+
 
 def _start_new_poll_db() -> int:
     conn = get_db_connection()
@@ -209,25 +199,14 @@ def _toggle_participant(user_id, name, username):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT 1 FROM poll_participants WHERE user_id = %s",
-                (user_id,),
-            )
+            cur.execute( "SELECT 1 FROM poll_participants WHERE user_id = %s", (user_id,), )
             if cur.fetchone():
-                cur.execute(
-                    "DELETE FROM poll_participants WHERE user_id = %s",
-                    (user_id,),
-                )
-                added = False  # Удалён
+                cur.execute("DELETE FROM poll_participants WHERE user_id = %s",(user_id,),  )
+                added = False  
             else:
-                cur.execute(
-                    """
-                    INSERT INTO poll_participants (user_id, full_name, username)
-                    VALUES (%s, %s, %s)
-                    """,
-                    (user_id, name, username),
-                )
-                added = True  # Добавлен
+                cur.execute("""INSERT INTO poll_participants (user_id, full_name, username)
+                    VALUES (%s, %s, %s)""",(user_id, name, username), )
+                added = True  
         conn.commit()
         return added
     finally:
@@ -274,14 +253,11 @@ async def poll_close_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not cfg or (not cfg[0] and not cfg[1]):
         await update.effective_message.reply_text("Сейчас нет активного голосования.")
         return
-
     poll_num = cfg[2]
     await asyncio.to_thread(_update_poll_config, False, False)
-    await update.effective_message.reply_text(
-        f"🏁 Голосование <b>#{poll_num}</b> завершено!\n"
+    await update.effective_message.reply_text(f"🏁 Голосование <b>#{poll_num}</b> завершено!\n"
         f"Теперь можно посмотреть итоги (/poll_results) или начать новое (/poll_setup).",
-        parse_mode=ParseMode.HTML,
-    )
+        parse_mode=ParseMode.HTML)
 
 
 async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -345,7 +321,6 @@ def _get_user_votes_by_nomination(user_id: int) -> dict[int, list[str]]:
     return grouped
 
 
-
 async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query or not query.data:
@@ -381,7 +356,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     if data == "poll_list":
         pts = await asyncio.to_thread(_get_participants)
         if not pts:
-            await query.answer("Список участников пока пуст.", show_alert=True)
+            await query.answer("Список участников пока пуст", show_alert=True)
             return
         lines = []
         for _, full_name, username in pts:
@@ -390,14 +365,13 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 lines.append(f"• {safe_name} (@{html.escape(str(username))})")
             else:
                 lines.append(f"• {safe_name}")
-        rich_text = (f"<b>👥 Список участников ({len(pts)}):</b>"
+        rich_text = (f"<b><tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> Список участников:</b>"
             f"<blockquote>{'<br>'.join(lines)}</blockquote>")
         sent = await send_rich_message(  bot_token=context.bot.token,  chat_id=user_id, html_content=rich_text, )
         if sent:
             await query.answer("Список участников отправлен вам в ЛС!", show_alert=True)
         else:
-            await query.answer("Не могу отправить список в ЛС. Откройте бота и нажмите /start.",
-                show_alert=True )
+            await query.answer("Не могу отправить список в ЛС. Откройте бота и нажмите /start.", show_alert=True )
         return
     if data.startswith("v_sel:"):
         _, nom_id_str, cand_id_str = data.split(":")
@@ -408,37 +382,25 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 cur.execute("SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s", (user_id, nom_id) )
                 selected = [r[0] for r in cur.fetchall()]
                 if cand_id in selected:
-                    cur.execute(
-                        "DELETE FROM poll_votes WHERE voter_id = %s AND nomination_id = %s AND candidate_id = %s",
-                        (user_id, nom_id, cand_id),
-                    )
+                    cur.execute("DELETE FROM poll_votes WHERE voter_id = %s AND nomination_id = %s AND candidate_id = %s",(user_id, nom_id, cand_id))
                     answer_text = "Голос убран"
                 else:
                     if len(selected) >= 3:
-                        await query.answer(
-                            "Максимум 3 человека в одной номинации!",
-                            show_alert=True,
-                        )
+                        await query.answer( "Максимум 3 человека в одной номинации!",show_alert=True )
                         return
-                    cur.execute(
-                        "INSERT INTO poll_votes (voter_id, nomination_id, candidate_id) VALUES (%s, %s, %s)",
-                        (user_id, nom_id, cand_id),
-                    )
+                    cur.execute("INSERT INTO poll_votes (voter_id, nomination_id, candidate_id) VALUES (%s, %s, %s)",  (user_id, nom_id, cand_id) )
                     answer_text = "Выбрано!"
             conn.commit()
         finally:
             conn.close()
-
         await query.answer(answer_text)
         await _show_nomination_step(query, context, nom_id)
         return
-
     if data.startswith("v_step:"):
         nom_id = int(data.split(":")[1])
         await query.answer()
         await _show_nomination_step(query, context, nom_id)
         return
-
     if data == "v_finish":
         votes_by_nom = await asyncio.to_thread(_get_user_votes_by_nomination, user_id)
         summary_lines = []
@@ -448,116 +410,77 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 chosen_text = ", ".join(html.escape(name) for name in chosen)
             else:
                 chosen_text = "<i>не выбрано</i>"
-            summary_lines.append(
-                f"<b>{nid}. {html.escape(nom_name)}</b> — {chosen_text}"
-            )
-
-        finish_html = (
-            "<b>✅ Спасибо! Ваши голоса учтены.</b>"
-            f"<blockquote><b>Ваши голоса:</b><br>{'<br>'.join(summary_lines)}</blockquote>"
-        )
+            summary_lines.append( f"<b>{nid}. {html.escape(nom_name)}</b> — {chosen_text}")
+        finish_html = ("<b>✅ Спасибо! Ваши голоса учтены.</b>"
+            f"<blockquote><b>Ваши голоса:</b><br>{'<br>'.join(summary_lines)}</blockquote>")
         await query.answer("Голоса приняты!")
         if query.message:
-            await edit_rich_message(
-                bot_token=context.bot.token,
-                chat_id=query.message.chat_id,
-                message_id=query.message.message_id,
-                html_content=finish_html,
-            )
+            await edit_rich_message( bot_token=context.bot.token,  chat_id=query.message.chat_id, message_id=query.message.message_id,html_content=finish_html)
         return
 
 
 async def _show_nomination_step(query, context, nom_id):
     if not query.message:
         return
-
     user_id = query.from_user.id
     nom_name = html.escape(POLL_NOMINATIONS.get(nom_id, "Голосование"))
     pts = await asyncio.to_thread(_get_participants)
-
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s",
-                (user_id, nom_id),
-            )
+            cur.execute( "SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s", (user_id, nom_id), )
             voted_ids = {r[0] for r in cur.fetchall()}
     finally:
         conn.close()
-
-    header_html = (
-        f"<b>📍 Номинация {nom_id}/{len(POLL_NOMINATIONS)}</b>"
+    header_html = ( f"<b>📍 Номинация {nom_id}/{len(POLL_NOMINATIONS)}</b>"
         f"<blockquote><b>{nom_name}</b><br>"
-        "Выберите от 1 до 3 человек. Нажмите ещё раз, чтобы снять выбор.</blockquote>"
-    )
-
-    # Кнопки кандидатов: выбранный подсвечивается зелёным (style="success")
+        "Выберите от 1 до 3 человек. Нажмите ещё раз, чтобы снять выбор.</blockquote>")
     btn_rows = ""
     current_row = []
     for p_id, p_name, _ in pts:
         safe_name = html.escape(str(p_name))
         style_attr = ' style="success"' if p_id in voted_ids else ""
-        current_row.append(
-            f'<tg-button type="callback_data" data="v_sel:{nom_id}:{p_id}"{style_attr}>'
-            f"{safe_name}</tg-button>"
-        )
+        current_row.append( f'<tg-button type="callback_data" data="v_sel:{nom_id}:{p_id}"{style_attr}>'
+            f"{safe_name}</tg-button>")
         if len(current_row) == 2:
             btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
             current_row = []
     if current_row:
         btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
-
-    # Кнопки навигации
     nav_btns = []
     if nom_id > 1:
-        nav_btns.append(
-            f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">◀️ Назад</tg-button>'
-        )
+        nav_btns.append( f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">◀️ Назад</tg-button>'  )
     if nom_id < len(POLL_NOMINATIONS):
-        nav_btns.append(
-            f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ▶️</tg-button>'
-        )
+        nav_btns.append(f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ▶️</tg-button>' )
     else:
-        nav_btns.append(
-            '<tg-button type="callback_data" data="v_finish" style="success">🏁 Завершить</tg-button>'
-        )
-
+        nav_btns.append( '<tg-button type="callback_data" data="v_finish" style="success">🏁 Завершить</tg-button>')
     btn_rows += f"<tg-button-row>{''.join(nav_btns)}</tg-button-row>"
+    await edit_rich_message( bot_token=context.bot.token,  chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=header_html + btn_rows)
 
-    await edit_rich_message(
-        bot_token=context.bot.token,
-        chat_id=query.message.chat_id,
-        message_id=query.message.message_id,
-        html_content=header_html + btn_rows,
-    )
+
 async def poll_results_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
-    
     conn = get_db_connection(); cur = conn.cursor()
     results = []
     for nid, name in POLL_NOMINATIONS.items():
-        cur.execute("""
-            SELECT p.full_name, COUNT(v.candidate_id) as votes
+        cur.execute("""SELECT p.full_name, COUNT(v.candidate_id) as votes
             FROM poll_votes v
             JOIN poll_participants p ON v.candidate_id = p.user_id
             WHERE v.nomination_id = %s
             GROUP BY p.full_name
-            ORDER BY votes DESC LIMIT 1
-        """, (nid,))
+            ORDER BY votes DESC LIMIT 1""", (nid,))
         row = cur.fetchone()
         winner = f"🏆 <b>{row[0]}</b> ({row[1]} гол.)" if row else "<i>нет голосов</i>"
         results.append(f"<b>{nid}. {name}</b>\n└ {winner}")
-    
     conn.close()
     await send_rich_message(context.bot.token, update.effective_chat.id, "<b>📊 Итоги голосования:</b>\n\n" + "\n\n".join(results))
+
+
 def init_scheduled_broadcast_tables():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                CREATE TABLE IF NOT EXISTS admin_scheduled_broadcasts (
+            cur.execute("""CREATE TABLE IF NOT EXISTS admin_scheduled_broadcasts (
                     id SERIAL PRIMARY KEY,
                     created_by BIGINT NOT NULL,
                     target_chat_id TEXT NOT NULL,
@@ -570,10 +493,7 @@ def init_scheduled_broadcast_tables():
                     is_active BOOLEAN NOT NULL DEFAULT TRUE,
                     next_run_at TIMESTAMPTZ NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    last_error TEXT
-                )
-                """
-            )
+                    last_error TEXT)""")
         conn.commit()
     finally:
         conn.close()
@@ -899,8 +819,7 @@ def _interval_menu_rich_html() -> str:
         "<tg-button-row>"
         '<tg-button type="callback_data" data="ebc:iv:custom" style="primary">✍️ Свой интервал</tg-button>'
         '<tg-button type="callback_data" data="ebc:cancel" style="danger">❌ Отмена</tg-button>'
-        "</tg-button-row>"
-    )
+        "</tg-button-row>" )
 
 
 async def handle_admin_broadcast_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -911,36 +830,22 @@ async def handle_admin_broadcast_text(update: Update, context: ContextTypes.DEFA
         return False
     if user.id != ADMIN_ID:
         return False
-
     text = message.text.strip()
     text_lower = text.lower()
     thread_id = getattr(message, "message_thread_id", None)
-
-    # Остановка конкретной рассылки: "е.стопрассылка 5"
     stop_match = re.match(r"^е\.стопрассылка(?:\s+#?(\d+))?$", text_lower)
     if stop_match:
         bid_str = stop_match.group(1)
         if not bid_str:
-            await message.reply_text(
-                "Укажи ID рассылки: <code>е.стопрассылка 1</code>",
-                parse_mode=ParseMode.HTML,
-            )
+            await message.reply_text(   "Укажи ID рассылки: <code>е.стопрассылка 1</code>",   parse_mode=ParseMode.HTML, )
             return True
         stopped = await asyncio.to_thread(_stop_scheduled_broadcast_db, int(bid_str))
         if stopped:
-            await message.reply_text(
-                f"🛑 Рассылка <b>#{stopped['id']}</b> ({html.escape(stopped['title'])}) остановлена.\n"
-                f"Всего отправлено: <b>{stopped['sent_count']}</b>",
-                parse_mode=ParseMode.HTML,
-            )
+            await message.reply_text(  f"🛑 Рассылка <b>#{stopped['id']}</b> ({html.escape(stopped['title'])}) остановлена.\n"
+                f"Всего отправлено: <b>{stopped['sent_count']}</b>", parse_mode=ParseMode.HTML, )
         else:
-            await message.reply_text(
-                f"Активная рассылка <b>#{bid_str}</b> не найдена.",
-                parse_mode=ParseMode.HTML,
-            )
+            await message.reply_text(  f"Активная рассылка <b>#{bid_str}</b> не найдена.", parse_mode=ParseMode.HTML  )
         return True
-
-    # Список активных рассылок: "е.рассылки"
     if text_lower == "е.рассылки":
         rows = await asyncio.to_thread(_list_active_broadcasts_db)
         if not rows:
