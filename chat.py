@@ -158,123 +158,135 @@ def _format_broadcast_schedule(interval_minutes: int, max_sends: int | None) -> 
     return f"{max_sends} раз(а), интервал {interval_minutes} мин"
 
 
-def _splice_custom_emojis_utf16(raw_text: str, entities) -> str:
+def _render_telegram_entities_rich_html(raw_text: str, entities) -> str:
+    if not raw_text:
+        return ""
+    utf16 = raw_text.encode("utf-16-le")
+    total_units = len(utf16) // 2
     if not entities:
-        return raw_text
-    custom_entities = [
-        e for e in entities
-        if e.type == "custom_emoji" and getattr(e, "custom_emoji_id", None)
-    ]
-    if not custom_entities:
-        return raw_text
-    buf = bytearray(raw_text.encode("utf-16-le"))
-    for ent in sorted(custom_entities, key=lambda e: e.offset, reverse=True):
-        start = ent.offset * 2
-        end = (ent.offset + ent.length) * 2
-        alt = buf[start:end].decode("utf-16-le")
-        safe_id = html.escape(str(ent.custom_emoji_id), quote=True)
-        safe_alt = html.escape(alt)
-        tag = f'<tg-emoji emoji-id="{safe_id}">{safe_alt}</tg-emoji>'
-        buf[start:end] = tag.encode("utf-16-le")
-    return buf.decode("utf-16-le")
+        return html.escape(raw_text, quote=False)
+    block_types = {"blockquote", "expandable_blockquote", "pre"}
+    events = []
+    for idx, ent in enumerate(entities):
+        start = max(0, min(ent.offset, total_units))
+        end = max(start, min(ent.offset + ent.length, total_units))
+        if start == end:
+            continue
+        etype = ent.type
+        open_tag = None
+        close_tag = None
+        if etype == "bold":
+            open_tag, close_tag = "<b>", "</b>"
+        elif etype == "italic":
+            open_tag, close_tag = "<i>", "</i>"
+        elif etype == "underline":
+            open_tag, close_tag = "<u>", "</u>"
+        elif etype == "strikethrough":
+            open_tag, close_tag = "<s>", "</s>"
+        elif etype == "spoiler":
+            open_tag, close_tag = "<tg-spoiler>", "</tg-spoiler>"
+        elif etype == "code":
+            open_tag, close_tag = "<code>", "</code>"
+        elif etype == "pre":
+            lang = getattr(ent, "language", None)
+            if lang:
+                open_tag = f'<pre><code class="language-{html.escape(lang, quote=True)}">'
+                close_tag = "</code></pre>"
+            else:
+                open_tag, close_tag = "<pre>", "</pre>"
+        elif etype == "text_link" and getattr(ent, "url", None):
+            open_tag = f'<a href="{html.escape(ent.url, quote=True)}">'
+            close_tag = "</a>"
+        elif etype == "text_mention" and getattr(ent, "user", None):
+            open_tag = f'<a href="tg://user?id={ent.user.id}">'
+            close_tag = "</a>"
+        elif etype == "blockquote":
+            open_tag, close_tag = "<blockquote>", "</blockquote>"
+        elif etype == "expandable_blockquote":
+            open_tag, close_tag = "<blockquote expandable>", "</blockquote>"
+        elif etype == "custom_emoji" and getattr(ent, "custom_emoji_id", None):
+            safe_id = html.escape(str(ent.custom_emoji_id), quote=True)
+            open_tag, close_tag = f'<tg-emoji emoji-id="{safe_id}">', "</tg-emoji>"
+        if open_tag and close_tag:
+            length = end - start
+            prio = 0 if etype in block_types else 1
+            events.append((start, 1, prio, -length, idx, open_tag))
+            events.append((end, 0, -prio, length, -idx, close_tag))
+    events.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
+    parts = []
+    pos = 0
+    for boundary, _, _, _, _, tag in events:
+        if boundary > pos:
+            chunk = utf16[pos * 2 : boundary * 2].decode("utf-16-le")
+            parts.append(html.escape(chunk, quote=False))
+            pos = boundary
+        parts.append(tag)
+    if pos < total_units:
+        tail = utf16[pos * 2 :].decode("utf-16-le")
+        parts.append(html.escape(tail, quote=False))
+    return "".join(parts)
 
 
 def _extract_broadcast_rich_html(message) -> str:
     raw_text = message.text or ""
-    # Если админ вставил сырую Rich-разметку с кнопками — не экранируем её,
-    # только аккуратно подставляем выбранные из пикера премиум-эмодзи.
-    if re.search(r"<tg-button(?:-row)?\b", raw_text, re.IGNORECASE):
-        return _splice_custom_emojis_utf16(raw_text, message.entities)
-    # Иначе берём штатный HTML из Telegram (сохраняет жирный, цитаты, премиум-эмодзи)
-    # и заменяем переводы строк на <br>, чтобы Rich HTML не склеил строки.
-    html_text = message.text_html or html.escape(raw_text)
+    html_text = _render_telegram_entities_rich_html(raw_text, message.entities)
+    html_text = re.sub(  r"&lt;(/?tg-button(?:-row)?(?:\s+(?:(?!&lt;|&gt;).)*?)?)&gt;", r"<\1>",  html_text, flags=re.IGNORECASE | re.DOTALL,   )
+    html_text = re.sub( r"[ \t]*\n[ \t]*(?=(?:</?tg-button(?:-row)?\b|</?blockquote\b))", "",  html_text,  flags=re.IGNORECASE, )
+    html_text = re.sub( r"(</(?:blockquote|tg-button-row|tg-button)>|<tg-button-row\b[^>]*>)[ \t]*\n[ \t]*", r"\1", html_text,flags=re.IGNORECASE )
     return html_text.replace("\n", "<br>")
 
 
 def _parse_target_chat_link(text: str) -> tuple[int | str | None, int | None, str | None]:
     raw = text.strip().split()[0]
     raw = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
-
     if re.search(r"(?:^|/)joinchat/|t\.me/\+", raw, re.IGNORECASE):
-        return (
-            None,
-            None,
+        return ( None, None,
             "Инвайт-ссылка (<code>t.me/+...</code>) не подходит для Bot API. "
             "Пришли <code>@username</code>, ссылку <code>https://t.me/username</code>, "
-            "ссылку на тему <code>https://t.me/c/.../...</code> или числовой ID чата (<code>-100...</code>).",
-        )
-
+            "ссылку на тему <code>https://t.me/c/.../...</code> или числовой ID чата (<code>-100...</code>).", )
     m_private_topic = re.match(r"^(?:https?://)?t\.me/c/(\d+)/(\d+)$", raw, re.IGNORECASE)
     if m_private_topic:
         return int(f"-100{m_private_topic.group(1)}"), int(m_private_topic.group(2)), None
-
     m_private = re.match(r"^(?:https?://)?t\.me/c/(\d+)$", raw, re.IGNORECASE)
     if m_private:
         return int(f"-100{m_private.group(1)}"), None, None
-
     m_public_topic = re.match(r"^(?:https?://)?t\.me/([A-Za-z0-9_]{4,})/(\d+)$", raw, re.IGNORECASE)
     if m_public_topic:
         return f"@{m_public_topic.group(1)}", int(m_public_topic.group(2)), None
-
     m_public = re.match(r"^(?:https?://)?t\.me/([A-Za-z0-9_]{4,})$", raw, re.IGNORECASE)
     if m_public:
         return f"@{m_public.group(1)}", None, None
-
     m_username = re.match(r"^@([A-Za-z0-9_]{4,})$", raw)
     if m_username:
         return f"@{m_username.group(1)}", None, None
-
     m_id = re.match(r"^(-?\d+)(?:/(\d+))?$", raw)
     if m_id:
         thread_id = int(m_id.group(2)) if m_id.group(2) else None
         return int(m_id.group(1)), thread_id, None
-
-    return (
-        None,
-        None,
-        "Не смог распознать ссылку. Пришли <code>@username</code>, "
+    return (None, None, "Не смог распознать ссылку. Пришли <code>@username</code>, "
         "<code>https://t.me/username</code>, <code>https://t.me/c/ID/тема</code> "
-        "или числовой ID чата (<code>-100...</code>).",
-    )
+        "или числовой ID чата (<code>-100...</code>)." )
 
 
-def _create_scheduled_broadcast_db(
-    created_by: int,
-    target_chat_id: int | str,
-    target_chat_title: str,
-    thread_id: int | None,
-    html_content: str,
-    interval_minutes: int,
-    max_sends: int | None,
-) -> int:
+def _create_scheduled_broadcast_db( created_by: int,  target_chat_id: int | str, target_chat_title: str,thread_id: int | None, html_content: str, interval_minutes: int,  max_sends: int | None) -> int:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            # Сразу ставим next_run_at на следующий интервал, потому что
-            # первое сообщение отправим немедленно при запуске (без двойной отправки).
-            cur.execute(
-                """
+            cur.execute( """
                 INSERT INTO admin_scheduled_broadcasts (
                     created_by, target_chat_id, target_chat_title, thread_id,
-                    html_content, interval_minutes, max_sends, next_run_at
-                )
-                VALUES (
-                    %s, %s, %s, %s,
-                    %s, %s, %s, NOW() + make_interval(mins => %s)
-                )
+                    html_content, interval_minutes, max_sends, next_run_at )
+                VALUES (%s, %s, %s, %s,
+                    %s, %s, %s, NOW() + make_interval(mins => %s))
                 RETURNING id
-                """,
-                (
-                    created_by,
+                """,(created_by,
                     str(target_chat_id),
                     target_chat_title,
                     thread_id,
                     html_content,
                     interval_minutes,
                     max_sends,
-                    interval_minutes,
-                ),
-            )
+                    interval_minutes, ), )
             bid = int(cur.fetchone()[0])
         conn.commit()
         return bid
