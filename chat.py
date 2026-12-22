@@ -255,7 +255,7 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "<blockquote>Чтобы участвовать в голосовании регистрируйся по кнопке ниже <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></blockquote>"
         "<b>Голосование начнется 24 декабря! </b>"
         "<tg-button-row>"
-        '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
+        '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистрироваться</tg-button>'
         "</tg-button-row>" 
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
@@ -8725,6 +8725,75 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
     chat = update.effective_chat
     if chat:
         await asyncio.to_thread( remember_broadcast_chat,  chat.id,  chat.type,  chat.title or chat.username or chat.first_name )
+    
+        if context.args and context.args[0] == "poll_reg":
+        cfg = await asyncio.to_thread(_get_poll_config)
+        if not cfg or not cfg[0]:
+            await update.effective_message.reply_text("Регистрация уже закрыта!")
+            return
+
+        u = update.effective_user
+        display_name = u.first_name or u.username or "Участник"
+        added = await asyncio.to_thread(
+            _toggle_participant,
+            u.id,
+            display_name,
+            u.username,
+        )
+        pts = await asyncio.to_thread(_get_participants)
+        count = len(pts)
+
+        # Лог в специальную группу
+        log_name = html.escape(str(display_name))
+        log_user = (
+            f"@{html.escape(str(u.username))}"
+            if u.username
+            else f"id: <code>{u.id}</code>"
+        )
+        action_text = (
+            "Зарегистрировался по ссылке"
+            if added
+            else "Вышел из списка кандидатов (по ссылке)"
+        )
+        log_html = (
+            "<b>🗳 Лог голосования</b>"
+            "<blockquote>"
+            f"{action_text}: <b>{log_name}</b> ({log_user})<br>"
+            f"Всего участников: <b>{count}</b>"
+            "</blockquote>"
+        )
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=NOTIFY_LOG_CHAT_ID,
+            message_thread_id=NOTIFY_LOG_THREAD_ID,
+            html_content=log_html,
+        )
+
+        if added:
+            dm_reg_html = (
+                "<b>Вы зарегистрировались на новогоднюю номинацию!</b>"
+                "<blockquote>"
+                "24 декабря • начало голосования!<br>"
+                "30 декабря • конец регистрации! Закрепление голосов<br>"
+                "31 декабря • конец и результаты голосования!"
+                "</blockquote>"
+                "<tg-button-row>"
+                '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
+                "</tg-button-row>"
+            )
+            await send_rich_message(
+                bot_token=context.bot.token,
+                chat_id=u.id,
+                html_content=dm_reg_html,
+            )
+        else:
+            await update.effective_message.reply_text(
+                "Вы вышли из списка кандидатов."
+            )
+        return
+
+    
+    
     if context.args and context.args[0] == "vote":
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[1]:
