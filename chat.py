@@ -127,10 +127,13 @@ def init_poll_tables():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("""  CREATE TABLE IF NOT EXISTS poll_participants (
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS poll_participants (
                     user_id BIGINT PRIMARY KEY,
                     full_name TEXT NOT NULL,
-                    username TEXT  )  """)
+                    username TEXT
+                )
+            """)
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS poll_votes (
                     voter_id BIGINT NOT NULL,
@@ -139,25 +142,32 @@ def init_poll_tables():
                     PRIMARY KEY (voter_id, nomination_id, candidate_id)
                 )
             """)
-            # Статус голосования
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS poll_status (
                     id SERIAL PRIMARY KEY,
                     is_registration_open BOOLEAN DEFAULT FALSE,
-                    is_voting_open BOOLEAN DEFAULT FALSE
+                    is_voting_open BOOLEAN DEFAULT FALSE,
+                    poll_number INTEGER NOT NULL DEFAULT 0
                 )
+            """)
+            # Безопасно добавляем колонку, если таблица уже была создана раньше
+            cur.execute("""
+                ALTER TABLE poll_status
+                ADD COLUMN IF NOT EXISTS poll_number INTEGER NOT NULL DEFAULT 0
             """)
             cur.execute("INSERT INTO poll_status (id) VALUES (1) ON CONFLICT DO NOTHING")
         conn.commit()
     finally:
         conn.close()
 
-
 def _get_poll_config():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT is_registration_open, is_voting_open FROM poll_status WHERE id = 1")
+            cur.execute(
+                "SELECT is_registration_open, is_voting_open, poll_number "
+                "FROM poll_status WHERE id = 1"
+            )
             return cur.fetchone()
     finally:
         conn.close()
@@ -166,11 +176,34 @@ def _update_poll_config(reg=None, vote=None):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            if reg is not None: cur.execute("UPDATE poll_status SET is_registration_open = %s WHERE id = 1", (reg,))
-            if vote is not None: cur.execute("UPDATE poll_status SET is_voting_open = %s WHERE id = 1", (vote,))
+            if reg is not None:
+                cur.execute("UPDATE poll_status SET is_registration_open = %s WHERE id = 1", (reg,))
+            if vote is not None:
+                cur.execute("UPDATE poll_status SET is_voting_open = %s WHERE id = 1", (vote,))
         conn.commit()
     finally:
         conn.close()
+
+def _start_new_poll_db() -> int:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE poll_status
+                SET is_registration_open = TRUE,
+                    is_voting_open = FALSE,
+                    poll_number = poll_number + 1
+                WHERE id = 1
+                RETURNING poll_number
+            """)
+            poll_num = int(cur.fetchone()[0])
+            cur.execute("DELETE FROM poll_participants")
+            cur.execute("DELETE FROM poll_votes")
+        conn.commit()
+        return poll_num
+    finally:
+        conn.close()
+
 
 def _toggle_participant(user_id, name, username):
     conn = get_db_connection()
@@ -216,23 +249,24 @@ def _get_participants():
 
 
 async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
 
-    _update_poll_config(reg=True, vote=False)
-    # Очищаем старых участников при создании нового голосования
-    conn = get_db_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM poll_participants")
-            cur.execute("DELETE FROM poll_votes")
-        conn.commit()
-    finally:
-        conn.close()
+    cfg = await asyncio.to_thread(_get_poll_config)
+    if cfg and (cfg[0] or cfg[1]):
+        is_reg, is_vote, poll_num = cfg
+        stage = "идёт регистрация" if is_reg else "идёт голосование"
+        await update.effective_message.reply_text(
+            f"⚠️ Нельзя начать новое голосование: сейчас активно <b>голосование #{poll_num}</b> ({stage}).\n"
+            f"Сначала завершите его командой /poll_close.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
 
+    poll_num = await asyncio.to_thread(_start_new_poll_db)
     thread_id = getattr(update.effective_message, "message_thread_id", None)
-    html = (
-        "<b>🗳 Набор участников открыт!</b>"
+    rich_html = (
+        f"<b>🗳 Голосование #{poll_num} — набор участников открыт!</b>"
         "<blockquote>Нажмите кнопку ниже, чтобы попасть в список кандидатов.<br>"
         "<b>👥 Записалось:</b> 0 чел.</blockquote>"
         "<tg-button-row>"
@@ -243,10 +277,26 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await send_rich_message(
         bot_token=context.bot.token,
         chat_id=update.effective_chat.id,
-        html_content=html,
+        html_content=rich_html,
         message_thread_id=thread_id,
     )
 
+async def poll_close_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        return
+
+    cfg = await asyncio.to_thread(_get_poll_config)
+    if not cfg or (not cfg[0] and not cfg[1]):
+        await update.effective_message.reply_text("Сейчас нет активного голосования.")
+        return
+
+    poll_num = cfg[2]
+    await asyncio.to_thread(_update_poll_config, False, False)
+    await update.effective_message.reply_text(
+        f"🏁 Голосование <b>#{poll_num}</b> завершено!\n"
+        f"Теперь можно посмотреть итоги (/poll_results) или начать новое (/poll_setup).",
+        parse_mode=ParseMode.HTML,
+    )
 async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
@@ -9245,7 +9295,8 @@ def main():
     application.add_handler(CommandHandler("refundstars", refund_stars_command))
     application.add_handler(CommandHandler("registerstar", register_star_payment_command))
     application.add_handler(CommandHandler("stopgameworld", stop_gameworld_round))
-    application.add_handler( CommandHandler("gameworldsetting", gameworld_settings_command))
+    application.add_handler(CommandHandler("gameworldsetting", gameworld_settings_command))
+    application.add_handler(CommandHandler("poll_close", poll_close_command))
     application.add_handler(CommandHandler("guesshero", start_hero_guess))
     application.add_handler(CommandHandler("pausehero", pause_hero_guess))
     application.add_handler(CommandHandler("resumehero", resume_hero_guess))
