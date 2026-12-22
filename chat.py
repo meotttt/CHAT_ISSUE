@@ -8792,15 +8792,7 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
             )
         return
 
-    
-    
-    if context.args and context.args[0] == "vote":
-        cfg = await asyncio.to_thread(_get_poll_config)
-        if not cfg or not cfg[1]:
-            await update.effective_message.reply_text(
-                "Голосование еще не началось или уже закрыто."
-            )
-            return
+
 
         # Запускаем голосование новым сообщением
         rich_html = (
