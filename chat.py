@@ -423,11 +423,6 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     if not query or not query.data:
         return
-    if (  data in ("v_start_new", "v_change_votes")     or data.startswith("v_sel:")  or data.startswith("v_step:")  or data == "v_finish" ):
-        cfg = await asyncio.to_thread(_get_poll_config)
-        if not cfg or not cfg[1]:
-            await query.answer("Голосование уже завершено!", show_alert=True)
-            return
 
     data = query.data
     user_id = query.from_user.id
@@ -537,11 +532,17 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     # Проверка, что голосование активно для всех действий v_*
-    if data == "v_start_new" or data.startswith("v_sel:") or data.startswith("v_step:") or data == "v_finish":
+    if (
+        data in ("v_start_new", "v_change_votes")
+        or data.startswith("v_sel:")
+        or data.startswith("v_step:")
+        or data == "v_finish"
+    ):
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[1]:
             await query.answer("Голосование уже завершено!", show_alert=True)
             return
+
 
     # Открытие нового сообщения с голосованием (сохраняет предыдущее сообщение)
     if data == "v_start_new":
