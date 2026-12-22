@@ -668,7 +668,7 @@ async def _show_nomination_step(query, context, nom_id, send_new: bool = False):
         )
     else:
         nav_btns.append(
-            '<tg-button type="callback_data" data="v_finish" style="success"> <tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji> Завершить</tg-button>'
+            '<tg-button type="callback_data" data="v_finish" style="success">  Завершить</tg-button>'
         )
 
 
