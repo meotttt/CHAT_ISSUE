@@ -331,15 +331,17 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji> голосование началось"
-    
+   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
+    "<b>голосование началось</b><tg-emoji emoji-id='5282761563072146927'>🔥</tg-emoji>"
     
 
         "<blockquote>Выберите от 1 до 3 человек в каждой номинации. "
         "Голосовать и менять свои голоса можно до окончания голосования.</blockquote>"
+         "<b>Регистрация будет закрыта 30 декабря! Далее список участников будет сформирован!</b>"
+
         "<tg-button-row>"
         '<tg-button type="callback_data" data="v_step:1" style="success">'
-        "🚀 Начать голосование</tg-button>"
+        "Голосовать<tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></tg-button>"
         "</tg-button-row>")
 
     sent_ok = 0
@@ -546,9 +548,26 @@ async def _show_nomination_step(query, context, nom_id):
             voted_ids = {r[0] for r in cur.fetchall()}
     finally:
         conn.close()
-    header_html = ( f"<b>📍 Номинация {nom_id}/{len(POLL_NOMINATIONS)}</b>"
+    header_html = ( "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+   "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
+    
+    f"<b>{nom_name} {nom_id}/{len(POLL_NOMINATIONS)}</b>"
         f"<blockquote><b>{nom_name}</b><br>"
-        "Выберите от 1 до 3 человек. Нажмите ещё раз, чтобы снять выбор.</blockquote>")
+        "Выбери от 1 до 3 человек</blockquote>")
+    
     btn_rows = ""
     current_row = []
     for p_id, p_name, _ in pts:
@@ -563,11 +582,11 @@ async def _show_nomination_step(query, context, nom_id):
         btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
     nav_btns = []
     if nom_id > 1:
-        nav_btns.append( f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">◀️ Назад</tg-button>'  )
+        nav_btns.append( f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">< Назад</tg-button>'  )
     if nom_id < len(POLL_NOMINATIONS):
-        nav_btns.append(f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ▶️</tg-button>' )
+        nav_btns.append(f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ></tg-button>' )
     else:
-        nav_btns.append( '<tg-button type="callback_data" data="v_finish" style="success">🏁 Завершить</tg-button>')
+        nav_btns.append( '<tg-button type="callback_data" data="v_finish" style="success">Завершить</tg-button>')
     btn_rows += f"<tg-button-row>{''.join(nav_btns)}</tg-button-row>"
     await edit_rich_message( bot_token=context.bot.token,  chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=header_html + btn_rows)
 
