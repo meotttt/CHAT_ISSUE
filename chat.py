@@ -199,18 +199,20 @@ def _toggle_participant(user_id, name, username):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute( "SELECT 1 FROM poll_participants WHERE user_id = %s", (user_id,), )
-            if cur.fetchone():
-                cur.execute("DELETE FROM poll_participants WHERE user_id = %s",(user_id,),  )
-                added = False  
-            else:
-                cur.execute("""INSERT INTO poll_participants (user_id, full_name, username)
-                    VALUES (%s, %s, %s)""",(user_id, name, username), )
-                added = True  
+            cur.execute(
+                """
+                INSERT INTO poll_participants (user_id, full_name, username)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (user_id, name, username),
+            )
+            added = cur.rowcount > 0
         conn.commit()
-        return added
+        return added  # True — только что зарегистрировался, False — уже был в списке
     finally:
         conn.close()
+
 
 
 def _get_participants():
@@ -452,7 +454,9 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         action_text = (
             "Зарегистрировался на голосование"
             if added
-            else "Вышел из списка кандидатов"
+            else:
+            msg = "Вы уже зарегистрированы в голосовании!"
+
         )
         log_html = (
             f"<b>🗳 Лог голосования</b>"
@@ -8788,8 +8792,9 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
             )
         else:
             await update.effective_message.reply_text(
-                "Вы вышли из списка кандидатов."
+                "Вы уже зарегистрированы в голосовании!"
             )
+
         return
 
     if context.args and context.args[0] == "vote":
