@@ -251,10 +251,12 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
-   f"<b>Новогоднее голосование!</b>"
+   f"/n<b>Новогоднее голосование! <tg-emoji emoji-id='5282946293910515187'>🔥</tg-emoji></b>"
         "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></blockquote>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
+        "</tg-button-row>" 
+        "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
         "</tg-button-row>"  )
     await send_rich_message( bot_token=context.bot.token,  chat_id=update.effective_chat.id,  html_content=rich_html,  message_thread_id=thread_id, )
