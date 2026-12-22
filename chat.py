@@ -262,50 +262,52 @@ async def poll_close_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
-
     cfg = await asyncio.to_thread(_get_poll_config)
     if not cfg or (not cfg[0] and not cfg[1]):
-        await update.effective_message.reply_text(
-            "Сначала запустите голосование командой /poll_setup."
-        )
+        await update.effective_message.reply_text("Сначала запустите голосование командой /poll_setup." )
         return
-
     poll_num = cfg[2]
-    # reg=None — НЕ закрываем регистрацию, она остаётся в текущем состоянии
     await asyncio.to_thread(_update_poll_config, None, True)
     thread_id = getattr(update.effective_message, "message_thread_id", None)
 
-    reg_note = (
-        " Регистрация при этом продолжается — можно записываться и сразу голосовать!"
+    reg_note = (" Регистрация при этом продолжается — можно записываться и сразу голосовать!"
         if cfg[0]
-        else " Регистрация закрыта."
-    )
-    group_html = (
-        f"<b>🔥 Голосование #{poll_num} началось!</b>"
+        else " Регистрация закрыта." )
+    group_html = (f"<b>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
+
+
+
+
+
+    
+    </b>"
         f"<blockquote>Теперь каждый может выбрать лучших в каждой номинации "
         f"(от 1 до 3 человек). Голосование проходит анонимно в ЛС бота.{reg_note}</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="url" url="https://t.me/{context.bot.username}?start=vote">'
         "🗳 Перейти к голосованию</tg-button>"
-        "</tg-button-row>"
-    )
-    await send_rich_message(
-        bot_token=context.bot.token,
-        chat_id=update.effective_chat.id,
-        html_content=group_html,
-        message_thread_id=thread_id,
-    )
-
+        "</tg-button-row>")
+    await send_rich_message(  bot_token=context.bot.token, chat_id=update.effective_chat.id, html_content=group_html, message_thread_id=thread_id,)
     participants = await asyncio.to_thread(_get_participants)
-    dm_html = (
-        f"<b>🔥 Голосование #{poll_num} началось!</b>"
+    dm_html = ( f"<b>🔥 Голосование #{poll_num} началось!</b>"
         "<blockquote>Выберите от 1 до 3 человек в каждой номинации. "
         "Голосовать и менять свои голоса можно до окончания голосования.</blockquote>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="v_step:1" style="success">'
         "🚀 Начать голосование</tg-button>"
-        "</tg-button-row>"
-    )
+        "</tg-button-row>")
 
     sent_ok = 0
     failed = []
