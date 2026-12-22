@@ -187,16 +187,30 @@ def _toggle_participant(user_id, name, username):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM poll_participants WHERE user_id = %s", (user_id,))
+            cur.execute(
+                "SELECT 1 FROM poll_participants WHERE user_id = %s",
+                (user_id,),
+            )
             if cur.fetchone():
-                cur.execute("DELETE FROM poll_participants WHERE user_id = %s", (user_id,))
-                return False # Удален
+                cur.execute(
+                    "DELETE FROM poll_participants WHERE user_id = %s",
+                    (user_id,),
+                )
+                added = False  # Удалён
             else:
-                cur.execute("INSERT INTO poll_participants (user_id, full_name, username) VALUES (%s, %s, %s)", (user_id, name, username))
-                return True # Добавлен
+                cur.execute(
+                    """
+                    INSERT INTO poll_participants (user_id, full_name, username)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (user_id, name, username),
+                )
+                added = True  # Добавлен
         conn.commit()
+        return added
     finally:
         conn.close()
+
 
 def _get_participants():
     conn = get_db_connection()
@@ -7454,6 +7468,8 @@ def init_db():
         conn.commit()
         init_hero_rating_tables()
         init_scheduled_broadcast_tables()
+        init_poll_tables()
+
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
         logger.error(f"Ошибка при инициализации базы данных: {e}")
