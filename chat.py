@@ -115,6 +115,240 @@ BROADCAST_PRESET_INTERVALS = {
 }
 
 
+# Настройка номинаций (ID: Название)
+POLL_NOMINATIONS = {
+    1: "Душа компании 🌟",
+    2: "MVP Сезона 🏆",
+    3: "Главный шутник 😂",
+    4: "Надёжный защитник 🛡",
+    5: "Лучший стратег 🧠",
+    6: "Самый активный ⚡️",
+    7: "Открытие года ✨",
+    8: "Мистер/Мисс Тайна 👤",
+}
+
+VOTE_WIZARD_STATE = {} # Для хранения текущего шага в ЛС
+
+def init_poll_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            # Участники (те, за кого голосуют)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS poll_participants (
+                    user_id BIGINT PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    username TEXT
+                )
+            """)
+            # Голоса
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS poll_votes (
+                    voter_id BIGINT NOT NULL,
+                    nomination_id INTEGER NOT NULL,
+                    candidate_id BIGINT NOT NULL,
+                    PRIMARY KEY (voter_id, nomination_id, candidate_id)
+                )
+            """)
+            # Статус голосования
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS poll_status (
+                    id SERIAL PRIMARY KEY,
+                    is_registration_open BOOLEAN DEFAULT FALSE,
+                    is_voting_open BOOLEAN DEFAULT FALSE
+                )
+            """)
+            cur.execute("INSERT INTO poll_status (id) VALUES (1) ON CONFLICT DO NOTHING")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_poll_config():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT is_registration_open, is_voting_open FROM poll_status WHERE id = 1")
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+def _update_poll_config(reg=None, vote=None):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            if reg is not None: cur.execute("UPDATE poll_status SET is_registration_open = %s WHERE id = 1", (reg,))
+            if vote is not None: cur.execute("UPDATE poll_status SET is_voting_open = %s WHERE id = 1", (vote,))
+        conn.commit()
+    finally:
+        conn.close()
+
+def _toggle_participant(user_id, name, username):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM poll_participants WHERE user_id = %s", (user_id,))
+            if cur.fetchone():
+                cur.execute("DELETE FROM poll_participants WHERE user_id = %s", (user_id,))
+                return False # Удален
+            else:
+                cur.execute("INSERT INTO poll_participants (user_id, full_name, username) VALUES (%s, %s, %s)", (user_id, name, username))
+                return True # Добавлен
+        conn.commit()
+    finally:
+        conn.close()
+
+def _get_participants():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id, full_name, username FROM poll_participants ORDER BY full_name")
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+# --- ОБРАБОТЧИКИ КОМАНД АДМИНА ---
+
+async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    
+    _update_poll_config(reg=True, vote=False)
+    # Очистка старых данных при новом запуске
+    conn = get_db_connection(); cur = conn.cursor()
+    cur.execute("DELETE FROM poll_participants"); cur.execute("DELETE FROM poll_votes")
+    conn.commit(); conn.close()
+
+    html = (
+        "<b>🗳 Набор участников открыт!</b>"
+        "<blockquote>Чтобы попасть в список кандидатов, за которых будут голосовать в номинациях, нажмите кнопку ниже.</blockquote>"
+        "<tg-button-row>"
+        '<tg-button type="callback_data" data="poll_reg" style="success">✅ Участвовать</tg-button>'
+        '<tg-button type="callback_data" data="poll_list">👥 Список</tg-button>'
+        "</tg-button-row>"
+    )
+    await send_rich_message(context.bot.token, update.effective_chat.id, html)
+
+async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    _update_poll_config(reg=False, vote=True)
+    
+    html = (
+        "<b>🔥 Голосование началось!</b>"
+        "<blockquote>Регистрация закрыта. Теперь каждый может выбрать лучших в каждой номинации (от 1 до 3 человек). Голосование проходит анонимно в ЛС бота.</blockquote>"
+        "<tg-button-row>"
+        f'<tg-button type="url" url="https://t.me/{context.bot.username}?start=vote">🗳 Перейти к голосованию</tg-button>'
+        "</tg-button-row>"
+    )
+    await send_rich_message(context.bot.token, update.effective_chat.id, html)
+
+# --- ОБРАБОТКА ГОЛОСОВАНИЯ (Wizard) ---
+
+async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    data = query.data
+    user_id = query.from_user.id
+
+    if data == "poll_reg":
+        is_reg, is_vote = _get_poll_config()
+        if not is_reg:
+            return await query.answer("Регистрация уже закрыта!", show_alert=True)
+        
+        added = _toggle_participant(user_id, query.from_user.first_name, query.from_user.username)
+        await query.answer("Вы добавлены в список!" if added else "Вы удалены из списка.")
+        return
+
+    if data == "poll_list":
+        pts = _get_participants()
+        if not pts: return await query.answer("Список пока пуст.", show_alert=True)
+        text = "<b>👥 Список участников:</b>\n" + "\n".join([f"• {p[1]} (@{p[2]})" if p[2] else f"• {p[1]}" for p in pts])
+        await query.answer()
+        await send_rich_message(context.bot.token, user_id, text) # В ЛС, чтобы не спамить
+        return
+
+    # Логика голосования в ЛС
+    if data.startswith("v_sel:"): # Выбор человека
+        _, nom_id, cand_id = map(int, data.split(":"))
+        conn = get_db_connection(); cur = conn.cursor()
+        # Проверяем текущее кол-во голосов в этой номинации
+        cur.execute("SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s", (user_id, nom_id))
+        selected = [r[0] for r in cur.fetchall()]
+        
+        if cand_id in selected:
+            cur.execute("DELETE FROM poll_votes WHERE voter_id = %s AND nomination_id = %s AND candidate_id = %s", (user_id, nom_id, cand_id))
+            await query.answer("Голос убран")
+        else:
+            if len(selected) >= 3:
+                conn.close()
+                return await query.answer("Максимум 3 человека в одной номинации!", show_alert=True)
+            cur.execute("INSERT INTO poll_votes (voter_id, nomination_id, candidate_id) VALUES (%s, %s, %s)", (user_id, nom_id, cand_id))
+            await query.answer("Выбрано!")
+        
+        conn.commit(); conn.close()
+        await _show_nomination_step(query, context, nom_id)
+
+    elif data.startswith("v_step:"): # Переход между номинациями
+        nom_id = int(data.split(":")[1])
+        await query.answer()
+        await _show_nomination_step(query, context, nom_id)
+
+    elif data == "v_finish":
+        await query.answer("Голоса приняты!")
+        await edit_rich_message(context.bot.token, query.message.chat_id, query.message.message_id, "<b>✅ Спасибо! Ваши голоса учтены.</b>")
+
+async def _show_nomination_step(query, context, nom_id):
+    user_id = query.from_user.id
+    nom_name = POLL_NOMINATIONS.get(nom_id, "Завершение")
+    pts = _get_participants()
+    
+    conn = get_db_connection(); cur = conn.cursor()
+    cur.execute("SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s", (user_id, nom_id))
+    voted_ids = [r[0] for r in cur.fetchall()]
+    conn.close()
+
+    html = f"<b>📍 Номинация {nom_id}/{len(POLL_NOMINATIONS)}</b>\n<blockquote><b>{nom_name}</b>\nВыберите от 1 до 3 человек. Нажмите еще раз, чтобы убрать ✅</blockquote>"
+    
+    # Кнопки кандидатов
+    btn_rows = ""
+    current_row = []
+    for p_id, p_name, _ in pts:
+        mark = " ✅" if p_id in voted_ids else ""
+        current_row.append(f'<tg-button type="callback_data" data="v_sel:{nom_id}:{p_id}">{p_name}{mark}</tg-button>')
+        if len(current_row) == 2:
+            btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
+            current_row = []
+    if current_row: btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
+
+    # Кнопки навигации
+    nav_btns = []
+    if nom_id < len(POLL_NOMINATIONS):
+        nav_btns.append(f'<tg-button type="callback_data" data="v_step:{nom_id+1}" style="primary">Далее ▶️</tg-button>')
+    else:
+        nav_btns.append(f'<tg-button type="callback_data" data="v_finish" style="success">🏁 Завершить</tg-button>')
+    
+    btn_rows += f"<tg-button-row>{''.join(nav_btns)}</tg-button-row>"
+    
+    await edit_rich_message(context.bot.token, query.message.chat_id, query.message.message_id, html + btn_rows)
+
+async def poll_results_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    
+    conn = get_db_connection(); cur = conn.cursor()
+    results = []
+    for nid, name in POLL_NOMINATIONS.items():
+        cur.execute("""
+            SELECT p.full_name, COUNT(v.candidate_id) as votes
+            FROM poll_votes v
+            JOIN poll_participants p ON v.candidate_id = p.user_id
+            WHERE v.nomination_id = %s
+            GROUP BY p.full_name
+            ORDER BY votes DESC LIMIT 1
+        """, (nid,))
+        row = cur.fetchone()
+        winner = f"🏆 <b>{row[0]}</b> ({row[1]} гол.)" if row else "<i>нет голосов</i>"
+        results.append(f"<b>{nid}. {name}</b>\n└ {winner}")
+    
+    conn.close()
+    await send_rich_message(context.bot.token, update.effective_chat.id, "<b>📊 Итоги голосования:</b>\n\n" + "\n\n".join(results))
 def init_scheduled_broadcast_tables():
     conn = get_db_connection()
     try:
@@ -8053,7 +8287,17 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
     chat = update.effective_chat
     if chat:
         await asyncio.to_thread( remember_broadcast_chat,  chat.id,  chat.type,  chat.title or chat.username or chat.first_name )
-
+    if context.args and context.args[0] == "vote":
+        _, is_vote = _get_poll_config()
+        if not is_vote:
+            await update.message.reply_text("Голосование еще не началось или уже закрыто.")
+            return
+        
+        # Запускаем первую номинацию
+        html = "<b>🗳 Добро пожаловать в анонимное голосование!</b>\nНажми кнопку ниже, чтобы начать."
+        btns = '<tg-button-row><tg-button type="callback_data" data="v_step:1" style="success">🚀 Начать</tg-button></tg-button-row>'
+        await send_rich_message(context.bot.token, update.effective_user.id, html + btns)
+        return
     if user:
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
         await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
@@ -8774,6 +9018,11 @@ def main():
     application.add_handler(CommandHandler("resumehero", resume_hero_guess))
     application.add_handler(CommandHandler("stophero", stop_hero_guess))
     application.add_handler(CommandHandler("masterstvo", masterstvo_command))
+    application.add_handler(CommandHandler("poll_setup", poll_setup_command))
+    application.add_handler(CommandHandler("poll_start_voting", poll_open_voting_command))
+    application.add_handler(CommandHandler("poll_results", poll_results_command))
+    application.add_handler(CallbackQueryHandler(poll_callback_handler, pattern=r"^(poll_|v_)"))
+
 
 
     if application.job_queue is None:
