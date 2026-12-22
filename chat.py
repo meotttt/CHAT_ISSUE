@@ -8726,7 +8726,7 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
     if chat:
         await asyncio.to_thread( remember_broadcast_chat,  chat.id,  chat.type,  chat.title or chat.username or chat.first_name )
     
-        if context.args and context.args[0] == "poll_reg":
+    if context.args and context.args[0] == "poll_reg":
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[0]:
             await update.effective_message.reply_text("Регистрация уже закрыта!")
