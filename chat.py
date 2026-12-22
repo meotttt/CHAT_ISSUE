@@ -270,25 +270,19 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         if not cfg or not cfg[0]:
             await query.answer("Регистрация уже закрыта!", show_alert=True)
             return
-
         display_name = query.from_user.first_name or query.from_user.username or "Участник"
         added = await asyncio.to_thread(
             _toggle_participant,
             user_id,
             display_name,
-            query.from_user.username,
-        )
+            query.from_user.username  )
         pts = await asyncio.to_thread(_get_participants)
         count = len(pts)
-
-        # 1. Показываем четкое всплывающее окно
         if added:
             msg = f"✅ Вы успешно записались на голосование!\nВсего кандидатов: {count}"
         else:
             msg = f"❌ Вы вышли из списка кандидатов.\nОсталось кандидатов: {count}"
         await query.answer(msg, show_alert=True)
-
-        # 2. Обновляем счетчик прямо в сообщении чата
         new_html = (
             "<b>🗳 Набор участников открыт!</b>"
             f"<blockquote>Нажмите кнопку ниже, чтобы попасть в список кандидатов.<br>"
@@ -296,8 +290,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             "<tg-button-row>"
             '<tg-button type="callback_data" data="poll_reg" style="success">✅ Участвовать</tg-button>'
             '<tg-button type="callback_data" data="poll_list">👥 Список</tg-button>'
-            "</tg-button-row>"
-        )
+            "</tg-button-row>")
         try:
             await edit_rich_message(
                 bot_token=context.bot.token,
@@ -339,7 +332,8 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
     # Логика голосования в ЛС
     if data.startswith("v_sel:"):
-        _, nom_id, cand_id = map(int, data.split(":"))
+        _, nom_id_str, cand_id_str = data.split(":")
+        nom_id, cand_id = int(nom_id_str), int(cand_id_str)
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute(
