@@ -8792,7 +8792,13 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
             )
         return
 
-
+    if context.args and context.args[0] == "vote":
+        cfg = await asyncio.to_thread(_get_poll_config)
+        if not cfg or not cfg[1]:
+            await update.effective_message.reply_text(
+                "Голосование еще не началось или уже закрыто."
+            )
+            return
 
         # Запускаем голосование новым сообщением
         rich_html = (
@@ -8809,12 +8815,6 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
         )
         return
 
-        
-        # Запускаем первую номинацию
-        html = "<b>🗳 Добро пожаловать в анонимное голосование!</b>\nНажми кнопку ниже, чтобы начать."
-        btns = '<tg-button-row><tg-button type="callback_data" data="v_step:1" style="success">🚀 Начать</tg-button></tg-button-row>'
-        await send_rich_message(context.bot.token, update.effective_user.id, html + btns)
-        return
     if user:
         await asyncio.to_thread(add_gospel_game_user, user.id, user.first_name, user.username)
         await asyncio.to_thread(update_gospel_game_user_cached_data, user.id, user.first_name, user.username)
