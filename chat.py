@@ -238,7 +238,6 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     thread_id = getattr(update.effective_message, "message_thread_id", None)
     rich_html = ( f"<b><tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> Новогоднее голосование!</b>"
         "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji></blockquote>"
-        "<b>Голосование начнется 24 декабря в 10:00 </b>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
         '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
@@ -406,6 +405,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         if query.message:
             new_html = (f"<b><tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> Новогоднее голосование!</b>"
         "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji></blockquote>"
+        "<b>Голосование начнется 24 декабря в 10:00 </b>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
         '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
