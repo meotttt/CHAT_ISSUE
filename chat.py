@@ -423,6 +423,11 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     if not query or not query.data:
         return
+    if (  data in ("v_start_new", "v_change_votes")     or data.startswith("v_sel:")  or data.startswith("v_step:")  or data == "v_finish" ):
+        cfg = await asyncio.to_thread(_get_poll_config)
+        if not cfg or not cfg[1]:
+            await query.answer("Голосование уже завершено!", show_alert=True)
+            return
 
     data = query.data
     user_id = query.from_user.id
@@ -543,11 +548,26 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         await query.answer()
         await _show_nomination_step(query, context, 1, send_new=True)
         return
+    if data == "v_change_votes":
+        await query.answer()
+        if query.message:
+            try:
+                await context.bot.delete_message(
+                    chat_id=query.message.chat_id,
+                    message_id=query.message.message_id,
+                )
+            except Exception:
+                logger.exception("Не удалось удалить сообщение при смене голосов")
+        await _show_nomination_step(query, context, 1, send_new=True)
+        return
 
     # Логика голосования в ЛС
     if data.startswith("v_sel:"):
         _, nom_id_str, cand_id_str = data.split(":")
         nom_id, cand_id = int(nom_id_str), int(cand_id_str)
+        if cand_id == user_id:
+            await query.answer("За себя голосовать нельзя!", show_alert=True)
+            return
 
         conn = get_db_connection()
         try:
@@ -624,7 +644,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             "<b> Спасибо! Твои голоса учтены!</b>"
             f"<blockquote>{'<br>'.join(summary_lines)}</blockquote>"
             "<tg-button-row>"
-            '<tg-button type="callback_data" data="v_start_new" style="primary">'
+            '<tg-button type="callback_data" data="v_change_votes" style="primary">'
             " Поменять голоса</tg-button>"
             "</tg-button-row>"
         )
@@ -644,6 +664,7 @@ async def _show_nomination_step(query, context, nom_id, send_new: bool = False):
     # Не экранируем POLL_NOMINATIONS, чтобы рендерились <tg-emoji>
     nom_name = POLL_NOMINATIONS.get(nom_id, "Голосование")
     pts = await asyncio.to_thread(_get_participants)
+    pts = [p for p in pts if p[0] != user_id]
 
     conn = get_db_connection()
     try:
