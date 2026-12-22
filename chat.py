@@ -8821,7 +8821,7 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
     chat_url = GROUP_CHAT_INVITE_LINK if GROUP_CHAT_INVITE_LINK else f'https://t.me/{GROUP_USERNAME_PLAIN}'
     keyboard = [
         [ InlineKeyboardButton('Добавить в группу', url='https://t.me/ElytraMLbot?startgroup=join'),
-            InlineKeyboardButton('Руководство', url='https://teletype.in/@meonimaw/3Qzuw4zfbwL'), ] ]
+            InlineKeyboardButton('Руководство', url='https://teletype.in/@meonimaw/ELYTRARUC'), ] ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     user_name = user.username or user.first_name or 'друг'
     message_text = (f'<b>Привет {user_name}!</b>\n''<blockquote>Это развлекательный бот\nФункционал постоянно пополняется, следи за обновлениями!</blockquote>')
