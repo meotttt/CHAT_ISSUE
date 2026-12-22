@@ -453,20 +453,21 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             else:
                 lines.append(f"• {safe_name}")
         rich_text = ("<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
-    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-   "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><\n>"
+            "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+            "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>\n"
+                     
             "<b><tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji> Список участников:</b>"
             f"<blockquote>{'<br>'.join(lines)}</blockquote>")
         sent = await send_rich_message(  bot_token=context.bot.token,  chat_id=user_id, html_content=rich_text, )
