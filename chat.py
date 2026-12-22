@@ -247,13 +247,12 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-    "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
    f"<b>Новогоднее голосование!</b>"
-        "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji></blockquote>"
+        "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></blockquote>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
         '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
@@ -289,23 +288,21 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
     reg_note = (" Регистрация при этом продолжается — можно записываться и сразу голосовать!"
         if cfg[0]
         else " Регистрация закрыта." )
-    group_html = (f"<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-    "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+    group_html = ("<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-   " <tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-    "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
                   
         f"<blockquote>Теперь каждый может выбрать лучших в каждой номинации "
         f"(от 1 до 3 человек). Голосование проходит анонимно в ЛС бота.{reg_note}</blockquote>"
@@ -313,25 +310,25 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
         f'<tg-button type="url" url="https://t.me/{context.bot.username}?start=vote">'
         "🗳 Перейти к голосованию</tg-button>"
         "</tg-button-row>")
+
+    
     await send_rich_message(  bot_token=context.bot.token, chat_id=update.effective_chat.id, html_content=group_html, message_thread_id=thread_id,)
     participants = await asyncio.to_thread(_get_participants)
-    dm_html = (f"<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-    "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+    dm_html = ("<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-   " <tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
                   
-    "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji> голосование началось"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji> голосование началось"
     
     
 
