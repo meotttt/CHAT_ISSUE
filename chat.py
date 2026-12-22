@@ -236,23 +236,23 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     poll_num = await asyncio.to_thread(_start_new_poll_db)
     thread_id = getattr(update.effective_message, "message_thread_id", None)
-    rich_html = (f"<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+    rich_html = ("<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+   "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
     "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-   " <tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-    "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
-    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   " <tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji> Новогоднее голосование!</b>"
+   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji> 
+   f"<b>Новогоднее голосование!</b>"
         "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji></blockquote>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
