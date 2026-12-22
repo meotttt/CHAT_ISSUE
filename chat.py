@@ -273,19 +273,18 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
     reg_note = (" Регистрация при этом продолжается — можно записываться и сразу голосовать!"
         if cfg[0]
         else " Регистрация закрыта." )
-    group_html = (f"
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>
-    <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+    group_html = (f"<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
+    "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+   " <tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
         f"<blockquote>Теперь каждый может выбрать лучших в каждой номинации "
         f"(от 1 до 3 человек). Голосование проходит анонимно в ЛС бота.{reg_note}</blockquote>"
         "<tg-button-row>"
