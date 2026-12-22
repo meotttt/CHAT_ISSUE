@@ -445,8 +445,25 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
         if added:
             dm_reg_html = (
-                "<b>🎄 Вы зарегистрировались на новогоднюю номинацию!</b>"
-                "<blockquote>Голосование начнется <b>24</b>, а регистрация закроется <b>31</b>!</blockquote>"
+           "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>\n"
+                
+                
+                "Вы зарегистрировались на новогоднюю номинацию!</b>"
+                "<blockquote>24 декабря • начало голосования!\n30 декабря • конец регистрации! Закрепление голосов\n31 декабря • конец и результаты голосования!</blockquote>"
             )
             sent_dm = await send_rich_message(
                 bot_token=context.bot.token,
@@ -454,14 +471,13 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 html_content=dm_reg_html,
             )
             if sent_dm:
-                msg = f"✅ Вы успешно записались на голосование!\nВсего кандидатов: {count}"
+                msg = f"Вы успешно зарегистрировались на голосование!"
             else:
                 msg = (
-                    f"✅ Вы записались! Всего кандидатов: {count}\n"
-                    "Чтобы получать уведомления в ЛС, откройте бота и нажмите /start."
-                )
+                    f" Вы зарегистрировались!\n"
+                    "Чтобы получать уведомления в ЛС, откройте бота и нажмите /start"  )
         else:
-            msg = f"❌ Вы вышли из списка кандидатов.\nОсталось кандидатов: {count}"
+            msg = f" Вы вышли из списка кандидатов"
 
         await query.answer(msg, show_alert=True)
         return
