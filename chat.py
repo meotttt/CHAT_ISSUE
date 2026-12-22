@@ -461,9 +461,12 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
            "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
            f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>\n"
                 
-                
-                f"\n<b>Вы зарегистрировались на новогоднюю номинацию!</b>"
-                f"<blockquote>24 декабря • начало голосования!/n30 декабря • конец регистрации! Закрепление голосов\n31 декабря • конец и результаты голосования!</blockquote>"  )
+                "<b>Вы зарегистрировались на новогоднюю номинацию!</b>"
+                "<blockquote>"
+                "24 декабря • начало голосования!<br>"
+                "30 декабря • конец регистрации! Закрепление голосов<br>"
+                "31 декабря • конец и результаты голосования!"
+                "</blockquote>"
             sent_dm = await send_rich_message(  bot_token=context.bot.token, chat_id=user_id,  html_content=dm_reg_html,  )
             if sent_dm:
                 msg = f"Вы успешно зарегистрировались на голосование!"
