@@ -113,14 +113,14 @@ BROADCAST_PRESET_INTERVALS = {
     240: "раз в 4 часа",
     720: "раз в 12 часов"}
 
-POLL_NOMINATIONS = { 1: "Душа компании 🌟",
-    2: "MVP Сезона 🏆",
-    3: "Главный шутник 😂",
-    4: "Надёжный защитник 🛡",
-    5: "Лучший стратег 🧠",
-    6: "Самый активный ⚡️",
-    7: "Открытие года ✨",
-    8: "Мистер/Мисс Тайна 👤"}
+POLL_NOMINATIONS = { 1: "Неудачник чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    2: "Злюка чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    3: "Любимка чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    4: "Кринжуля <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    5: "Глупец <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    6: "Бездельник <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    7: "Королева чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
+    8: "Король чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>"}
 
 VOTE_WIZARD_STATE = {} 
 def init_poll_tables():
@@ -565,8 +565,7 @@ async def _show_nomination_step(query, context, nom_id):
    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
     
     f"<b>{nom_name} {nom_id}/{len(POLL_NOMINATIONS)}</b>"
-        f"<blockquote><b>{nom_name}</b><br>"
-        "Выбери от 1 до 3 человек</blockquote>")
+        f"<blockquote>Выбери от 1 до 3 человек</blockquote>")
     
     btn_rows = ""
     current_row = []
