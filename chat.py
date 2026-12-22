@@ -263,42 +263,104 @@ async def poll_close_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
-    await asyncio.to_thread(_update_poll_config, False, True)
+
+    cfg = await asyncio.to_thread(_get_poll_config)
+    if not cfg or (not cfg[0] and not cfg[1]):
+        await update.effective_message.reply_text(
+            "Сначала запустите голосование командой /poll_setup."
+        )
+        return
+
+    poll_num = cfg[2]
+    # reg=None — НЕ закрываем регистрацию, она остаётся в текущем состоянии
+    await asyncio.to_thread(_update_poll_config, None, True)
     thread_id = getattr(update.effective_message, "message_thread_id", None)
-    group_html = ( "<b>🔥 Голосование началось!</b>"
-        "<blockquote>Регистрация закрыта. Теперь каждый может выбрать лучших "
-        "в каждой номинации (от 1 до 3 человек). "
-        "Голосование проходит анонимно в ЛС бота.</blockquote>"
+
+    reg_note = (
+        " Регистрация при этом продолжается — можно записываться и сразу голосовать!"
+        if cfg[0]
+        else " Регистрация закрыта."
+    )
+    group_html = (
+        f"<b>🔥 Голосование #{poll_num} началось!</b>"
+        f"<blockquote>Теперь каждый может выбрать лучших в каждой номинации "
+        f"(от 1 до 3 человек). Голосование проходит анонимно в ЛС бота.{reg_note}</blockquote>"
         "<tg-button-row>"
         f'<tg-button type="url" url="https://t.me/{context.bot.username}?start=vote">'
         "🗳 Перейти к голосованию</tg-button>"
-        "</tg-button-row>" )
-    await send_rich_message(   bot_token=context.bot.token,chat_id=update.effective_chat.id,   html_content=group_html, message_thread_id=thread_id, )
+        "</tg-button-row>"
+    )
+    await send_rich_message(
+        bot_token=context.bot.token,
+        chat_id=update.effective_chat.id,
+        html_content=group_html,
+        message_thread_id=thread_id,
+    )
+
     participants = await asyncio.to_thread(_get_participants)
-    dm_html = ("<b>🔥 Голосование началось!</b>"
-        "<blockquote>Регистрация завершена — теперь можно голосовать.<br>"
-        "Выберите от 1 до 3 человек в каждой номинации. "
-        "Голосование проходит анонимно.</blockquote>"
+    dm_html = (
+        f"<b>🔥 Голосование #{poll_num} началось!</b>"
+        "<blockquote>Выберите от 1 до 3 человек в каждой номинации. "
+        "Голосовать и менять свои голоса можно до окончания голосования.</blockquote>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="v_step:1" style="success">'
         "🚀 Начать голосование</tg-button>"
-        "</tg-button-row>" )
+        "</tg-button-row>"
+    )
+
     sent_ok = 0
     failed = []
     for p_id, full_name, username in participants:
-        sent = await send_rich_message(  bot_token=context.bot.token,chat_id=p_id, html_content=dm_html, )
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=p_id,
+            html_content=dm_html,
+        )
         if sent:
             sent_ok += 1
         else:
             label = f"{full_name} (@{username})" if username else str(full_name)
             failed.append(html.escape(label))
         await asyncio.sleep(0.05)
-    report_html = ("<b>📬 Уведомления участникам</b>"
-        f"<blockquote>Отправлено в ЛС: <b>{sent_ok} из {len(participants)}</b></blockquote>")
+
+    report_html = (
+        "<b>📬 Уведомления участникам</b>"
+        f"<blockquote>Отправлено в ЛС: <b>{sent_ok} из {len(participants)}</b></blockquote>"
+    )
     if failed:
-        report_html += ("<blockquote>Не удалось отправить (нужно нажать /start в ЛС бота):<br>"
-            f"{'<br>'.join(failed)}</blockquote>")
-    await send_rich_message( bot_token=context.bot.token,chat_id=update.effective_chat.id, html_content=report_html, message_thread_id=thread_id, )
+        report_html += (
+            "<blockquote>Не удалось отправить (нужно нажать /start в ЛС бота):<br>"
+            f"{'<br>'.join(failed)}</blockquote>"
+        )
+
+    await send_rich_message(
+        bot_token=context.bot.token,
+        chat_id=update.effective_chat.id,
+        html_content=report_html,
+        message_thread_id=thread_id,
+    )
+async def poll_close_reg_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        return
+
+    cfg = await asyncio.to_thread(_get_poll_config)
+    if not cfg or not cfg[0]:
+        await update.effective_message.reply_text("Регистрация сейчас не открыта.")
+        return
+
+    poll_num = cfg[2]
+    # Закрываем только регистрацию, voting оставляем без изменений
+    await asyncio.to_thread(_update_poll_config, False, None)
+
+    vote_note = (
+        "Голосование продолжается — можно голосовать и менять голоса."
+        if cfg[1]
+        else "Голосование ещё не запущено (/poll_start_voting)."
+    )
+    await update.effective_message.reply_text(
+        f"🔒 Регистрация в голосовании <b>#{poll_num}</b> закрыта.\n{vote_note}",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 def _get_user_votes_by_nomination(user_id: int) -> dict[int, list[str]]:
@@ -373,6 +435,15 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         else:
             await query.answer("Не могу отправить список в ЛС. Откройте бота и нажмите /start.", show_alert=True )
         return
+
+
+
+    if data.startswith("v_sel:") or data.startswith("v_step:") or data == "v_finish":
+        cfg = await asyncio.to_thread(_get_poll_config)
+        if not cfg or not cfg[1]:
+            await query.answer("Голосование уже завершено!", show_alert=True)
+            return
+  
     if data.startswith("v_sel:"):
         _, nom_id_str, cand_id_str = data.split(":")
         nom_id, cand_id = int(nom_id_str), int(cand_id_str)
@@ -9131,6 +9202,8 @@ def main():
     application.add_handler(CommandHandler("poll_setup", poll_setup_command))
     application.add_handler(CommandHandler("poll_start_voting", poll_open_voting_command))
     application.add_handler(CommandHandler("poll_results", poll_results_command))
+    application.add_handler(CommandHandler("poll_close_reg", poll_close_reg_command))
+
 
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
