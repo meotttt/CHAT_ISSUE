@@ -9045,6 +9045,7 @@ def main():
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
     application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
     application.job_queue.run_repeating(check_season_reset, interval=3600, first=3600, name="season_reset_hourly")
+    application.add_handler(CallbackQueryHandler(poll_callback_handler, pattern=r"^(poll_|v_)"))
     application.add_handler(CallbackQueryHandler(gameworld_settings_callback, pattern=r"^gw_(toggle|lock)_"))
     application.add_handler(CallbackQueryHandler(hero_up_callback, pattern=r"^hup_(yes|no):"))
     application.add_handler(CallbackQueryHandler(masterstvo_page_callback, pattern=r"^mast_p:"))
