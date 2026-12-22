@@ -605,11 +605,27 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             )
 
         finish_html = (
-            "<b>✅ Спасибо! Ваши голоса учтены.</b>"
-            f"<blockquote><b>Ваши голоса:</b><br>{'<br>'.join(summary_lines)}</blockquote>"
+           "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                  
+           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+           "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
+            
+            "<b> Спасибо! Твои голоса учтены!</b>"
+            f"<blockquote>{'<br>'.join(summary_lines)}</blockquote>"
             "<tg-button-row>"
             '<tg-button type="callback_data" data="v_start_new" style="primary">'
-            "🔄 Поменять голоса</tg-button>"
+            " Поменять голоса</tg-button>"
             "</tg-button-row>"
         )
         await query.answer("Голоса приняты!")
