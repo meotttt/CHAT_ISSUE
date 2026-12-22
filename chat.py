@@ -523,13 +523,24 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             html_content=rich_text,
         )
         if sent:
-            await query.answer("Список участников отправлен вам в ЛС!", show_alert=True)
+            is_private = (
+                query.message
+                and query.message.chat.type == "private"
+            )
+            if is_private:
+                await query.answer()
+            else:
+                await query.answer(
+                    "Список участников отправлен вам в ЛС!",
+                    show_alert=True,
+                )
         else:
             await query.answer(
                 "Не могу отправить список в ЛС. Откройте бота и нажмите /start.",
                 show_alert=True,
             )
         return
+
 
     # Проверка, что голосование активно для всех действий v_*
     if (
