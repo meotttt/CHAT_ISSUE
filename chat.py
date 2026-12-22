@@ -251,9 +251,9 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
-   f"/n<b>Новогоднее голосование! <tg-emoji emoji-id='5282946293910515187'>🔥</tg-emoji></b>"
-        "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></blockquote>"
-        "<b>Голосование будет запущено 24 декабря!</b>"
+   f"\n<b>Новогоднее голосование! <tg-emoji emoji-id='5282946293910515187'>🔥</tg-emoji></b>"
+        "<blockquote>Чтобы участвовать в голосовании регистрируйся по кнопке ниже <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></blockquote>"
+        "<b>Голосование начнется 24 декабря! </b>"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
         "</tg-button-row>" 
