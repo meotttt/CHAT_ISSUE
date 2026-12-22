@@ -442,6 +442,31 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
         pts = await asyncio.to_thread(_get_participants)
         count = len(pts)
+        # Лог в специальную группу
+        log_name = html.escape(str(display_name))
+        log_user = (
+            f"@{html.escape(str(query.from_user.username))}"
+            if query.from_user.username
+            else f"id: <code>{user_id}</code>"
+        )
+        action_text = (
+            "Зарегистрировался на голосование"
+            if added
+            else "Вышел из списка кандидатов"
+        )
+        log_html = (
+            f"<b>🗳 Лог голосования</b>"
+            f"<blockquote>"
+            f"{action_text}: <b>{log_name}</b> ({log_user})<br>"
+            f"Всего участников: <b>{count}</b>"
+            f"</blockquote>"
+        )
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=NOTIFY_LOG_CHAT_ID,
+            message_thread_id=NOTIFY_LOG_THREAD_ID,
+            html_content=log_html,
+        )
 
         if added:
             dm_reg_html = (
@@ -484,6 +509,12 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         pts = await asyncio.to_thread(_get_participants)
         if not pts:
             await query.answer("Список участников пока пуст.", show_alert=True)
+            return
+        if user_id not in {p[0] for p in pts}:
+            await query.answer(
+                "Чтобы посмотреть список участников, сначала зарегистрируйтесь!",
+                show_alert=True,
+            )
             return
 
         lines = []
