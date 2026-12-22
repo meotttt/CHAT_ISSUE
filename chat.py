@@ -388,33 +388,23 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         return
     data = query.data
     user_id = query.from_user.id
+    
     if data == "poll_reg":
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[0]:
             await query.answer("Регистрация уже закрыта!", show_alert=True)
             return
         display_name = query.from_user.first_name or query.from_user.username or "Участник"
-        added = await asyncio.to_thread(_toggle_participant, user_id,display_name, query.from_user.username )
+        added = await asyncio.to_thread(  _toggle_participant,user_id,  display_name,query.from_user.username,)
         pts = await asyncio.to_thread(_get_participants)
         count = len(pts)
         if added:
-            msg = f"Вы зарегистрированы в новогодней номинации!"
+            msg = f"Вы зарегистрированы на новогоднюю номинацию!"
         else:
-            msg = f"Вы выписались из регистрации"
+            msg = f"Вы отменили регистрацию в новогодней номинации!"
         await query.answer(msg, show_alert=True)
-        if query.message:
-            new_html = (f"<b><tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> Новогоднее голосование!</b>"
-        "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji></blockquote>"
-        "<b>Голосование начнется 24 декабря в 10:00 </b>"
-        "<tg-button-row>"
-        '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
-        '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
-        "</tg-button-row>"  )
-            try:
-                await edit_rich_message( bot_token=context.bot.token,   chat_id=query.message.chat_id,  message_id=query.message.message_id, html_content=new_html,)
-            except Exception:
-                logger.exception("Не удалось обновить счётчик участников голосования")
         return
+
     if data == "poll_list":
         pts = await asyncio.to_thread(_get_participants)
         if not pts:
