@@ -454,7 +454,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         action_text = (
             "Зарегистрировался на голосование"
             if added
-            else:
+                else:
             msg = "Вы уже зарегистрированы в голосовании!"
 
         )
