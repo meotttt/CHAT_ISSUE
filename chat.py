@@ -244,14 +244,9 @@ def _get_participants():
         conn.close()
 
 
-
-
-
-
 async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
-
     cfg = await asyncio.to_thread(_get_poll_config)
     if cfg and (cfg[0] or cfg[1]):
         is_reg, is_vote, poll_num = cfg
@@ -260,11 +255,11 @@ async def poll_setup_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
             f"Сначала завершите его командой /poll_close.",
             parse_mode=ParseMode.HTML )
         return
-
     poll_num = await asyncio.to_thread(_start_new_poll_db)
     thread_id = getattr(update.effective_message, "message_thread_id", None)
     rich_html = ( f"<b><tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> Новогоднее голосование!</b>"
         "<blockquote>Чтобы участвовать в голосовании зарегистрируйся по кнопке ниже <tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji></blockquote>"
+        "Голосование начнется 24 декабря в 10:00 по мск"
         "<tg-button-row>"
         '<tg-button type="callback_data" data="poll_reg" style="success">Зарегистроваться</tg-button>'
         '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
