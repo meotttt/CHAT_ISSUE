@@ -331,7 +331,7 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
     "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
    "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
+   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
     "<b>Голосование началось</b><tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji>"
     
 
@@ -466,7 +466,10 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 "24 декабря • начало голосования!<br>"
                 "30 декабря • конец регистрации! Закрепление голосов<br>"
                 "31 декабря • конец и результаты голосования!"
-                "</blockquote>")
+                "</blockquote>"
+                    "<tg-button-row>"
+        '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
+        "</tg-button-row>")
             
             sent_dm = await send_rich_message(  bot_token=context.bot.token, chat_id=user_id,  html_content=dm_reg_html,  )
             if sent_dm:
