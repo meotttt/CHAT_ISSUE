@@ -466,7 +466,8 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 "24 декабря • начало голосования!<br>"
                 "30 декабря • конец регистрации! Закрепление голосов<br>"
                 "31 декабря • конец и результаты голосования!"
-                "</blockquote>"
+                "</blockquote>")
+            
             sent_dm = await send_rich_message(  bot_token=context.bot.token, chat_id=user_id,  html_content=dm_reg_html,  )
             if sent_dm:
                 msg = f"Вы успешно зарегистрировались на голосование!"
