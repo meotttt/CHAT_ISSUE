@@ -660,17 +660,20 @@ async def _show_nomination_step(query, context, nom_id, send_new: bool = False):
     nav_btns = []
     if nom_id > 1:
         nav_btns.append(
-            f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">◀️ Назад</tg-button>'
+            f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">< Назад</tg-button>'
         )
     if nom_id < len(POLL_NOMINATIONS):
         nav_btns.append(
-            f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ▶️</tg-button>'
+            f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ></tg-button>'
         )
     else:
         nav_btns.append(
-            '<tg-button type="callback_data" data="v_finish" style="success">🏁 Завершить</tg-button>'
+            '<tg-button type="callback_data" data="v_finish" style="success"> <tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji> Завершить</tg-button>'
         )
 
+
+
+    
     btn_rows += f"<tg-button-row>{''.join(nav_btns)}</tg-button-row>"
 
     full_html = header_html + btn_rows
