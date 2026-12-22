@@ -340,7 +340,7 @@ async def poll_open_voting_command(update: Update, context: ContextTypes.DEFAULT
          "<b>Регистрация будет закрыта 30 декабря! Далее список участников будет сформирован!</b>"
 
         "<tg-button-row>"
-        '<tg-button type="callback_data" data="v_step:1" style="success">'
+        '<tg-button type="callback_data" data="v_start_new" style="success">'
         "Голосовать<tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji></tg-button>"
         "</tg-button-row>")
 
@@ -423,30 +423,55 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     if not query or not query.data:
         return
+
     data = query.data
     user_id = query.from_user.id
-    
+
     if data == "poll_reg":
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[0]:
             await query.answer("Регистрация уже закрыта!", show_alert=True)
             return
+
         display_name = query.from_user.first_name or query.from_user.username or "Участник"
-        added = await asyncio.to_thread(  _toggle_participant,user_id,  display_name,query.from_user.username,)
+        added = await asyncio.to_thread(
+            _toggle_participant,
+            user_id,
+            display_name,
+            query.from_user.username,
+        )
         pts = await asyncio.to_thread(_get_participants)
         count = len(pts)
+
         if added:
-            msg = f"Вы зарегистрированы на новогоднюю номинацию!"
+            dm_reg_html = (
+                "<b>🎄 Вы зарегистрировались на новогоднюю номинацию!</b>"
+                "<blockquote>Голосование начнется <b>24</b>, а регистрация закроется <b>31</b>!</blockquote>"
+            )
+            sent_dm = await send_rich_message(
+                bot_token=context.bot.token,
+                chat_id=user_id,
+                html_content=dm_reg_html,
+            )
+            if sent_dm:
+                msg = f"✅ Вы успешно записались на голосование!\nВсего кандидатов: {count}"
+            else:
+                msg = (
+                    f"✅ Вы записались! Всего кандидатов: {count}\n"
+                    "Чтобы получать уведомления в ЛС, откройте бота и нажмите /start."
+                )
         else:
-            msg = f"Вы отменили регистрацию в новогодней номинации!"
+            msg = f"❌ Вы вышли из списка кандидатов.\nОсталось кандидатов: {count}"
+
         await query.answer(msg, show_alert=True)
         return
 
     if data == "poll_list":
         pts = await asyncio.to_thread(_get_participants)
         if not pts:
-            await query.answer("Список участников пока пуст", show_alert=True)
+            await query.answer("Список участников пока пуст.", show_alert=True)
             return
+
         lines = []
         for _, full_name, username in pts:
             safe_name = html.escape(str(full_name))
@@ -454,69 +479,84 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 lines.append(f"• {safe_name} (@{html.escape(str(username))})")
             else:
                 lines.append(f"• {safe_name}")
-        rich_text = ("<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-            "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
-                     
-            "\n<tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji><b> Список участников:</b>"
-            f"<blockquote>{'<br>'.join(lines)}</blockquote>"
-            "<b>Голосование начнется 24 декабря! </b>")
 
-        sent = await send_rich_message(  bot_token=context.bot.token,  chat_id=user_id, html_content=rich_text, )
+        rich_text = (
+            f"<b>👥 Список участников ({len(pts)}):</b>"
+            f"<blockquote>{'<br>'.join(lines)}</blockquote>"
+        )
+        sent = await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=user_id,
+            html_content=rich_text,
+        )
         if sent:
             await query.answer("Список участников отправлен вам в ЛС!", show_alert=True)
         else:
-            await query.answer("Не могу отправить список в ЛС. Откройте бота и нажмите /start.", show_alert=True )
+            await query.answer(
+                "Не могу отправить список в ЛС. Откройте бота и нажмите /start.",
+                show_alert=True,
+            )
         return
 
-
-
-    if data.startswith("v_sel:") or data.startswith("v_step:") or data == "v_finish":
+    # Проверка, что голосование активно для всех действий v_*
+    if data == "v_start_new" or data.startswith("v_sel:") or data.startswith("v_step:") or data == "v_finish":
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[1]:
             await query.answer("Голосование уже завершено!", show_alert=True)
             return
-  
+
+    # Открытие нового сообщения с голосованием (сохраняет предыдущее сообщение)
+    if data == "v_start_new":
+        await query.answer()
+        await _show_nomination_step(query, context, 1, send_new=True)
+        return
+
+    # Логика голосования в ЛС
     if data.startswith("v_sel:"):
         _, nom_id_str, cand_id_str = data.split(":")
         nom_id, cand_id = int(nom_id_str), int(cand_id_str)
+
         conn = get_db_connection()
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s", (user_id, nom_id) )
+                cur.execute(
+                    "SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s",
+                    (user_id, nom_id),
+                )
                 selected = [r[0] for r in cur.fetchall()]
+
                 if cand_id in selected:
-                    cur.execute("DELETE FROM poll_votes WHERE voter_id = %s AND nomination_id = %s AND candidate_id = %s",(user_id, nom_id, cand_id))
+                    cur.execute(
+                        "DELETE FROM poll_votes WHERE voter_id = %s AND nomination_id = %s AND candidate_id = %s",
+                        (user_id, nom_id, cand_id),
+                    )
                     answer_text = "Голос убран"
                 else:
                     if len(selected) >= 3:
-                        await query.answer( "Максимум 3 человека в одной номинации!",show_alert=True )
+                        await query.answer(
+                            "Максимум 3 человека в одной номинации!",
+                            show_alert=True,
+                        )
                         return
-                    cur.execute("INSERT INTO poll_votes (voter_id, nomination_id, candidate_id) VALUES (%s, %s, %s)",  (user_id, nom_id, cand_id) )
+                    cur.execute(
+                        "INSERT INTO poll_votes (voter_id, nomination_id, candidate_id) VALUES (%s, %s, %s)",
+                        (user_id, nom_id, cand_id),
+                    )
                     answer_text = "Выбрано!"
             conn.commit()
         finally:
             conn.close()
+
         await query.answer(answer_text)
         await _show_nomination_step(query, context, nom_id)
         return
+
     if data.startswith("v_step:"):
         nom_id = int(data.split(":")[1])
         await query.answer()
         await _show_nomination_step(query, context, nom_id)
         return
+
     if data == "v_finish":
         votes_by_nom = await asyncio.to_thread(_get_user_votes_by_nomination, user_id)
         summary_lines = []
@@ -526,69 +566,98 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 chosen_text = ", ".join(html.escape(name) for name in chosen)
             else:
                 chosen_text = "<i>не выбрано</i>"
-            summary_lines.append( f"<b>{nid}. {html.escape(nom_name)}</b> — {chosen_text}")
-        finish_html = ("<b>✅ Спасибо! Ваши голоса учтены.</b>"
-            f"<blockquote><b>Ваши голоса:</b><br>{'<br>'.join(summary_lines)}</blockquote>")
+            # nom_name не экранируем, чтобы срабатывал <tg-emoji>
+            summary_lines.append(
+                f"<b>{nid}. {nom_name}</b> — {chosen_text}"
+            )
+
+        finish_html = (
+            "<b>✅ Спасибо! Ваши голоса учтены.</b>"
+            f"<blockquote><b>Ваши голоса:</b><br>{'<br>'.join(summary_lines)}</blockquote>"
+            "<tg-button-row>"
+            '<tg-button type="callback_data" data="v_start_new" style="primary">'
+            "🔄 Поменять голоса</tg-button>"
+            "</tg-button-row>"
+        )
         await query.answer("Голоса приняты!")
         if query.message:
-            await edit_rich_message( bot_token=context.bot.token,  chat_id=query.message.chat_id, message_id=query.message.message_id,html_content=finish_html)
+            await edit_rich_message(
+                bot_token=context.bot.token,
+                chat_id=query.message.chat_id,
+                message_id=query.message.message_id,
+                html_content=finish_html,
+            )
         return
 
 
-async def _show_nomination_step(query, context, nom_id):
-    if not query.message:
-        return
+async def _show_nomination_step(query, context, nom_id, send_new: bool = False):
     user_id = query.from_user.id
-    nom_name = html.escape(POLL_NOMINATIONS.get(nom_id, "Голосование"))
+    # Не экранируем POLL_NOMINATIONS, чтобы рендерились <tg-emoji>
+    nom_name = POLL_NOMINATIONS.get(nom_id, "Голосование")
     pts = await asyncio.to_thread(_get_participants)
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute( "SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s", (user_id, nom_id), )
+            cur.execute(
+                "SELECT candidate_id FROM poll_votes WHERE voter_id = %s AND nomination_id = %s",
+                (user_id, nom_id),
+            )
             voted_ids = {r[0] for r in cur.fetchall()}
     finally:
         conn.close()
-    header_html = ( "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
-    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-   "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-    "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-   "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>"
-    
-    f"<b>{nom_name} {nom_id}/{len(POLL_NOMINATIONS)}</b>"
-        f"<blockquote>Выбери от 1 до 3 человек</blockquote>")
-    
+
+    header_html = (
+        f"<b>📍 Номинация {nom_id}/{len(POLL_NOMINATIONS)}</b>"
+        f"<blockquote><b>{nom_name}</b><br>"
+        "Выберите от 1 до 3 человек. Нажмите ещё раз, чтобы снять выбор.</blockquote>"
+    )
+
     btn_rows = ""
     current_row = []
     for p_id, p_name, _ in pts:
         safe_name = html.escape(str(p_name))
         style_attr = ' style="success"' if p_id in voted_ids else ""
-        current_row.append( f'<tg-button type="callback_data" data="v_sel:{nom_id}:{p_id}"{style_attr}>'
-            f"{safe_name}</tg-button>")
+        current_row.append(
+            f'<tg-button type="callback_data" data="v_sel:{nom_id}:{p_id}"{style_attr}>'
+            f"{safe_name}</tg-button>"
+        )
         if len(current_row) == 2:
             btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
             current_row = []
     if current_row:
         btn_rows += f"<tg-button-row>{''.join(current_row)}</tg-button-row>"
+
     nav_btns = []
     if nom_id > 1:
-        nav_btns.append( f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">< Назад</tg-button>'  )
+        nav_btns.append(
+            f'<tg-button type="callback_data" data="v_step:{nom_id - 1}">◀️ Назад</tg-button>'
+        )
     if nom_id < len(POLL_NOMINATIONS):
-        nav_btns.append(f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ></tg-button>' )
+        nav_btns.append(
+            f'<tg-button type="callback_data" data="v_step:{nom_id + 1}" style="primary">Далее ▶️</tg-button>'
+        )
     else:
-        nav_btns.append( '<tg-button type="callback_data" data="v_finish" style="success">Завершить</tg-button>')
-    btn_rows += f"<tg-button-row>{''.join(nav_btns)}</tg-button-row>"
-    await edit_rich_message( bot_token=context.bot.token,  chat_id=query.message.chat_id, message_id=query.message.message_id, html_content=header_html + btn_rows)
+        nav_btns.append(
+            '<tg-button type="callback_data" data="v_finish" style="success">🏁 Завершить</tg-button>'
+        )
 
+    btn_rows += f"<tg-button-row>{''.join(nav_btns)}</tg-button-row>"
+
+    full_html = header_html + btn_rows
+    if send_new:
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=user_id,
+            html_content=full_html,
+        )
+    elif query.message:
+        await edit_rich_message(
+            bot_token=context.bot.token,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+            html_content=full_html,
+        )
 
 async def poll_results_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
