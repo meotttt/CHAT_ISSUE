@@ -514,7 +514,7 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
            "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
            "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
             
-            f"<tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji>Список участников ({len(pts)}):</b>"
+            f"<tg-emoji emoji-id='5373322520466317639'>🔥</tg-emoji><b>Список участников ({len(pts)}):</b>"
             f"<blockquote>{'<br>'.join(lines)}</blockquote>"
         )
         sent = await send_rich_message(
@@ -8665,10 +8665,28 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
     if chat:
         await asyncio.to_thread( remember_broadcast_chat,  chat.id,  chat.type,  chat.title or chat.username or chat.first_name )
     if context.args and context.args[0] == "vote":
-        _, is_vote = _get_poll_config()
-        if not is_vote:
-            await update.message.reply_text("Голосование еще не началось или уже закрыто.")
+        cfg = await asyncio.to_thread(_get_poll_config)
+        if not cfg or not cfg[1]:
+            await update.effective_message.reply_text(
+                "Голосование еще не началось или уже закрыто."
+            )
             return
+
+        # Запускаем голосование новым сообщением
+        rich_html = (
+            "<b>🗳 Добро пожаловать в анонимное голосование!</b>"
+            "<blockquote>Нажми кнопку ниже, чтобы начать.</blockquote>"
+            "<tg-button-row>"
+            '<tg-button type="callback_data" data="v_start_new" style="success">🚀 Начать</tg-button>'
+            "</tg-button-row>"
+        )
+        await send_rich_message(
+            bot_token=context.bot.token,
+            chat_id=update.effective_user.id,
+            html_content=rich_html,
+        )
+        return
+
         
         # Запускаем первую номинацию
         html = "<b>🗳 Добро пожаловать в анонимное голосование!</b>\nНажми кнопку ниже, чтобы начать."
