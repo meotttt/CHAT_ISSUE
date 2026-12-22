@@ -471,8 +471,8 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
            f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji>\n"
                      
             "<b><tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji> Список участников:</b>"
-            f"<blockquote>{'<br>'.join(lines)}</blockquote>")
-            "<b>Голосование начнется 24 декабря! </b>"
+            f"<blockquote>{'<br>'.join(lines)}</blockquote>"
+            "<b>Голосование начнется 24 декабря! </b>")
 
         sent = await send_rich_message(  bot_token=context.bot.token,  chat_id=user_id, html_content=rich_text, )
         if sent:
