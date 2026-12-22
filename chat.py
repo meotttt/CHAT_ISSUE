@@ -444,70 +444,71 @@ async def poll_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         )
         pts = await asyncio.to_thread(_get_participants)
         count = len(pts)
-        # Лог в специальную группу
-        log_name = html.escape(str(display_name))
-        log_user = (
-            f"@{html.escape(str(query.from_user.username))}"
-            if query.from_user.username
-            else f"id: <code>{user_id}</code>"
-        )
-        action_text = (
-            "Зарегистрировался на голосование"
-            if added
-        else:
-            msg = "Вы уже зарегистрированы в голосовании!"
-
-        )
-        log_html = (
-            f"<b>🗳 Лог голосования</b>"
-            f"<blockquote>"
-            f"{action_text}: <b>{log_name}</b> ({log_user})<br>"
-            f"Всего участников: <b>{count}</b>"
-            f"</blockquote>"
-        )
-        await send_rich_message(
-            bot_token=context.bot.token,
-            chat_id=NOTIFY_LOG_CHAT_ID,
-            message_thread_id=NOTIFY_LOG_THREAD_ID,
-            html_content=log_html,
-        )
 
         if added:
+            # Лог в специальную группу (только при первой регистрации)
+            log_name = html.escape(str(display_name))
+            log_user = (
+                f"@{html.escape(str(query.from_user.username))}"
+                if query.from_user.username
+                else f"id: <code>{user_id}</code>"
+            )
+            log_html = (
+                "<b>🗳 Лог голосования</b>"
+                "<blockquote>"
+                f"Зарегистрировался на голосование: <b>{log_name}</b> ({log_user})<br>"
+                f"Всего участников: <b>{count}</b>"
+                "</blockquote>"
+            )
+            await send_rich_message(
+                bot_token=context.bot.token,
+                chat_id=NOTIFY_LOG_CHAT_ID,
+                message_thread_id=NOTIFY_LOG_THREAD_ID,
+                html_content=log_html,
+            )
+
             dm_reg_html = (
-           "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
-                  
-           "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
-           "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
-           f"<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
-                
+                "<tg-emoji emoji-id='5283209111549293224'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5285072418686150966'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5282861348047334186'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5283248212931554495'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5283096162499342388'>🔥</tg-emoji>"
+                "<tg-emoji emoji-id='5285493956841352582'>🔥</tg-emoji><br>"
                 "<b>Вы зарегистрировались на новогоднюю номинацию!</b>"
                 "<blockquote>"
                 "24 декабря • начало голосования!<br>"
                 "30 декабря • конец регистрации! Закрепление голосов<br>"
                 "31 декабря • конец и результаты голосования!"
-                "</blockquote>")
-            
-            sent_dm = await send_rich_message(  bot_token=context.bot.token, chat_id=user_id,  html_content=dm_reg_html,  )
+                "</blockquote>"
+                "<tg-button-row>"
+                '<tg-button type="callback_data" data="poll_list">Участники</tg-button>'
+                "</tg-button-row>"
+            )
+            sent_dm = await send_rich_message(
+                bot_token=context.bot.token,
+                chat_id=user_id,
+                html_content=dm_reg_html,
+            )
             if sent_dm:
-                msg = f"Вы успешно зарегистрировались на голосование!"
+                msg = "Вы успешно зарегистрировались на голосование!"
             else:
-                msg = ( f" Вы зарегистрировались!\n"
-                    "Чтобы получать уведомления в ЛС, откройте бота и нажмите /start"  )
+                msg = (
+                    "Вы зарегистрировались!\n"
+                    "Чтобы получать уведомления в ЛС, откройте бота и нажмите /start"
+                )
         else:
-            msg = f" Вы вышли из списка кандидатов"
+            msg = "Вы уже зарегистрированы в голосовании!"
 
         await query.answer(msg, show_alert=True)
         return
+
 
     if data == "poll_list":
         pts = await asyncio.to_thread(_get_participants)
