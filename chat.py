@@ -517,6 +517,65 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
                 e,
             )
         raise ApplicationHandlerStop
+_BOT_STOP_ENABLED_CACHE: bool | None = None
+
+def _is_bot_stop_enabled_db() -> bool:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT value FROM system_settings WHERE key = 'bot_stop_enabled'"
+            )
+            row = cur.fetchone()
+            if not row or row[0] is None:
+                return True  # По умолчанию команда разрешена
+            return str(row[0]).strip().lower() in ("1", "true", "yes", "on")
+    finally:
+        conn.close()
+
+def _set_bot_stop_enabled_db(enabled: bool):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO system_settings (key, value)
+                VALUES ('bot_stop_enabled', %s)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+                """,
+                ("1" if enabled else "0",),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    if await handle_bot_stop_toggle_command(update, context):
+        return
+
+async def handle_bot_stop_toggle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    global _BOT_STOP_ENABLED_CACHE
+    message = update.effective_message
+    if not message or not message.from_user or not message.text:
+        return False
+
+    m = re.match(r"^([+-])\s*бот\s+стоп$", message.text.strip(), flags=re.IGNORECASE)
+    if not m:
+        return False
+
+    if message.from_user.id != ADMIN_ID:
+        await message.reply_text("❌ Только администратор может использовать эту команду.")
+        return True
+
+    sign = m.group(1)
+    enabled = (sign == "+")
+    await asyncio.to_thread(_set_bot_stop_enabled_db, enabled)
+    _BOT_STOP_ENABLED_CACHE = enabled
+
+    if enabled:
+        await message.reply_text("✅ Команда <b>бот стоп</b> разрешена для всех.", parse_mode=ParseMode.HTML)
+    else:
+        await message.reply_text("🚫 Команда <b>бот стоп</b> запрещена для всех.", parse_mode=ParseMode.HTML)
+    return True
 
 
 
@@ -530,6 +589,12 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
     m = re.match(r"^бот\s+стоп(?:\s+(.+))?$", text_clean, flags=re.IGNORECASE)
     if not m:
         return False
+    global _BOT_STOP_ENABLED_CACHE
+    if _BOT_STOP_ENABLED_CACHE is None:
+        _BOT_STOP_ENABLED_CACHE = await asyncio.to_thread(_is_bot_stop_enabled_db)
+    if not _BOT_STOP_ENABLED_CACHE and message.from_user.id != ADMIN_ID:
+        await message.reply_text("🚫 Команда «бот стоп» сейчас отключена администратором.")
+        return True
 
     raw_arg = m.group(1)
     target = await _resolve_target_user(message, raw_arg)
@@ -9532,6 +9597,10 @@ async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_
 async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await handle_account_privacy_command(update, context):
         return
+
+    if await handle_bot_stop_toggle_command(update, context):
+        return
+
     if await handle_bot_stop_command(update, context):
         return
     if await handle_account_profile_routing(update, context):
