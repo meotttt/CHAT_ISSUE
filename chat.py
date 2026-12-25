@@ -6947,7 +6947,7 @@ async def handle_bag(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "<blockquote>Ваша сумка пока пуста</blockquote>" )
     else:
         msg_text = "<b>👝 Сумка</b>" + "".join(items)
-    keyboard_rows = [[InlineKeyboardButton("🛍 Магазин", callback_data="back_to_shop"), InlineKeyboardButton("< Назад", callback_data="back_to_moba_profile" )]]
+    keyboard_rows = [[InlineKeyboardButton("< Назад", callback_data="back_to_moba_profile" ), InlineKeyboardButton("🛍 Магазин", callback_data="back_to_shop")]]
     rich_html = msg_text + inline_rows_to_rich_html(keyboard_rows)
     if query.message.photo:
         sent = await send_rich_message(
