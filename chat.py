@@ -452,6 +452,64 @@ async def handle_account_privacy_command(update: Update, context: ContextTypes.D
         await message.reply_text("🔓 Ваш аккаунт открыт для всех")
     return True
 
+async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global _BOT_STOP_CACHE
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat:
+        return
+    if message.chat.type not in ("group", "supergroup"):
+        return
+
+    sender = message.from_user
+    uname_low = (sender.username or "").lower() or None
+    fname = sender.first_name or ""
+
+    # Кэшируем username/имя только если они новые или изменились
+    if _USER_CACHE_MEM.get(sender.id) != (uname_low, fname):
+        _USER_CACHE_MEM[sender.id] = (uname_low, fname)
+        await asyncio.to_thread(_upsert_user_cache, sender.id, uname_low, fname)
+
+    # Ленивая загрузка правил из БД один раз
+    if _BOT_STOP_CACHE is None:
+        _BOT_STOP_CACHE = await asyncio.to_thread(_load_bot_stop_cache_db)
+
+    blockers = _BOT_STOP_CACHE.get(sender.id)
+    if not blockers:
+        return
+
+    hit = False
+
+    # 1. Проверка реплая
+    reply = message.reply_to_message
+    if reply and reply.from_user and reply.from_user.id in blockers:
+        hit = True
+
+    # 2. Проверка text_mention (упоминания без @username)
+    if not hit:
+        all_entities = list(message.entities or ()) + list(message.caption_entities or ())
+        for ent in all_entities:
+            if ent.type == "text_mention" and ent.user and ent.user.id in blockers:
+                hit = True
+                break
+
+    # 3. Проверка @username в тексте или подписи
+    if not hit:
+        text = message.text or message.caption or ""
+        mentions = {x.lower() for x in re.findall(r"@([A-Za-z0-9_]{3,32})", text)}
+        if mentions:
+            blocker_usernames = await asyncio.to_thread(_get_usernames_for_ids, blockers)
+            if mentions & blocker_usernames:
+                hit = True
+
+    if hit:
+        try:
+            await message.delete()
+        except Exception:
+            logger.warning(
+                "Не удалось удалить сообщение по правилу бот стоп (проверь права админа на удаление сообщений)"
+            )
+        raise ApplicationHandlerStop
+
 
 async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     global _BOT_STOP_CACHE
