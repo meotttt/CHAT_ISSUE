@@ -6454,9 +6454,11 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         await query.answer()
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
-        keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
+        keyboard_on_success = [[InlineKeyboardButton("Купить ещё", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
+
 
     user = await asyncio.to_thread(get_moba_user, user_id)
     user = await check_shop_reset(user)  # Обновляем лимиты магазина
@@ -6611,7 +6613,8 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         item_type = data.split("_")[2]
         result_message = await handle_shop_purchase(query, user, item_type)
         final_text = f"{result_message}\n"
-        keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
+        keyboard_on_success = [[InlineKeyboardButton("Купить ещё", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, final_text, keyboard_on_success)
         return
 
@@ -6622,7 +6625,8 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     if data.startswith("buy_pack_"):
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
-        keyboard_on_success = [[InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")]]
+        keyboard_on_success = [[InlineKeyboardButton("🔁 Купить ещё", callback_data=f"buy_pack_{pack_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
     await query.answer("Неизвестное действие.", show_alert=True)
