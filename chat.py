@@ -6618,10 +6618,53 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         item_type = data.split("_")[2]
         result_message = await handle_shop_purchase(query, user, item_type)
         final_text = f"{result_message}\n"
-        keyboard_on_success = [[InlineKeyboardButton("Купить ещё", callback_data=f"do_buy_{item_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")],]
+
+        # Проверяем, прошла ли покупка успешно
+        is_success = "❌" not in str(result_message) and "недостаточно" not in str(result_message).lower()
+
+        if is_success:
+            await query.answer("Покупка совершена!", show_alert=True)
+        else:
+            await query.answer()
+
+        # Загружаем обновлённые лимиты и баланс пользователя
+        fresh_user = await asyncio.to_thread(get_moba_user, user_id)
+        coins = fresh_user.get("coins", 0)
+        can_buy_more = False
+
+        if is_success:
+            if item_type == "booster":
+                can_buy_more = (
+                    fresh_user.get("bought_booster_today", 0) < SHOP_BOOSTER_DAILY_LIMIT
+                    and coins >= 2500
+                )
+            elif item_type == "luck":
+                can_buy_more = (
+                    fresh_user.get("bought_luck_week", 0) < SHOP_LUCK_WEEKLY_LIMIT
+                    and coins >= 5000
+                )
+            elif item_type == "protect":
+                can_buy_more = (
+                    fresh_user.get("bought_protection_week", 0) < SHOP_PROTECT_WEEKLY_LIMIT
+                    and coins >= 5000
+                )
+
+        # Кнопки в один ряд: красная «Купить ещё» (если можно) + «🛍 В МАГАЗИН»
+        buttons_row = []
+        if can_buy_more:
+            buttons_row.append(
+                InlineKeyboardButton(
+                    "Купить ещё",
+                    callback_data=f"do_buy_{item_type}",
+                    api_kwargs={"style": "danger"},
+                )
+            )
+        buttons_row.append(InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop"))
+
+        keyboard_on_success = [buttons_row]
         await _edit_or_send_rich(query, context, final_text, keyboard_on_success)
         return
+
 
     if data == "back_to_shop":
         await shop(update, context)
