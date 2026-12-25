@@ -484,7 +484,7 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
     if not blockers:
         return
 
-       hit_blocker_id = None
+    hit_blocker_id = None
 
     # 1. Проверка реплая на заблокировавшего пользователя
     reply = message.reply_to_message
