@@ -6297,12 +6297,14 @@ async def shop(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user, pack_type: str):
     user_id = user['user_id']
-    is_admin = (user_id == ADMIN_ID)  # Проверка на админа
+    is_admin = (user_id == ADMIN_ID)
     price = PACK_PRICES.get(pack_type)
+    diamond_emoji = "<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>"
     if not price:
-        return "💢 <b>Неизвестный тип набора</b>"  # Удалил "style", он не нужен здесь
+        return "<b>💢 Неизвестный тип набора</b>"
     if not is_admin and user["diamonds"] < price:
-        return f"<b>💢 Покупка не совершена</b>\n<blockquote><tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  Не хватает алмазов!</blockquote>"
+        return ("<b>💢 Покупка не совершена</b>"
+            f"<blockquote>{diamond_emoji} Не хватает алмазов!</blockquote>")
     if not is_admin:
         user["diamonds"] -= price
     await asyncio.to_thread(save_moba_user, user)
@@ -6311,52 +6313,43 @@ async def handle_pack_purchase(query: CallbackQuery, context: ContextTypes.DEFAU
     initial_owned_card_ids = {c['card_id'] for c in inventory}
     current_pack_owned_card_ids = initial_owned_card_ids.copy()
     for _ in range(CARDS_PER_PACK):
-        possible_card_ids = [
-            card_id for card_id, rarity_name in FIXED_CARD_RARITIES.items()
-            if rarity_name in PACK_RARITIES_MAP.get(pack_type, []) ]
-
+        possible_card_ids = [card_id for card_id, rarity_name in FIXED_CARD_RARITIES.items()
+            if rarity_name in PACK_RARITIES_MAP.get(pack_type, [])]
         if not possible_card_ids:
             chosen_card_id = random.choice(list(CARDS.keys()))
         else:
-            chosen_card_id = random.choice(possible_card_ids)  # Первая попытка выбора
+            chosen_card_id = random.choice(possible_card_ids)
             was_initially_repeat = chosen_card_id in current_pack_owned_card_ids
             if was_initially_repeat:
-                if random.random() < 0.40:  # 40% шанс на замену повторки
-                    unowned_of_this_rarity = [
-                        cid for cid in possible_card_ids
-                        if cid not in current_pack_owned_card_ids ]
+                if random.random() < 0.40:
+                    unowned_of_this_rarity = [ cid for cid in possible_card_ids if cid not in current_pack_owned_card_ids ]
                     if unowned_of_this_rarity:
                         chosen_card_id = random.choice(unowned_of_this_rarity)
-                        was_initially_repeat = False  # Теперь эта карта не повторка
-        is_repeat = chosen_card_id in current_pack_owned_card_ids  # Проверка с учетом уже выпавших в этом паке
+                        was_initially_repeat = False
+        is_repeat = chosen_card_id in current_pack_owned_card_ids
         current_pack_owned_card_ids.add(chosen_card_id)
         chosen_rarity = FIXED_CARD_RARITIES.get(chosen_card_id, "regular card")
         card_info = CARDS[chosen_card_id]
         card_stats = generate_card_stats(chosen_rarity, card_info, is_repeat=is_repeat)
-        await asyncio.to_thread(add_card_to_inventory, user_id, {
-            "card_id": chosen_card_id,
-            "name": card_info["name"],
-            "collection": card_info.get("collection", " "),
-            "rarity": chosen_rarity,
-            "bo": card_stats["bo"],
-            "points": card_stats["points"],
-            "diamonds": card_stats["diamonds"]})
-
-        gained_cards_info.append({
-            "name": card_info["name"],
-            "rarity": chosen_rarity,
-            "diamonds_gained": card_stats["diamonds"],
-            "is_repeat": is_repeat   })
+        await asyncio.to_thread(add_card_to_inventory, user_id, { "card_id": chosen_card_id,   "name": card_info["name"], "collection": card_info.get("collection", " "),  "rarity": chosen_rarity,  "bo": card_stats["bo"], "points": card_stats["points"], "diamonds": card_stats["diamonds"] })
+        gained_cards_info.append({ "name": card_info["name"], "rarity": chosen_rarity, "diamonds_gained": card_stats["diamonds"],"is_repeat": is_repeat,})
         if is_repeat:
             user["diamonds"] += card_stats["diamonds"]
             await asyncio.to_thread(save_moba_user, user)
-    result_message = f"<b>🧧 Набор приобретен!</b>\n\n"
-    result_message += "Вы получили:\n"
+    cards_lines = []
     for card_data in gained_cards_info:
-        repeat_text = f" <i>Повторка +{card_data['diamonds_gained']} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> </i>" if card_data['is_repeat'] else ""
-        result_message += f"<blockquote>• <b>{card_data['name']}</b> ({card_data['rarity']}){repeat_text}</blockquote>\n"
-    price_text = "0 <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  (Бесплатно для Создателя 🎁)" if is_admin else f"{price} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> "
-    result_message += f"\n<b>Списано: {price_text}</b>"
+        card_name_safe = html.escape(str(card_data['name']))
+        rarity_safe = html.escape(str(card_data['rarity']))
+        if card_data['is_repeat']:
+            repeat_text = f" <i>(Повторка: +{card_data['diamonds_gained']} {diamond_emoji})</i>"
+        else:
+            repeat_text = ""
+        cards_lines.append(f"• <b>{card_name_safe}</b> ({rarity_safe}){repeat_text}")
+    price_text = (f"0 {diamond_emoji} (Бесплатно для Создателя 🎁)"  if is_admin else f"{price} {diamond_emoji}" )
+    result_message = ("<b>🧧 Набор приобретен!</b><br>"
+        "Вы получили:<br>"
+        f"<blockquote>{'<br>'.join(cards_lines)}</blockquote>"
+        f"<b>Списано:</b> {price_text}")
     return result_message
 
 
@@ -6436,19 +6429,31 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             "3": {"name": "Exclusive pack (3★)", "price": 1600},
             "4": {"name": "Epic pack (4★)", "price": 2100},
             "5": {"name": "Collectible pack (5★)", "price": 3000},
-            "ltd": {"name": "LIMITED pack (Эксклюзив)", "price": 5000},}
+            "ltd": {"name": "LIMITED pack (Эксклюзив)", "price": 5000},
+        }
         info = pack_info.get(pack_type, {"name": "Неизвестный набор", "price": 0})
         is_admin = (user_id == ADMIN_ID)
-        price_display = "0 <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  (Бесплатно для Создателя 🎁)" if is_admin else f"{info['price']} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> "
+        diamond_emoji = "<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>"
+        price_display = (
+            f"0 {diamond_emoji} (Бесплатно для Создателя 🎁)"
+            if is_admin
+            else f"{info['price']} {diamond_emoji}"
+        )
         confirm_text = (
-            f"<b>🛍 Подтверждение покупки набора</b>\n"
-            f"<blockquote>• Набор: <b>{info['name']}</b></blockquote>\n"
-            f"<blockquote>• Стоимость: <b>{price_display}</b></blockquote>\n"
-            f"<i>Карты будут мгновенно добавлены в ваш инвентарь!</i>")
-        kb = [[InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"}),
-            InlineKeyboardButton("Отмена", callback_data="shop_packs"), ]]
+            "<b>🛍 Подтверждение покупки набора</b>"
+            f"<blockquote>• Набор: <b>{html.escape(info['name'])}</b><br>"
+            f"• Стоимость: <b>{price_display}</b></blockquote>"
+            "<i>Карты будут мгновенно добавлены в ваш инвентарь!</i>"
+        )
+        kb = [
+            [
+                InlineKeyboardButton("Купить", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"}),
+                InlineKeyboardButton("Отмена", callback_data="shop_packs"),
+            ]
+        ]
         await _edit_or_send_rich(query, context, confirm_text, kb)
         return
+
 
     if data and data.startswith("do_buy_pack_"):
         await query.answer()
@@ -6672,29 +6677,35 @@ def inline_rows_to_rich_html(rows) -> str:
     parts = []
     allowed_styles = {"success", "danger", "primary", "link"}
     for row in rows:
+        if isinstance(row, InlineKeyboardButton):
+            row = [row]
         buttons_html = []
         for btn in row:
-            label = html.escape(btn.text, quote=True)
+            raw_text = str(getattr(btn, "text", "") or "")
+            label = html.escape(raw_text, quote=True)
+            label = re.sub(
+                r"&lt;tg-emoji\s+emoji-id=['\"](\d+)['\"]&gt;(.*?)&lt;/tg-emoji&gt;",
+                r"<tg-emoji emoji-id='\1'>\2</tg-emoji>",
+                label,
+                flags=re.IGNORECASE )
             extra = getattr(btn, "api_kwargs", None) or {}
             btn_style = extra.get("style")
             style_attr = f' style="{btn_style}"' if btn_style in allowed_styles else ""
-            if btn.callback_data:
-                data = html.escape(btn.callback_data, quote=True)
-                button_html = (
-                    f'<tg-button type="callback_data" data="{data}"{style_attr}>'
+            if getattr(btn, "callback_data", None):
+                data = html.escape(str(btn.callback_data), quote=True)
+                button_html = (  f'<tg-button type="callback_data" data="{data}"{style_attr}>'
                     f'{label}</tg-button>' )
-            elif btn.url:
-                url = html.escape(btn.url, quote=True)
-                button_html = (
-                    f'<tg-button type="url" url="{url}"{style_attr}>'
-                    f'{label}</tg-button>' )
+            elif getattr(btn, "url", None):
+                url = html.escape(str(btn.url), quote=True)
+                button_html = ( f'<tg-button type="url" url="{url}"{style_attr}>'
+                    f'{label}</tg-button>')
             else:
                 continue
             buttons_html.append(button_html)
         if buttons_html:
-            parts.append(
-                f'<tg-button-row>{"".join(buttons_html)}</tg-button-row>'  )
+            parts.append(f'<tg-button-row>{"".join(buttons_html)}</tg-button-row>')
     return "".join(parts)
+
 
 
 async def edit_rich_message( bot_token: str, chat_id: int | str, message_id: int,  html_content: str,) -> dict | bool | None:
@@ -6850,6 +6861,7 @@ async def shop_packs_diamonds(query, user):
     message_id = query.message.message_id
     user_id = user["user_id"]
     diamonds = user.get("diamonds", 0)
+    diamond_emoji = '<tg-emoji emoji-id="5267077867220547369">💎</tg-emoji>'
     text = ("<b>🧧 Наборы</b>\n"
         "<blockquote><i>Каждый набор содержит 3 карточки определенной редкости. Шанс на повторки снижен на 40%</i></blockquote>\n\n"
         f"<b>Текущий баланс • {user['diamonds']}<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> </b>")
