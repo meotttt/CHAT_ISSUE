@@ -534,6 +534,7 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
                     message_thread_id=getattr(message, "message_thread_id", None),
                     text="<tg-emoji emoji-id='5291966640060147778'>🔥</tg-emoji> Ты не можешь реплить и отмечать этого пользователя",
                     reply_to_message_id=message.message_id,
+                    parse_mode=ParseMode.HTML, 
                     allow_sending_without_reply=True,
                 )
             except Exception as e:
