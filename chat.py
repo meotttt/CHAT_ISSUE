@@ -575,8 +575,6 @@ def _set_bot_stop_enabled_db(enabled: bool):
     finally:
         conn.close()
 
-    if await handle_bot_stop_toggle_command(update, context):
-        return
 
 async def handle_bot_stop_toggle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     global _BOT_STOP_ENABLED_CACHE
