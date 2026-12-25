@@ -594,7 +594,6 @@ async def handle_bot_stop_toggle_command(update: Update, context: ContextTypes.D
         return False
 
     if message.from_user.id != ADMIN_ID:
-        await message.reply_text("❌ Только администратор может использовать эту команду.")
         return True
 
     sign = m.group(1)
