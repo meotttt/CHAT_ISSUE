@@ -108,6 +108,12 @@ HERO_RANK_THRESHOLDS = [(500, "Легенда"),
     (70, "Отлично"),
     (45, "Класс"),
     (20, "Круто"),]
+# --- Глобальные кэши приватности и бот стоп ---
+_USER_CACHE_MEM: dict[int, tuple[str | None, str]] = {}
+_BOT_STOP_CACHE: dict[int, set[int]] | None = None
+_BOT_STOP_ENABLED_CACHE: bool | None = None
+_BOT_STOP_WARN_TS: dict[tuple[int, int], float] = {}
+BOT_STOP_WARN_COOLDOWN = 60.0
 
 BROADCAST_WIZARD_STATE: dict[int, dict] = {}
 BROADCAST_PRESET_INTERVALS = {
@@ -667,8 +673,6 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
             parse_mode=ParseMode.HTML,
         )
     return True
-
-
 async def handle_account_profile_routing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
     if not message or not message.from_user or not message.text:
@@ -681,11 +685,12 @@ async def handle_account_profile_routing(update: Update, context: ContextTypes.D
 
     raw_arg = m.group(1)
     is_private_chat = message.chat.type == "private"
-    viewer_id = message.from_user.id
+    viewer = message.from_user
+    viewer_id = viewer.id
 
     has_target = bool(raw_arg) or bool(message.reply_to_message)
 
-    # 🛑 Твоё требование: в ЛС просмотр чужих аккаунтов (по @USER или реплаю) ЗАПРЕЩЁН
+    # 🛑 В ЛС запрещён просмотр чужих аккаунтов (по @USER или реплаю)
     if is_private_chat and has_target:
         await message.reply_text("❌ В личных сообщениях можно смотреть только свой аккаунт.")
         return True
@@ -700,24 +705,37 @@ async def handle_account_profile_routing(update: Update, context: ContextTypes.D
             return True
         target_id = target[0]
 
-    # Проверка приватности аккаунта
+    # Проверка прав доступа (приватность)
     if target_id != viewer_id:
         allowed = await asyncio.to_thread(can_view_account, target_id, viewer_id)
         if not allowed:
             await message.reply_text("🔒 Этот пользователь скрыл свой аккаунт.")
             return True
 
-    # Передаём ID пользователя в твою основную функцию показа аккаунта
-    # (Замени `show_user_profile` на имя твоей функции профиля)
+    # Сохраняем целевого пользователя для функции показа профиля
+    context.user_data["target_profile_user_id"] = target_id
     context.args = [str(target_id)]
+
+    # Вызываем твою существующую функцию отображения профиля
     if "show_user_profile" in globals():
-        await globals()["show_user_profile"](update, context, target_id=target_id)
+        await globals()["show_user_profile"](update, context)
     elif "moba_profile_command" in globals():
-        await globals()["moba_profile_command"](update, context, target_id=target_id)
+        await globals()["moba_profile_command"](update, context)
+    elif "profile" in globals():
+        await globals()["profile"](update, context)
     else:
-        await message.reply_text(f"👤 Открываем аккаунт ID: <code>{target_id}</code>", parse_mode=ParseMode.HTML)
+        # Резервный вызов через команду аккаунт
+        user_data = await asyncio.to_thread(get_moba_user, target_id)
+        if not user_data:
+            await message.reply_text("❌ Пользователь не найден в базе бота.")
+            return True
+        # Если есть функция построения профиля - вызываем её
+        await message.reply_text(
+            f"👤 <b>Профиль пользователя:</b> ID <code>{target_id}</code>",
+            parse_mode=ParseMode.HTML,
+        )
     return True
-        
+
 def _get_poll_config():
     conn = get_db_connection()
     try:
@@ -5941,7 +5959,7 @@ async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("🔒 Этот пользователь скрыл свой аккаунт.")
             return
 
-    user_id = update.effective_user.id
+    user_id = context.user_data.pop("target_profile_user_id", update.effective_user.id)
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
         if update.message:
