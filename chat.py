@@ -6872,7 +6872,6 @@ async def shop_packs_diamonds(query, user):
             if result is not None and result is not False:
                 NOTEBOOK_MENU_OWNERSHIP[(chat_id, message_id)] = user_id
                 return
-
         sent = await send_rich_message(
             bot_token=query.get_bot().token,
             chat_id=chat_id,
