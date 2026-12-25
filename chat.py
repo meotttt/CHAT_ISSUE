@@ -6779,37 +6779,106 @@ async def edit_shop_message(query: CallbackQuery, context: ContextTypes.DEFAULT_
 
 async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
     user_id = query.from_user.id
-    is_admin = (user_id == ADMIN_ID)  
-    text = "<b><tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  Магазин алмазов </b>\n"
+    is_admin = (user_id == ADMIN_ID)
+    diamond_emoji = "<tg-emoji emoji-id='5267077867220547369'>💎</tg-emoji>"
+    text = f"<b>{diamond_emoji} Магазин алмазов</b><br>"
+
     packages = [
         (50, 10),
         (100, 18),
         (200, 35),
         (400, 68),
         (600, 100),
-        (1000, 165)]
-    keyboard = []
-    row = []
+        (1000, 165),
+    ]
+
+    rows_html = []
     for count, stars in packages:
         if is_admin:
-            row.append(InlineKeyboardButton(f"{count} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  ", callback_data=f"admin_free_diamonds_{count}"))
+            rows_html.append(
+                f'<tg-button-row><tg-button type="callback_data" data="admin_free_diamonds_{count}">'
+                f"{count} {diamond_emoji}</tg-button></tg-button-row>"
+            )
         else:
             link = await context.bot.create_invoice_link(
                 title=f"{count} Алмазов",
-                description=f"Игровая валюта для MOBA бота",
+                description="Игровая валюта для MOBA бота",
                 payload=f"diamonds_{count}",
                 provider_token="",
                 currency="XTR",
-                prices=[LabeledPrice(f"{count} 💎", stars)])
-            row.append(InlineKeyboardButton(f"{count} 💎 [ {stars} ⭐️]", url=link))
-        if len(row) == 1:
-            keyboard.append(row)
-            row = []
-    if row:
-        keyboard.append(row)
-    keyboard.append([InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")])
-    await edit_rich_message(context.bot.token, query.message.chat_id, query.message.message_id,
-                            f"{text}{inline_rows_to_rich_html(keyboard)}", )
+                prices=[LabeledPrice(f"{count} Алмазов", stars)],
+            )
+            safe_link = html.escape(str(link), quote=True)
+            rows_html.append(
+                f'<tg-button-row><tg-button type="url" url="{safe_link}">'
+                f"{count} {diamond_emoji} [ {stars} ⭐️]</tg-button></tg-button-row>"
+            )
+
+    rows_html.append(
+        '<tg-button-row><tg-button type="callback_data" data="back_to_shop">'
+        "🛍 В МАГАЗИН</tg-button></tg-button-row>"
+    )
+
+    await edit_rich_message(
+        context.bot.token,
+        query.message.chat_id,
+        query.message.message_id,
+        f"{text}{''.join(rows_html)}",
+    )
+
+async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
+    user_id = query.from_user.id
+    is_admin = (user_id == ADMIN_ID)
+    bo_emoji = "<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>"
+    text = (
+        f"<b>{bo_emoji} Магазин БО</b>"
+        "<blockquote>Используются для полезных покупок. Защита, Удача, Бустер — приятные бонусы за БО!</blockquote>"
+        f"<b>Баланс: {bo_emoji} {user.get('coins', 0)} БО</b><br>"
+    )
+
+    packages = [
+        (1000, 7),
+        (5000, 34),
+        (10000, 66),
+        (15000, 98),
+        (25000, 160),
+        (50000, 300),
+    ]
+
+    rows_html = []
+    for count, stars in packages:
+        if is_admin:
+            rows_html.append(
+                f'<tg-button-row><tg-button type="callback_data" data="admin_free_coins_{count}">'
+                f"{count} {bo_emoji}</tg-button></tg-button-row>"
+            )
+        else:
+            link = await context.bot.create_invoice_link(
+                title=f"{count} БО",
+                description="Игровая валюта для MOBA бота",
+                payload=f"coins_{count}",
+                provider_token="",
+                currency="XTR",
+                prices=[LabeledPrice(f"{count} БО", stars)],
+            )
+            safe_link = html.escape(str(link), quote=True)
+            rows_html.append(
+                f'<tg-button-row><tg-button type="url" url="{safe_link}">'
+                f"{count} {bo_emoji} [{stars} ⭐️]</tg-button></tg-button-row>"
+            )
+
+    rows_html.append(
+        '<tg-button-row><tg-button type="callback_data" data="back_to_shop">'
+        "🛍 В МАГАЗИН</tg-button></tg-button-row>"
+    )
+
+    await edit_rich_message(
+        context.bot.token,
+        query.message.chat_id,
+        query.message.message_id,
+        f"{text}{''.join(rows_html)}",
+    )
+
 
 
 async def start_payment_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
