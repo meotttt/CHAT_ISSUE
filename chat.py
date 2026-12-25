@@ -6853,14 +6853,15 @@ async def shop_packs_diamonds(query, user):
     text = ("<b>🧧 Наборы</b>\n"
         "<blockquote><i>Каждый набор содержит 3 карточки определенной редкости. Шанс на повторки снижен на 40%</i></blockquote>\n\n"
         f"<b>Текущий баланс • {user['diamonds']}<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> </b>")
-    keyboard_rows = [[InlineKeyboardButton("Regular pack • [1100<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ]", callback_data="confirm_pack_1")],
-        [InlineKeyboardButton("Rare pack • [1300<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ]", callback_data="confirm_pack_2")],
-        [InlineKeyboardButton("Exclusive pack • [1600<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ]", callback_data="confirm_pack_3")],
-        [InlineKeyboardButton("Epic pack • [2100<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ]", callback_data="confirm_pack_4")],
-        [InlineKeyboardButton("Collectible pack •[3000<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ]", callback_data="confirm_pack_5")],
-        [InlineKeyboardButton("LIMITED pack • [5000<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> ]", callback_data="confirm_pack_ltd")],
-        [InlineKeyboardButton("< Назад", callback_data="back_to_shop")] ]
-    buttons_html = inline_rows_to_rich_html(keyboard_rows)
+    buttons_html = (
+        f'<tg-button-row><tg-button type="callback_data" data="confirm_pack_1">Regular pack • [1100 {diamond_emoji}]</tg-button></tg-button-row>'
+        f'<tg-button-row><tg-button type="callback_data" data="confirm_pack_2">Rare pack • [1300 {diamond_emoji}]</tg-button></tg-button-row>'
+        f'<tg-button-row><tg-button type="callback_data" data="confirm_pack_3">Exclusive pack • [1600 {diamond_emoji}]</tg-button></tg-button-row>'
+        f'<tg-button-row><tg-button type="callback_data" data="confirm_pack_4">Epic pack • [2100 {diamond_emoji}]</tg-button></tg-button-row>'
+        f'<tg-button-row><tg-button type="callback_data" data="confirm_pack_5">Collectible pack • [3000 {diamond_emoji}]</tg-button></tg-button-row>'
+        f'<tg-button-row><tg-button type="callback_data" data="confirm_pack_ltd">LIMITED pack • [5000 {diamond_emoji}]</tg-button></tg-button-row>'
+        '<tg-button-row><tg-button type="callback_data" data="back_to_shop">&lt; Назад</tg-button></tg-button-row>'
+    )
     rich_html = f"{text}{buttons_html}"
     try:
         if not getattr(query.message, "photo", None):
