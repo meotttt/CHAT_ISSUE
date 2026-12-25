@@ -532,7 +532,7 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
                 await context.bot.send_message(
                     chat_id=message.chat_id,
                     message_thread_id=getattr(message, "message_thread_id", None),
-                    text="🚫 Вы не можете отвечать этому пользователю.",
+                    text="<tg-emoji emoji-id='5291966640060147778'>🔥</tg-emoji> Ты не можешь реплить и отмечать этого пользователя",
                     reply_to_message_id=message.message_id,
                     allow_sending_without_reply=True,
                 )
@@ -602,9 +602,9 @@ async def handle_bot_stop_toggle_command(update: Update, context: ContextTypes.D
     _BOT_STOP_ENABLED_CACHE = enabled
 
     if enabled:
-        await message.reply_text("✅ Команда <b>бот стоп</b> разрешена для всех.", parse_mode=ParseMode.HTML)
+        await message.reply_text("<tg-emoji emoji-id='5294468883711830578'>🔥</tg-emoji><tg-emoji emoji-id='5292153715950661923'>🔥</tg-emoji> Команда <b>«бот стоп»</b> разрешена для всех", parse_mode=ParseMode.HTML)
     else:
-        await message.reply_text("🚫 Команда <b>бот стоп</b> запрещена для всех.", parse_mode=ParseMode.HTML)
+        await message.reply_text("<tg-emoji emoji-id='5294403183597104813'>🔥</tg-emoji><tg-emoji emoji-id='5291919657412898545'>🔥</tg-emoji> Команда <b>«бот стоп»</b> запрещена для всех", parse_mode=ParseMode.HTML)
     return True
 
 
@@ -630,8 +630,7 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
     target = await _resolve_target_user(message, raw_arg)
     if not target:
         await message.reply_text(
-            "Используйте команду <b>бот стоп</b> реплаем на сообщение "
-            "или через <code>@username</code>.",
+            "<tg-emoji emoji-id='5292005646953131289'>🔥</tg-emoji> Используй команду «бот стоп» реплаем или через @user",
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -663,13 +662,12 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
     safe_label = html.escape(str(label))
     if active:
         await message.reply_text(
-            f"🚫 {safe_label} больше не может отвечать вам или отмечать вас. "
-            "Повторите команду, чтобы снять ограничение.",
+            f"<tg-emoji emoji-id='5294184281998930812'>🔥</tg-emoji> Пользователь больше не может реплить или отмечать тебя",
             parse_mode=ParseMode.HTML,
         )
     else:
         await message.reply_text(
-            f"✅ Ограничение снято: {safe_label} снова может вам отвечать и отмечать вас.",
+            f"<tg-emoji emoji-id='5294468883711830578'>🔥</tg-emoji><tg-emoji emoji-id='5292153715950661923'>🔥</tg-emoji> Пользователь снова может реплить и отмечать тебя",
             parse_mode=ParseMode.HTML,
         )
     return True
