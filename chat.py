@@ -10213,7 +10213,7 @@ def main():
     application.add_handler(CallbackQueryHandler(admin_broadcast_callback, pattern=r"^ebc:"))
     if application.job_queue:  application.job_queue.run_repeating(   scheduled_broadcast_tick,  interval=30,  first=15, name="admin_scheduled_broadcasts",  )
     
-    application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,enforce_bot_stop_and_cache, ), group=-1,)
+    application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,enforce_bot_stop_and_cache, ), group=-10,)
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+(.+))?$"), ask_set_server_confirm))
     application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2)
