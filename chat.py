@@ -21,6 +21,7 @@ from telegram.helpers import mention_html
 from dateutil import parser as date_parser
 from cards_data import HERO_GUESS_CARDS
 from typing import Optional, Tuple, List, Dict
+from telegram.ext import ApplicationHandlerStop
 from collections import defaultdict, OrderedDict
 from datetime import datetime, timezone, timedelta
 from telegram.constants import ChatAction, ParseMode
@@ -91,6 +92,8 @@ HERO_MASTERY_BADGES = [ (10, "<tg-emoji emoji-id='5271554425733817398'>🔥</tg-
     (40, "<tg-emoji emoji-id='5271919545198622974'>🔥</tg-emoji> "),
     (60, "<tg-emoji emoji-id='5269614303106876236'>🔥</tg-emoji> "),
     (80, "<tg-emoji emoji-id='5271536653159149739'>🔥</tg-emoji> "), ]
+_USER_CACHE_MEM: dict[int, tuple[str | None, str]] = {}
+_BOT_STOP_CACHE: dict[int, set[int]] | None = None  # blocked_id -> {blocker_id, ...}
 
 HERO_MASTERY_PER_PAGE = 10
 HERO_GUESS_ROUNDS = {}
@@ -122,6 +125,251 @@ POLL_NOMINATIONS = { 1: "Неудачник чата <tg-emoji emoji-id='5283159
     7: "Королева чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
     8: "Король чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>"}
 
+
+def init_privacy_and_stop_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_user_cache (
+                    user_id BIGINT PRIMARY KEY,
+                    username TEXT,
+                    first_name TEXT
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS account_privacy (
+                    user_id BIGINT PRIMARY KEY,
+                    is_private BOOLEAN NOT NULL DEFAULT FALSE
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS account_privacy_list (
+                    owner_id BIGINT NOT NULL,
+                    target_id BIGINT NOT NULL,
+                    mode TEXT NOT NULL CHECK (mode IN ('allow', 'deny')),
+                    PRIMARY KEY (owner_id, target_id)
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_stop_rules (
+                    blocker_id BIGINT NOT NULL,
+                    blocked_id BIGINT NOT NULL,
+                    PRIMARY KEY (blocker_id, blocked_id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _upsert_user_cache(user_id: int, username_lower: str | None, first_name: str):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO bot_user_cache (user_id, username, first_name)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE
+                SET username = EXCLUDED.username,
+                    first_name = EXCLUDED.first_name
+                """,
+                (user_id, username_lower, first_name),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _find_user_by_username(username_lower: str):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, first_name, username
+                FROM bot_user_cache
+                WHERE LOWER(username) = %s
+                LIMIT 1
+                """,
+                (username_lower,),
+            )
+            row = cur.fetchone()
+            if row:
+                return int(row[0]), (row[1] or row[2] or "Пользователь"), row[2]
+    finally:
+        conn.close()
+    return None
+
+
+def _get_usernames_for_ids(user_ids: set[int]) -> set[str]:
+    if not user_ids:
+        return set()
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT LOWER(username)
+                FROM bot_user_cache
+                WHERE user_id = ANY(%s) AND username IS NOT NULL AND username <> ''
+                """,
+                (list(user_ids),),
+            )
+            return {r[0] for r in cur.fetchall() if r[0]}
+    finally:
+        conn.close()
+
+
+def _load_bot_stop_cache_db() -> dict[int, set[int]]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT blocker_id, blocked_id FROM bot_stop_rules")
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    cache: dict[int, set[int]] = {}
+    for blocker_id, blocked_id in rows:
+        cache.setdefault(int(blocked_id), set()).add(int(blocker_id))
+    return cache
+
+
+def _toggle_bot_stop_db(blocker_id: int, blocked_id: int) -> bool:
+    """Возвращает True, если запрет включён, False — если снят."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM bot_stop_rules WHERE blocker_id = %s AND blocked_id = %s",
+                (blocker_id, blocked_id),
+            )
+            exists = cur.fetchone() is not None
+            if exists:
+                cur.execute(
+                    "DELETE FROM bot_stop_rules WHERE blocker_id = %s AND blocked_id = %s",
+                    (blocker_id, blocked_id),
+                )
+                active = False
+            else:
+                cur.execute(
+                    "INSERT INTO bot_stop_rules (blocker_id, blocked_id) VALUES (%s, %s)",
+                    (blocker_id, blocked_id),
+                )
+                active = True
+        conn.commit()
+        return active
+    finally:
+        conn.close()
+
+
+def _set_account_privacy_global(owner_id: int, is_private: bool):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO account_privacy (user_id, is_private)
+                VALUES (%s, %s)
+                ON CONFLICT (user_id) DO UPDATE SET is_private = EXCLUDED.is_private
+                """,
+                (owner_id, is_private),
+            )
+            if not is_private:
+                # «+аккаунт» открывает для всех — сбрасываем чёрный список
+                cur.execute(
+                    "DELETE FROM account_privacy_list WHERE owner_id = %s AND mode = 'deny'",
+                    (owner_id,),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _set_account_privacy_user(owner_id: int, target_id: int, mode: str):
+    """mode: 'allow' (+аккаунт @user) или 'deny' (-аккаунт @user)."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO account_privacy_list (owner_id, target_id, mode)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (owner_id, target_id) DO UPDATE SET mode = EXCLUDED.mode
+                """,
+                (owner_id, target_id, mode),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def can_view_account(owner_id: int, viewer_id: int) -> bool:
+    if owner_id == viewer_id:
+        return True
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT is_private FROM account_privacy WHERE user_id = %s",
+                (owner_id,),
+            )
+            row = cur.fetchone()
+            is_private = bool(row[0]) if row else False
+
+            cur.execute(
+                "SELECT mode FROM account_privacy_list WHERE owner_id = %s AND target_id = %s",
+                (owner_id, viewer_id),
+            )
+            entry = cur.fetchone()
+            mode = entry[0] if entry else None
+
+            if is_private:
+                # Закрытый аккаунт: смотреть могут только те, кто в списке allow
+                return mode == "allow"
+            # Открытый аккаунт: смотреть могут все, кроме тех, кто в списке deny
+            return mode != "deny"
+    finally:
+        conn.close()
+
+
+async def _resolve_target_user(message, raw_arg: str | None = None):
+    """
+    Возвращает (user_id, display_name, username) или None.
+    Приоритет: text_mention -> @username -> reply_to_message.
+    """
+    for ent in (message.entities or ()):
+        if ent.type == "text_mention" and ent.user:
+            u = ent.user
+            uname_low = (u.username or "").lower() or None
+            fname = u.first_name or ""
+            _USER_CACHE_MEM[u.id] = (uname_low, fname)
+            await asyncio.to_thread(_upsert_user_cache, u.id, uname_low, fname)
+            return u.id, (u.first_name or u.username or "Пользователь"), u.username
+
+    if raw_arg:
+        cleaned = raw_arg.strip().split()[0]
+        if cleaned.startswith("@"):
+            uname = cleaned[1:].strip().lower()
+            if uname:
+                found = await asyncio.to_thread(_find_user_by_username, uname)
+                if found:
+                    return found
+        return None
+
+    reply = message.reply_to_message
+    if reply and reply.from_user:
+        u = reply.from_user
+        uname_low = (u.username or "").lower() or None
+        fname = u.first_name or ""
+        _USER_CACHE_MEM[u.id] = (uname_low, fname)
+        await asyncio.to_thread(_upsert_user_cache, u.id, uname_low, fname)
+        return u.id, (u.first_name or u.username or "Пользователь"), u.username
+
+    return None
+
 VOTE_WIZARD_STATE = {} 
 def init_poll_tables():
     conn = get_db_connection()
@@ -149,7 +397,178 @@ def init_poll_tables():
     finally:
         conn.close()
 
+async def handle_account_privacy_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or not message.text:
+        return False
 
+    m = re.match(r"^([+-])\s*аккаунт(?:\s+(.+))?$", message.text.strip(), flags=re.IGNORECASE)
+    if not m:
+        return False
+
+    sign = m.group(1)
+    raw_arg = m.group(2)
+    owner_id = message.from_user.id
+
+    has_target_hint = bool(raw_arg) or bool(message.reply_to_message)
+    if has_target_hint:
+        target = await _resolve_target_user(message, raw_arg)
+        if not target:
+            await message.reply_text(
+                "Не удалось найти пользователя. Ответьте реплаем на его сообщение "
+                "или укажите @username (он должен хотя бы раз написать в чат)."
+            )
+            return True
+
+        target_id, target_name, target_username = target
+        if target_id == owner_id:
+            await message.reply_text("Нельзя применить эту команду к самому себе.")
+            return True
+
+        label = f"@{target_username}" if target_username else target_name
+        safe_label = html.escape(str(label))
+
+        if sign == "-":
+            await asyncio.to_thread(_set_account_privacy_user, owner_id, target_id, "deny")
+            await message.reply_text(
+                f"🔒 Ваш аккаунт скрыт от {safe_label}",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await asyncio.to_thread(_set_account_privacy_user, owner_id, target_id, "allow")
+            await message.reply_text(
+                f"🔓 Ваш аккаунт открыт для {safe_label}",
+                parse_mode=ParseMode.HTML,
+            )
+        return True
+
+    # Без реплая и без @ — глобально для всех
+    if sign == "-":
+        await asyncio.to_thread(_set_account_privacy_global, owner_id, True)
+        await message.reply_text("🔒 Ваш аккаунт скрыт от посторонних глаз")
+    else:
+        await asyncio.to_thread(_set_account_privacy_global, owner_id, False)
+        await message.reply_text("🔓 Ваш аккаунт открыт для всех")
+    return True
+
+
+async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    global _BOT_STOP_CACHE
+    message = update.effective_message
+    if not message or not message.from_user or not message.text:
+        return False
+
+    m = re.match(r"^бот\s+стоп(?:\s+(.+))?$", message.text.strip(), flags=re.IGNORECASE)
+    if not m:
+        return False
+
+    raw_arg = m.group(1)
+    target = await _resolve_target_user(message, raw_arg)
+    if not target:
+        await message.reply_text(
+            "Используйте команду <b>бот стоп</b> реплаем на сообщение "
+            "или через <code>@username</code>.",
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    blocker_id = message.from_user.id
+    target_id, target_name, target_username = target
+    if target_id == blocker_id:
+        await message.reply_text("Нельзя использовать «бот стоп» на самого себя.")
+        return True
+    if target_id == context.bot.id:
+        await message.reply_text("Нельзя использовать «бот стоп» на бота.")
+        return True
+
+    active = await asyncio.to_thread(_toggle_bot_stop_db, blocker_id, target_id)
+
+    # Обновляем кэш в памяти на основном цикле
+    if _BOT_STOP_CACHE is None:
+        _BOT_STOP_CACHE = await asyncio.to_thread(_load_bot_stop_cache_db)
+    if active:
+        _BOT_STOP_CACHE.setdefault(target_id, set()).add(blocker_id)
+    else:
+        blockers = _BOT_STOP_CACHE.get(target_id)
+        if blockers:
+            blockers.discard(blocker_id)
+            if not blockers:
+                _BOT_STOP_CACHE.pop(target_id, None)
+
+    label = f"@{target_username}" if target_username else target_name
+    safe_label = html.escape(str(label))
+    if active:
+        await message.reply_text(
+            f"🚫 {safe_label} больше не может отвечать вам или отмечать вас. "
+            "Повторите команду, чтобы снять ограничение.",
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        await message.reply_text(
+            f"✅ Ограничение снято: {safe_label} снова может вам отвечать и отмечать вас.",
+            parse_mode=ParseMode.HTML,
+        )
+    return True
+
+
+async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global _BOT_STOP_CACHE
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat:
+        return
+    if message.chat.type not in ("group", "supergroup"):
+        return
+
+    sender = message.from_user
+    uname_low = (sender.username or "").lower() or None
+    fname = sender.first_name or ""
+
+    # Кэшируем username/имя только если они новые или изменились
+    if _USER_CACHE_MEM.get(sender.id) != (uname_low, fname):
+        _USER_CACHE_MEM[sender.id] = (uname_low, fname)
+        await asyncio.to_thread(_upsert_user_cache, sender.id, uname_low, fname)
+
+    # Ленивая загрузка правил из БД один раз
+    if _BOT_STOP_CACHE is None:
+        _BOT_STOP_CACHE = await asyncio.to_thread(_load_bot_stop_cache_db)
+
+    blockers = _BOT_STOP_CACHE.get(sender.id)
+    if not blockers:
+        return
+
+    hit = False
+
+    # 1. Проверка реплая
+    reply = message.reply_to_message
+    if reply and reply.from_user and reply.from_user.id in blockers:
+        hit = True
+
+    # 2. Проверка text_mention (упоминания без @username)
+    if not hit:
+        all_entities = list(message.entities or ()) + list(message.caption_entities or ())
+        for ent in all_entities:
+            if ent.type == "text_mention" and ent.user and ent.user.id in blockers:
+                hit = True
+                break
+
+    # 3. Проверка @username в тексте или подписи
+    if not hit:
+        text = message.text or message.caption or ""
+        mentions = {x.lower() for x in re.findall(r"@([A-Za-z0-9_]{3,32})", text)}
+        if mentions:
+            blocker_usernames = await asyncio.to_thread(_get_usernames_for_ids, blockers)
+            if mentions & blocker_usernames:
+                hit = True
+
+    if hit:
+        try:
+            await message.delete()
+        except Exception:
+            logger.warning(
+                "Не удалось удалить сообщение по правилу бот стоп (проверь права админа на удаление сообщений)"
+            )
+        raise ApplicationHandlerStop
+        
 def _get_poll_config():
     conn = get_db_connection()
     try:
@@ -5360,6 +5779,19 @@ def int_to_roman(num: int) -> str:
 
 
 async def profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    viewer = update.effective_user
+    reply = update.effective_message.reply_to_message if update.effective_message else None
+    if reply and reply.from_user and not reply.from_user.is_bot:
+        target_user = reply.from_user
+    else:
+        target_user = viewer
+
+    if target_user.id != viewer.id:
+        allowed = await asyncio.to_thread(can_view_account, target_user.id, viewer.id)
+        if not allowed:
+            await update.effective_message.reply_text("🔒 Этот пользователь скрыл свой аккаунт.")
+            return
+
     user_id = update.effective_user.id
     user = await asyncio.to_thread(get_moba_user, user_id)
     if user is None:
@@ -8029,6 +8461,7 @@ def init_db():
         init_hero_rating_tables()
         init_scheduled_broadcast_tables()
         init_poll_tables()
+        init_privacy_and_stop_tables()
 
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
@@ -9049,6 +9482,11 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         return
     if await check_hero_guess_answer(update, context):
         return
+    if await handle_account_privacy_command(update, context):
+        return
+    if await handle_bot_stop_command(update, context):
+        return
+
     user = update.effective_user
     chat = update.effective_chat
     if chat:
@@ -9729,9 +10167,10 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"(?i)^моба топ( вся)?$")), handle_moba_top_message))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^регнуть$"), regnut_handler))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^моба$"), mobba_handler))
+    application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,enforce_bot_stop_and_cache, ), group=-1,)
     application.add_handler(MessageHandler(filters.Regex(r"^[0-9]{1,10} \([0-9]{1,6}\)\Z"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
-    application.add_handler( MessageHandler( filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,  unified_text_message_handler,  ) )
+    application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,  unified_text_message_handler,  ) )
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
     application.add_error_handler(error_handler)
