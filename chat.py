@@ -3713,11 +3713,14 @@ async def check_season_reset(context=None):
                 conn.commit()
                 return
             save_season_snapshot(conn, current_season)
-            cursor.execute("""
-                UPDATE moba_users
-                SET stars = 0,
-                    vseregnyt = 0,
-                    season_reg_success = 0 """)
+            cursor.execute("""UPDATE moba_users
+                SET stars = CASE
+                        WHEN stars >= 212 THEN 88
+                        WHEN stars >= 113 THEN 63
+                        WHEN stars >= 88 THEN 38
+                        WHEN stars >= 63 THEN 22
+                        ELSE 0
+                    END, vseregnyt = 0,season_reg_success = 0 """)
             next_season = current_season + 1
             season_changed_from = current_season
             season_changed_to = next_season
@@ -3839,11 +3842,14 @@ async def manual_reset_season_command(
             if cursor.fetchone()[0] is None:
                 raise RuntimeError(
                     f"Таблица {table_name} не была создана")
-            cursor.execute("""
-                UPDATE moba_users
-                SET stars = 0,
-                    vseregnyt = 0,
-                    season_reg_success = 0 """)
+            cursor.execute(""" UPDATE moba_users
+                SET stars = CASE
+                        WHEN stars >= 212 THEN 88
+                        WHEN stars >= 113 THEN 63
+                        WHEN stars >= 88 THEN 38
+                        WHEN stars >= 63 THEN 22
+                        ELSE 0
+                    END, vseregnyt = 0, season_reg_success = 0  """)
             next_season = current_season + 1
             trigger_id = get_current_calendar_season_id(
                 datetime.now(timezone.utc)    )
