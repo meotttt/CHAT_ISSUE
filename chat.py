@@ -451,6 +451,14 @@ async def handle_account_privacy_command(update: Update, context: ContextTypes.D
         await asyncio.to_thread(_set_account_privacy_global, owner_id, False)
         await message.reply_text("🔓 Ваш аккаунт открыт для всех")
     return True
+
+import time
+
+# (sender_id, blocker_id) -> время последнего предупреждения
+_BOT_STOP_WARN_TS: dict[tuple[int, int], float] = {}
+BOT_STOP_WARN_COOLDOWN = 60.0  # 1 минута
+
+
 async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global _BOT_STOP_CACHE
     message = update.effective_message
@@ -476,38 +484,56 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
     if not blockers:
         return
 
-    hit = False
+       hit_blocker_id = None
 
     # 1. Проверка реплая на заблокировавшего пользователя
     reply = message.reply_to_message
     if reply and reply.from_user and reply.from_user.id in blockers:
-        hit = True
+        hit_blocker_id = reply.from_user.id
 
     # 2. Проверка скрытого упоминания (text_mention)
-    if not hit:
+    if hit_blocker_id is None:
         all_entities = list(message.entities or ()) + list(message.caption_entities or ())
         for ent in all_entities:
             if ent.type == "text_mention" and ent.user and ent.user.id in blockers:
-                hit = True
+                hit_blocker_id = ent.user.id
                 break
 
     # 3. Проверка упоминания по @username
-    if not hit:
+    if hit_blocker_id is None:
         text = message.text or message.caption or ""
         mentions = {x.lower() for x in re.findall(r"@([A-Za-z0-9_]{3,32})", text)}
         if mentions:
             blocker_usernames = await asyncio.to_thread(_get_usernames_for_ids, blockers)
             if mentions & blocker_usernames:
-                hit = True
+                # Берём первого из blockers для ключа антиспама
+                hit_blocker_id = next(iter(blockers))
 
-    if hit:
+    if hit_blocker_id is not None:
         text_raw = (message.text or "").strip()
         # Если заблокированный пытался выполнить команду — выполним её перед удалением
         if text_raw:
             await handle_account_privacy_command(update, context)
             await handle_bot_stop_command(update, context)
 
-        # Удаляем сообщение
+        # Проверяем антиспам: не чаще 1 раза в минуту
+        now_ts = time.monotonic()
+        warn_key = (sender.id, hit_blocker_id)
+        last_ts = _BOT_STOP_WARN_TS.get(warn_key, 0.0)
+        if now_ts - last_ts >= BOT_STOP_WARN_COOLDOWN:
+            _BOT_STOP_WARN_TS[warn_key] = now_ts
+            try:
+                await context.bot.send_message(
+                    chat_id=message.chat_id,
+                    message_thread_id=getattr(message, "message_thread_id", None),
+                    text="🚫 Вы не можете отвечать этому пользователю.",
+                    reply_to_message_id=message.message_id,
+                    allow_sending_without_reply=True,
+                )
+            except Exception as e:
+                logger.warning("Не удалось отправить предупреждение бот стоп: %s", e)
+
+        # Удаляем сообщение нарушителя
         try:
             await message.delete()
         except Exception as e:
@@ -517,7 +543,7 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
                 e,
             )
         raise ApplicationHandlerStop
-_BOT_STOP_ENABLED_CACHE: bool | None = None
+
 
 def _is_bot_stop_enabled_db() -> bool:
     conn = get_db_connection()
