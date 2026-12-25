@@ -402,7 +402,8 @@ async def handle_account_privacy_command(update: Update, context: ContextTypes.D
     if not message or not message.from_user or not message.text:
         return False
 
-    m = re.match(r"^([+-])\s*аккаунт(?:\s+(.+))?$", message.text.strip(), flags=re.IGNORECASE)
+    text_clean = message.text.strip()
+    m = re.match(r"^([+-])\s*аккаунт(?:\s+(.+))?$", text_clean, flags=re.IGNORECASE)
     if not m:
         return False
 
@@ -416,7 +417,7 @@ async def handle_account_privacy_command(update: Update, context: ContextTypes.D
         if not target:
             await message.reply_text(
                 "Не удалось найти пользователя. Ответьте реплаем на его сообщение "
-                "или укажите @username (он должен хотя бы раз написать в чат)."
+                "или укажите @username (пользователь должен хотя бы раз написать в чат)."
             )
             return True
 
@@ -442,7 +443,7 @@ async def handle_account_privacy_command(update: Update, context: ContextTypes.D
             )
         return True
 
-    # Без реплая и без @ — глобально для всех
+    # Без реплая и без @ — глобальная настройка аккаунта
     if sign == "-":
         await asyncio.to_thread(_set_account_privacy_global, owner_id, True)
         await message.reply_text("🔒 Ваш аккаунт скрыт от посторонних глаз")
@@ -458,7 +459,8 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
     if not message or not message.from_user or not message.text:
         return False
 
-    m = re.match(r"^бот\s+стоп(?:\s+(.+))?$", message.text.strip(), flags=re.IGNORECASE)
+    text_clean = message.text.strip()
+    m = re.match(r"^бот\s+стоп(?:\s+(.+))?$", text_clean, flags=re.IGNORECASE)
     if not m:
         return False
 
@@ -483,7 +485,7 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
 
     active = await asyncio.to_thread(_toggle_bot_stop_db, blocker_id, target_id)
 
-    # Обновляем кэш в памяти на основном цикле
+    # Загружаем / обновляем кэш в памяти
     if _BOT_STOP_CACHE is None:
         _BOT_STOP_CACHE = await asyncio.to_thread(_load_bot_stop_cache_db)
     if active:
@@ -511,63 +513,54 @@ async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_
     return True
 
 
-async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global _BOT_STOP_CACHE
+async def handle_account_profile_routing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
-    if not message or not message.from_user or not message.chat:
-        return
-    if message.chat.type not in ("group", "supergroup"):
-        return
+    if not message or not message.from_user or not message.text:
+        return False
 
-    sender = message.from_user
-    uname_low = (sender.username or "").lower() or None
-    fname = sender.first_name or ""
+    text_clean = message.text.strip()
+    m = re.match(r"^(?:/account|/profile|аккаунт|профиль)(?:\s+(.+))?$", text_clean, flags=re.IGNORECASE)
+    if not m:
+        return False
 
-    # Кэшируем username/имя только если они новые или изменились
-    if _USER_CACHE_MEM.get(sender.id) != (uname_low, fname):
-        _USER_CACHE_MEM[sender.id] = (uname_low, fname)
-        await asyncio.to_thread(_upsert_user_cache, sender.id, uname_low, fname)
+    raw_arg = m.group(1)
+    is_private_chat = message.chat.type == "private"
+    viewer_id = message.from_user.id
 
-    # Ленивая загрузка правил из БД один раз
-    if _BOT_STOP_CACHE is None:
-        _BOT_STOP_CACHE = await asyncio.to_thread(_load_bot_stop_cache_db)
+    has_target = bool(raw_arg) or bool(message.reply_to_message)
 
-    blockers = _BOT_STOP_CACHE.get(sender.id)
-    if not blockers:
-        return
+    # 🛑 Твоё требование: в ЛС просмотр чужих аккаунтов (по @USER или реплаю) ЗАПРЕЩЁН
+    if is_private_chat and has_target:
+        await message.reply_text("❌ В личных сообщениях можно смотреть только свой аккаунт.")
+        return True
 
-    hit = False
-
-    # 1. Проверка реплая
-    reply = message.reply_to_message
-    if reply and reply.from_user and reply.from_user.id in blockers:
-        hit = True
-
-    # 2. Проверка text_mention (упоминания без @username)
-    if not hit:
-        all_entities = list(message.entities or ()) + list(message.caption_entities or ())
-        for ent in all_entities:
-            if ent.type == "text_mention" and ent.user and ent.user.id in blockers:
-                hit = True
-                break
-
-    # 3. Проверка @username в тексте или подписи
-    if not hit:
-        text = message.text or message.caption or ""
-        mentions = {x.lower() for x in re.findall(r"@([A-Za-z0-9_]{3,32})", text)}
-        if mentions:
-            blocker_usernames = await asyncio.to_thread(_get_usernames_for_ids, blockers)
-            if mentions & blocker_usernames:
-                hit = True
-
-    if hit:
-        try:
-            await message.delete()
-        except Exception:
-            logger.warning(
-                "Не удалось удалить сообщение по правилу бот стоп (проверь права админа на удаление сообщений)"
+    target_id = viewer_id
+    if has_target:
+        target = await _resolve_target_user(message, raw_arg)
+        if not target:
+            await message.reply_text(
+                "Не удалось найти пользователя. Укажите @username или ответьте реплаем."
             )
-        raise ApplicationHandlerStop
+            return True
+        target_id = target[0]
+
+    # Проверка приватности аккаунта
+    if target_id != viewer_id:
+        allowed = await asyncio.to_thread(can_view_account, target_id, viewer_id)
+        if not allowed:
+            await message.reply_text("🔒 Этот пользователь скрыл свой аккаунт.")
+            return True
+
+    # Передаём ID пользователя в твою основную функцию показа аккаунта
+    # (Замени `show_user_profile` на имя твоей функции профиля)
+    context.args = [str(target_id)]
+    if "show_user_profile" in globals():
+        await globals()["show_user_profile"](update, context, target_id=target_id)
+    elif "moba_profile_command" in globals():
+        await globals()["moba_profile_command"](update, context, target_id=target_id)
+    else:
+        await message.reply_text(f"👤 Открываем аккаунт ID: <code>{target_id}</code>", parse_mode=ParseMode.HTML)
+    return True
         
 def _get_poll_config():
     conn = get_db_connection()
@@ -9470,6 +9463,12 @@ async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_
     return True
 
 async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await handle_account_privacy_command(update, context):
+        return
+    if await handle_bot_stop_command(update, context):
+        return
+    if await handle_account_profile_routing(update, context):
+        return
     message = update.effective_message
     if not message or not message.text:
         return
@@ -9482,10 +9481,7 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         return
     if await check_hero_guess_answer(update, context):
         return
-    if await handle_account_privacy_command(update, context):
-        return
-    if await handle_bot_stop_command(update, context):
-        return
+
 
     user = update.effective_user
     chat = update.effective_chat
@@ -10158,7 +10154,8 @@ def main():
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern=r"^(nav_card_|show_achievements|buy_spins|exchange_crystals_for_|send_papa|gospel_top_|ignore_page_num)")) 
     application.add_handler(CallbackQueryHandler(admin_broadcast_callback, pattern=r"^ebc:"))
     if application.job_queue:  application.job_queue.run_repeating(   scheduled_broadcast_tick,  interval=30,  first=15, name="admin_scheduled_broadcasts",  )
-
+    
+    application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,enforce_bot_stop_and_cache, ), group=-1,)
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+(.+))?$"), ask_set_server_confirm))
     application.add_handler(MessageHandler(filters.FORWARDED, debug_forwarded_message), group=-2)
@@ -10167,7 +10164,6 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"(?i)^моба топ( вся)?$")), handle_moba_top_message))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^регнуть$"), regnut_handler))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^моба$"), mobba_handler))
-    application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,enforce_bot_stop_and_cache, ), group=-1,)
     application.add_handler(MessageHandler(filters.Regex(r"^[0-9]{1,10} \([0-9]{1,6}\)\Z"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
     application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,  unified_text_message_handler,  ) )
