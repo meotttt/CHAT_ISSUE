@@ -6460,7 +6460,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
         keyboard_on_success = [[InlineKeyboardButton("Купить ещё", callback_data=f"do_buy_pack_{pack_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")],]
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
 
@@ -6659,7 +6659,7 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
                     api_kwargs={"style": "danger"},
                 )
             )
-        buttons_row.append(InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop"))
+        buttons_row.append(InlineKeyboardButton("< Назад", callback_data="back_to_shop"))
 
         keyboard_on_success = [buttons_row]
         await _edit_or_send_rich(query, context, final_text, keyboard_on_success)
@@ -6673,8 +6673,8 @@ async def shop_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     if data.startswith("buy_pack_"):
         pack_type = data.split("_")[-1]
         result_message = await handle_pack_purchase(query, context, user, pack_type)
-        keyboard_on_success = [[InlineKeyboardButton("🔁 Купить ещё", callback_data=f"buy_pack_{pack_type}", api_kwargs={"style": "success"})],
-            [InlineKeyboardButton("🛍 В МАГАЗИН", callback_data="back_to_shop")],]
+        keyboard_on_success = [[InlineKeyboardButton("Купить ещё", callback_data=f"buy_pack_{pack_type}", api_kwargs={"style": "success"})],
+            [InlineKeyboardButton("< Назад", callback_data="back_to_shop")],]
         await _edit_or_send_rich(query, context, result_message, keyboard_on_success)
         return
     await query.answer("Неизвестное действие.", show_alert=True)
@@ -6711,7 +6711,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
             row = []
     if row:
         keyboard.append(row)
-    keyboard.append([InlineKeyboardButton(" 🛍 В МАГАЗИН", callback_data="back_to_shop")])
+    keyboard.append([InlineKeyboardButton("< Назад", callback_data="back_to_shop")])
     await edit_rich_message(context.bot.token, query.message.chat_id,
                             query.message.message_id, f"{text}{inline_rows_to_rich_html(keyboard)}", )
 
@@ -6859,7 +6859,7 @@ async def buy_diamonds_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
 
     rows_html.append(
         '<tg-button-row><tg-button type="callback_data" data="back_to_shop">'
-        "🛍 В МАГАЗИН</tg-button></tg-button-row>"
+        "< Назад</tg-button></tg-button-row>"
     )
 
     await edit_rich_message(
@@ -6912,7 +6912,7 @@ async def buy_coins_menu(query, context: ContextTypes.DEFAULT_TYPE, user):
 
     rows_html.append(
         '<tg-button-row><tg-button type="callback_data" data="back_to_shop">'
-        "🛍 В МАГАЗИН</tg-button></tg-button-row>"
+        "< Назад</tg-button></tg-button-row>"
     )
 
     await edit_rich_message(
@@ -9210,7 +9210,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> </b> за 0 ⭐️ (Привилегия Создателя).\n"
                     f"Ваш баланс: <b>{user['diamonds']} <tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji> </b>",
-                    reply_markup=InlineKeyboardMarkup(  [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]), parse_mode=ParseMode.HTML )
+                    reply_markup=InlineKeyboardMarkup(  [[InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]), parse_mode=ParseMode.HTML )
             except Exception as e:
                 await query.answer("Ошибка начисления", show_alert=True)
                 
@@ -9224,7 +9224,7 @@ async def unified_button_callback_handler(update: Update, context: ContextTypes.
                     f"🎁 <b>Успешно зачислено!</b>\n\n"
                     f"Вы получили <b>{amount} <tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji>  БО</b> за 0 ⭐️ (Привилегия Создателя).\n"
                     f"Ваш баланс: <b>{user['coins']} БО</b>",
-                    reply_markup=InlineKeyboardMarkup( [[InlineKeyboardButton("🛍 В магазин", callback_data="back_to_shop")]]),    parse_mode=ParseMode.HTML )
+                    reply_markup=InlineKeyboardMarkup( [[InlineKeyboardButton("< Назад", callback_data="back_to_shop")]]),    parse_mode=ParseMode.HTML )
             except Exception as e:
                 await query.answer("Ошибка начисления", show_alert=True)
 
