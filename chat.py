@@ -451,7 +451,6 @@ async def handle_account_privacy_command(update: Update, context: ContextTypes.D
         await asyncio.to_thread(_set_account_privacy_global, owner_id, False)
         await message.reply_text("🔓 Ваш аккаунт открыт для всех")
     return True
-
 async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global _BOT_STOP_CACHE
     message = update.effective_message
@@ -464,12 +463,12 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
     uname_low = (sender.username or "").lower() or None
     fname = sender.first_name or ""
 
-    # Кэшируем username/имя только если они новые или изменились
+    # Кэшируем данные отправителя
     if _USER_CACHE_MEM.get(sender.id) != (uname_low, fname):
         _USER_CACHE_MEM[sender.id] = (uname_low, fname)
         await asyncio.to_thread(_upsert_user_cache, sender.id, uname_low, fname)
 
-    # Ленивая загрузка правил из БД один раз
+    # Инициализация кэша правил при старте
     if _BOT_STOP_CACHE is None:
         _BOT_STOP_CACHE = await asyncio.to_thread(_load_bot_stop_cache_db)
 
@@ -479,12 +478,12 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
 
     hit = False
 
-    # 1. Проверка реплая
+    # 1. Проверка реплая на заблокировавшего пользователя
     reply = message.reply_to_message
     if reply and reply.from_user and reply.from_user.id in blockers:
         hit = True
 
-    # 2. Проверка text_mention (упоминания без @username)
+    # 2. Проверка скрытого упоминания (text_mention)
     if not hit:
         all_entities = list(message.entities or ()) + list(message.caption_entities or ())
         for ent in all_entities:
@@ -492,7 +491,7 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
                 hit = True
                 break
 
-    # 3. Проверка @username в тексте или подписи
+    # 3. Проверка упоминания по @username
     if not hit:
         text = message.text or message.caption or ""
         mentions = {x.lower() for x in re.findall(r"@([A-Za-z0-9_]{3,32})", text)}
@@ -502,13 +501,23 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
                 hit = True
 
     if hit:
+        text_raw = (message.text or "").strip()
+        # Если заблокированный пытался выполнить команду — выполним её перед удалением
+        if text_raw:
+            await handle_account_privacy_command(update, context)
+            await handle_bot_stop_command(update, context)
+
+        # Удаляем сообщение
         try:
             await message.delete()
-        except Exception:
+        except Exception as e:
             logger.warning(
-                "Не удалось удалить сообщение по правилу бот стоп (проверь права админа на удаление сообщений)"
+                "Бот не смог удалить сообщение по бот стоп: %s. "
+                "Убедитесь, что у бота есть право на удаление сообщений!",
+                e,
             )
         raise ApplicationHandlerStop
+
 
 
 async def handle_bot_stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
