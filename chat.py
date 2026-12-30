@@ -1049,6 +1049,68 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
 
 # --- Отправка приветствия при входе нового участника ---
 
+async def _deliver_welcome_for_member(bot, chat, member, thread_fallback: int | None = None):
+    if member.is_bot:
+        return
+
+    cfg = await asyncio.to_thread(_get_welcome_settings_db, chat.id)
+    logger.info(
+        "JOIN check chat=%s (%s) user=%s enabled=%s mode=%s has_text=%s has_media=%s topic=%s",
+        chat.id,
+        chat.title,
+        member.id,
+        cfg.get("enabled"),
+        cfg.get("mode"),
+        bool(cfg.get("text_html")),
+        bool(cfg.get("media_file_id")),
+        cfg.get("topic_id"),
+    )
+
+    if not cfg.get("enabled"):
+        return
+    if not cfg.get("text_html") and not cfg.get("media_file_id"):
+        return
+
+    now_ts = time.monotonic()
+    dedup_key = (chat.id, member.id)
+    if now_ts - _WELCOME_DEDUP.get(dedup_key, 0.0) < 15.0:
+        return
+    _WELCOME_DEDUP[dedup_key] = now_ts
+
+    if cfg["mode"] == "once":
+        is_new = await asyncio.to_thread(_welcome_mark_sent_if_new_db, chat.id, member.id)
+        if not is_new:
+            logger.info("Welcome skipped (mode=once, already sent) chat=%s user=%s", chat.id, member.id)
+            return
+
+    if cfg["delete_last"] and cfg.get("last_message_id"):
+        try:
+            await bot.delete_message(chat_id=chat.id, message_id=cfg["last_message_id"])
+        except Exception:
+            pass
+
+    target_thread = cfg.get("topic_id") or thread_fallback
+    try:
+        sent = await _send_welcome_payload(
+            bot,
+            chat.id,
+            cfg,
+            member,
+            chat.title or "",
+            thread_id=target_thread,
+            only="full",
+        )
+        logger.info("Welcome SENT chat=%s user=%s msg_id=%s", chat.id, member.id, sent.message_id if sent else None)
+        if sent and cfg["delete_last"]:
+            await asyncio.to_thread(
+                _update_welcome_field_db,
+                chat.id,
+                {"last_message_id": sent.message_id},
+            )
+    except Exception:
+        logger.exception("Ошибка отправки приветствия в чат %s", chat.id)
+
+
 async def send_welcome_on_join(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if not message or not message.chat or not message.new_chat_members:
@@ -1058,52 +1120,34 @@ async def send_welcome_on_join(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     await _track_chat_from_message(message)
-    cfg = await asyncio.to_thread(_get_welcome_settings_db, chat.id)
-    if not cfg.get("enabled"):
-        return
-    if not cfg.get("text_html") and not cfg.get("media_file_id"):
-        return
-
-    now_ts = time.monotonic()
     for member in message.new_chat_members:
-        if member.is_bot:
-            continue
+        await _deliver_welcome_for_member(
+            context.bot,
+            chat,
+            member,
+            thread_fallback=getattr(message, "message_thread_id", None),
+        )
 
-        dedup_key = (chat.id, member.id)
-        if now_ts - _WELCOME_DEDUP.get(dedup_key, 0.0) < 10.0:
-            continue
-        _WELCOME_DEDUP[dedup_key] = now_ts
 
-        if cfg["mode"] == "once":
-            is_new = await asyncio.to_thread(_welcome_mark_sent_if_new_db, chat.id, member.id)
-            if not is_new:
-                continue
+async def handle_chat_member_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    cmu = update.chat_member
+    if not cmu or not cmu.chat:
+        return
+    chat = cmu.chat
+    if chat.type not in ("group", "supergroup"):
+        return
 
-        if cfg["delete_last"] and cfg.get("last_message_id"):
-            try:
-                await context.bot.delete_message(chat_id=chat.id, message_id=cfg["last_message_id"])
-            except Exception:
-                pass
-
-        try:
-            sent = await _send_welcome_payload(
-                context.bot,
-                chat.id,
-                cfg,
-                member,
-                chat.title or "",
-                thread_id=cfg.get("topic_id"),
-                only="full",
-            )
-            if sent and cfg["delete_last"]:
-                cfg["last_message_id"] = sent.message_id
-                await asyncio.to_thread(
-                    _update_welcome_field_db,
-                    chat.id,
-                    {"last_message_id": sent.message_id},
-                )
-        except Exception:
-            logger.exception("Ошибка отправки приветствия в чат %s", chat.id)
+    old_m = cmu.old_chat_member
+    new_m = cmu.new_chat_member
+    old_in = old_m.status in ("creator", "administrator", "member") or (
+        old_m.status == "restricted" and bool(getattr(old_m, "is_member", False))
+    )
+    new_in = new_m.status in ("creator", "administrator", "member") or (
+        new_m.status == "restricted" and bool(getattr(new_m, "is_member", False))
+    )
+    # Срабатываем только на сам факт входа (не был в чате -> стал в чате)
+    if not old_in and new_in:
+        await _deliver_welcome_for_member(context.bot, chat, new_m.user)
 
 
 def init_privacy_and_stop_tables():
@@ -11371,6 +11415,9 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(r"^[0-9]{1,10} \([0-9]{1,6}\)\Z"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
     application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,  unified_text_message_handler,  ) )
+    application.add_handler(
+        ChatMemberHandler(handle_chat_member_welcome, ChatMemberHandler.CHAT_MEMBER)
+    )
 
     application.add_handler(ChatMemberHandler(track_bot_chat_membership, ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(CallbackQueryHandler(settings_callback_handler, pattern=r"^st:"))
@@ -11395,7 +11442,7 @@ def main():
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
     application.add_error_handler(error_handler)
-    application.run_polling(drop_pending_updates=True)
+    application.run_polling(drop_pending_updates=True,allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
     main()
