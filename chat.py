@@ -1203,6 +1203,54 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
     return False
 
 # --- Обработчик кнопок меню настроек ---
+async def handle_settings_input_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.from_user or message.chat.type != "private":
+        return
+    if message.from_user.id != ADMIN_ID:
+        return
+    state = context.user_data.get("settings_input")
+    if not state or state.get("field") != "media":
+        return
+
+    media_type = None
+    file_id = None
+    if message.photo:
+        media_type = "photo"
+        file_id = message.photo[-1].file_id
+    elif message.video:
+        media_type = "video"
+        file_id = message.video.file_id
+    elif message.animation:
+        media_type = "animation"
+        file_id = message.animation.file_id
+    elif message.document:
+        media_type = "document"
+        file_id = message.document.file_id
+
+    if not media_type or not file_id:
+        return
+
+    chat_id = state["chat_id"]
+    is_rules = (state.get("section") == "rules")
+    update_fn = _update_rules_field_db if is_rules else _update_welcome_field_db
+    get_cfg_fn = _get_rules_settings_db if is_rules else _get_welcome_settings_db
+    build_menu_fn = _build_rules_config_menu if is_rules else _build_welcome_config_menu
+
+    await asyncio.to_thread(
+        update_fn,
+        chat_id,
+        {"media_type": media_type, "media_file_id": file_id},
+    )
+    context.user_data.pop("settings_input", None)
+    cfg = await asyncio.to_thread(get_cfg_fn, chat_id)
+    menu_text, markup = build_menu_fn(chat_id, cfg)
+    await message.reply_text(
+        "✅ Медиа сохранено!\n\n" + menu_text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=markup,
+    )
+    raise ApplicationHandlerStop
 
 async def settings_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -11881,8 +11929,6 @@ def main():
     application.add_handler(CommandHandler("poll_close_reg", poll_close_reg_command))
     application.add_handler(CommandHandler("rules", rules_command_handler))
 
-
-
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
     application.job_queue.run_once(check_season_reset, when=5, name="season_reset_startup")
@@ -11922,7 +11968,6 @@ def main():
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler, pattern=r"^(nav_card_|show_achievements|buy_spins|exchange_crystals_for_|send_papa|gospel_top_|ignore_page_num)")) 
     application.add_handler(CallbackQueryHandler(admin_broadcast_callback, pattern=r"^ebc:"))
     if application.job_queue:  application.job_queue.run_repeating(   scheduled_broadcast_tick,  interval=30,  first=15, name="admin_scheduled_broadcasts",  )
-    
     application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.ChatType.GROUPS,enforce_bot_stop_and_cache, ), group=-10,)
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+ник(?:\s+.+)?$"), ask_set_name_confirm))
     application.add_handler(MessageHandler(filters.Regex(r"(?i)^мой\s+серв(?:ер)?(?:\s+(.+))?$"), ask_set_server_confirm))
@@ -11935,34 +11980,14 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(r"^[0-9]{1,10} \([0-9]{1,6}\)\Z"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
     application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,  unified_text_message_handler,  ) )
-    application.add_handler(
-        ChatMemberHandler(handle_chat_member_welcome, ChatMemberHandler.CHAT_MEMBER)
-    )
-
+    application.add_handler( ChatMemberHandler(handle_chat_member_welcome, ChatMemberHandler.CHAT_MEMBER))
     application.add_handler(ChatMemberHandler(track_bot_chat_membership, ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(CallbackQueryHandler(settings_callback_handler, pattern=r"^st:"))
-    application.add_handler(
-        MessageHandler(
-            filters.UpdateType.MESSAGE & filters.StatusUpdate.NEW_CHAT_MEMBERS,
-            send_welcome_on_join,
-        ),
-        group=-5,
-    )
-    application.add_handler(
-        MessageHandler(
-            filters.UpdateType.MESSAGE
-            & filters.ChatType.PRIVATE
-            & (filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Document.ALL),
-            handle_settings_input_media,
-        ),
-        group=-5,
-    )
-
-    
+    application.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.StatusUpdate.NEW_CHAT_MEMBERS, send_welcome_on_join, ), group=-5, )
+    application.add_handler( MessageHandler(filters.UpdateType.MESSAGE & filters.ChatType.PRIVATE  & (filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Document.ALL),   handle_settings_input_media, ), group=-5, )
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
     application.add_error_handler(error_handler)
     application.run_polling(drop_pending_updates=True,allowed_updates=Update.ALL_TYPES)
-
 if __name__ == "__main__":
     main()
