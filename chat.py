@@ -28,6 +28,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.ext import CommandHandler, ContextTypes
 from gameworld_data import GAMEWORLD_DICTIONARY, GAMEWORLD_REWARDS
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
+from telegram.ext import ApplicationHandlerStop, ChatMemberHandler
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram import Update, User, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ChatPermissions, Message, LabeledPrice, CallbackQuery
 from telegram.ext import (Application, ApplicationBuilder, CallbackContext, CommandHandler,ContextTypes, filters, MessageHandler, CallbackQueryHandler, PreCheckoutQueryHandler, ChatMemberHandler)
@@ -132,6 +133,958 @@ POLL_NOMINATIONS = { 1: "Неудачник чата <tg-emoji emoji-id='5283159
     6: "Бездельник <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
     7: "Королева чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>",
     8: "Король чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>"}
+
+
+# ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
+
+_KNOWN_CHATS_CACHE: dict[int, tuple[str, bool]] = {}
+_WELCOME_DEDUP: dict[tuple[int, int], float] = {}
+
+
+def init_settings_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS bot_known_chats (
+                    chat_id BIGINT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    chat_type TEXT NOT NULL DEFAULT 'supergroup',
+                    is_forum BOOLEAN NOT NULL DEFAULT FALSE,
+                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_welcome_settings (
+                    chat_id BIGINT PRIMARY KEY,
+                    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                    mode TEXT NOT NULL DEFAULT 'always' CHECK (mode IN ('always', 'once')),
+                    delete_last BOOLEAN NOT NULL DEFAULT FALSE,
+                    text_html TEXT,
+                    media_type TEXT,
+                    media_file_id TEXT,
+                    buttons_json TEXT,
+                    media_below_text BOOLEAN NOT NULL DEFAULT FALSE,
+                    topic_id INTEGER,
+                    last_message_id BIGINT
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS welcome_sent_users (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    PRIMARY KEY (chat_id, user_id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _upsert_known_chat_db(chat_id: int, title: str, chat_type: str, is_forum: bool, is_active: bool = True):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO bot_known_chats (chat_id, title, chat_type, is_forum, is_active, updated_at)
+                VALUES (%s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (chat_id) DO UPDATE
+                SET title = EXCLUDED.title,
+                    chat_type = EXCLUDED.chat_type,
+                    is_forum = EXCLUDED.is_forum,
+                    is_active = EXCLUDED.is_active,
+                    updated_at = NOW()
+                """,
+                (chat_id, title or str(chat_id), chat_type, bool(is_forum), bool(is_active)),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_known_chats_db() -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT chat_id, title, chat_type, is_forum
+                FROM bot_known_chats
+                WHERE is_active = TRUE
+                ORDER BY updated_at DESC
+                """
+            )
+            return [
+                {"chat_id": int(r[0]), "title": r[1], "chat_type": r[2], "is_forum": bool(r[3])}
+                for r in cur.fetchall()
+            ]
+    finally:
+        conn.close()
+
+
+def _get_known_chat_title_db(chat_id: int) -> str:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT title FROM bot_known_chats WHERE chat_id = %s", (chat_id,))
+            row = cur.fetchone()
+            return row[0] if row and row[0] else str(chat_id)
+    finally:
+        conn.close()
+
+
+def _get_welcome_settings_db(chat_id: int) -> dict:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT enabled, mode, delete_last, text_html, media_type, media_file_id,
+                       buttons_json, media_below_text, topic_id, last_message_id
+                FROM chat_welcome_settings
+                WHERE chat_id = %s
+                """,
+                (chat_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return {
+                    "chat_id": chat_id,
+                    "enabled": False,
+                    "mode": "always",
+                    "delete_last": False,
+                    "text_html": None,
+                    "media_type": None,
+                    "media_file_id": None,
+                    "buttons_json": None,
+                    "media_below_text": False,
+                    "topic_id": None,
+                    "last_message_id": None,
+                }
+            return {
+                "chat_id": chat_id,
+                "enabled": bool(row[0]),
+                "mode": row[1] or "always",
+                "delete_last": bool(row[2]),
+                "text_html": row[3],
+                "media_type": row[4],
+                "media_file_id": row[5],
+                "buttons_json": row[6],
+                "media_below_text": bool(row[7]),
+                "topic_id": int(row[8]) if row[8] is not None else None,
+                "last_message_id": int(row[9]) if row[9] is not None else None,
+            }
+    finally:
+        conn.close()
+
+
+def _update_welcome_field_db(chat_id: int, updates: dict):
+    allowed = {
+        "enabled", "mode", "delete_last", "text_html", "media_type",
+        "media_file_id", "buttons_json", "media_below_text", "topic_id", "last_message_id",
+    }
+    clean = {k: v for k, v in updates.items() if k in allowed}
+    if not clean:
+        return
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO chat_welcome_settings (chat_id) VALUES (%s) ON CONFLICT (chat_id) DO NOTHING",
+                (chat_id,),
+            )
+            set_clause = ", ".join(f"{k} = %s" for k in clean.keys())
+            values = list(clean.values()) + [chat_id]
+            cur.execute(
+                f"UPDATE chat_welcome_settings SET {set_clause} WHERE chat_id = %s",
+                values,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _welcome_mark_sent_if_new_db(chat_id: int, user_id: int) -> bool:
+    """Возвращает True, если пользователю ещё не отправляли приветствие."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO welcome_sent_users (chat_id, user_id)
+                VALUES (%s, %s)
+                ON CONFLICT (chat_id, user_id) DO NOTHING
+                """,
+                (chat_id, user_id),
+            )
+            is_new = cur.rowcount > 0
+        conn.commit()
+        return is_new
+    finally:
+        conn.close()
+
+
+# --- Парсинг URL-кнопок ---
+
+def _parse_url_buttons_text(raw: str) -> list[list[dict]]:
+    """
+    Формат:
+      Кнопка 1 - https://t.me/channel
+      Кнопка 2 - https://t.me/a | Кнопка 3 - https://t.me/b
+    """
+    rows = []
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = []
+        for part in line.split("|"):
+            part = part.strip()
+            if not part:
+                continue
+            sep = None
+            for candidate in (" - ", " — ", " – "):
+                if candidate in part:
+                    sep = candidate
+                    break
+            if not sep:
+                continue
+            label, url = part.rsplit(sep, 1)
+            label = label.strip()
+            url = url.strip()
+            if label and url.startswith(("http://", "https://", "tg://")):
+                row.append({"text": label, "url": url})
+        if row:
+            rows.append(row)
+    return rows
+
+
+def _buttons_json_to_markup(buttons_json: str | None) -> InlineKeyboardMarkup | None:
+    if not buttons_json:
+        return None
+    try:
+        rows_data = json.loads(buttons_json)
+    except Exception:
+        return None
+    kb = []
+    for row in rows_data:
+        btns = [
+            InlineKeyboardButton(text=b["text"], url=b["url"])
+            for b in row
+            if b.get("text") and b.get("url")
+        ]
+        if btns:
+            kb.append(btns)
+    return InlineKeyboardMarkup(kb) if kb else None
+
+
+def _format_welcome_text(template: str | None, user, chat_title: str) -> str:
+    if not template:
+        return ""
+    safe_name = html.escape(user.first_name or "Участник")
+    mention = f'<a href="tg://user?id={user.id}">{safe_name}</a>'
+    username = f"@{user.username}" if user.username else safe_name
+    safe_chat = html.escape(chat_title or "")
+    return (
+        template
+        .replace("{user}", mention)
+        .replace("{mention}", mention)
+        .replace("{name}", safe_name)
+        .replace("{username}", html.escape(username))
+        .replace("{chat}", safe_chat)
+    )
+
+
+async def _send_welcome_payload(
+    bot,
+    target_chat_id: int,
+    cfg: dict,
+    user,
+    chat_title: str,
+    thread_id: int | None = None,
+    only: str = "full",
+):
+    """only: 'full' | 'text' | 'media' | 'buttons'."""
+    text = _format_welcome_text(cfg.get("text_html"), user, chat_title)
+    markup = _buttons_json_to_markup(cfg.get("buttons_json"))
+    media_type = cfg.get("media_type")
+    media_id = cfg.get("media_file_id")
+    caption_above = bool(cfg.get("media_below_text"))
+
+    kwargs_common = {"chat_id": target_chat_id}
+    if thread_id:
+        kwargs_common["message_thread_id"] = thread_id
+
+    if only == "text":
+        return await bot.send_message(
+            text=text or "Текст не задан.",
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            **kwargs_common,
+        )
+
+    if only == "buttons":
+        return await bot.send_message(
+            text="Предпросмотр URL-кнопок:",
+            reply_markup=markup,
+            **kwargs_common,
+        )
+
+    if only == "media":
+        caption = None
+        use_markup = None
+    else:
+        caption = text or None
+        use_markup = markup
+
+    if media_type and media_id:
+        # Telegram ограничивает подпись к медиа 1024 символами
+        if caption and len(caption) > 1024:
+            await bot.send_message(
+                text=caption,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+                **kwargs_common,
+            )
+            caption = None
+
+        media_kwargs = dict(kwargs_common)
+        if caption:
+            media_kwargs["caption"] = caption
+            media_kwargs["parse_mode"] = ParseMode.HTML
+        if use_markup:
+            media_kwargs["reply_markup"] = use_markup
+
+        if media_type == "photo":
+            return await bot.send_photo(
+                photo=media_id,
+                show_caption_above_media=caption_above,
+                **media_kwargs,
+            )
+        if media_type == "video":
+            return await bot.send_video(
+                video=media_id,
+                show_caption_above_media=caption_above,
+                **media_kwargs,
+            )
+        if media_type == "animation":
+            return await bot.send_animation(
+                animation=media_id,
+                show_caption_above_media=caption_above,
+                **media_kwargs,
+            )
+        if media_type == "document":
+            return await bot.send_document(
+                document=media_id,
+                **media_kwargs,
+            )
+
+    # Без медиа — только текст + кнопки
+    return await bot.send_message(
+        text=text or "Добро пожаловать!",
+        parse_mode=ParseMode.HTML,
+        reply_markup=use_markup,
+        disable_web_page_preview=True,
+        **kwargs_common,
+    )
+
+
+# --- Построители меню ---
+
+def _build_chats_list_menu(chats: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
+    if not chats:
+        text = (
+            "<b>⚙️ НАСТРОЙКИ</b>\n\n"
+            "Пока не сохранено ни одного чата.\n"
+            "Добавь бота в группу или напиши любое сообщение в группе, "
+            "чтобы чат появился здесь."
+        )
+        return text, InlineKeyboardMarkup([[InlineKeyboardButton("❌ Закрыть", callback_data="st:close")]])
+
+    text = (
+        "<b>⚙️ НАСТРОЙКИ</b>\n\n"
+        "<i>Выберите чат, параметры которого хотите изменить:</i>"
+    )
+    kb = [
+        [InlineKeyboardButton(f"👥 {c['title'][:40]}", callback_data=f"st:chat:{c['chat_id']}")]
+        for c in chats
+    ]
+    kb.append([InlineKeyboardButton("❌ Закрыть", callback_data="st:close")])
+    return text, InlineKeyboardMarkup(kb)
+
+
+def _build_chat_params_menu(chat_id: int, chat_title: str) -> tuple[str, InlineKeyboardMarkup]:
+    safe_title = html.escape(chat_title)
+    bstop_on = True
+    if "_is_bot_stop_enabled_db" in globals():
+        bstop_on = globals()["_is_bot_stop_enabled_db"]()
+    bstop_label = "🚫 Бот-стоп ✅" if bstop_on else "🚫 Бот-стоп ❌"
+
+    text = (
+        "<b>⚙️ ПАРАМЕТРЫ</b>\n"
+        f"<b>Группа:</b> {safe_title}\n\n"
+        "<i>Выберите один из параметров, который вы хотите изменить.</i>"
+    )
+    kb = [
+        [
+            InlineKeyboardButton("💬 Приветствие", callback_data=f"st:wel:{chat_id}"),
+            InlineKeyboardButton("📢 Рассылка", callback_data=f"st:bcast:{chat_id}"),
+        ],
+        [
+            InlineKeyboardButton(bstop_label, callback_data=f"st:bstop:{chat_id}"),
+        ],
+        [
+            InlineKeyboardButton("⬅️ К списку чатов", callback_data="st:chats"),
+            InlineKeyboardButton("❌ Закрыть", callback_data="st:close"),
+        ],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+def _build_welcome_main_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+    status_str = "Включено ✅" if cfg["enabled"] else "Отключено ❌"
+    if cfg["mode"] == "once":
+        mode_str = "отправка приветствия 1 раз для каждого пользователя"
+    else:
+        mode_str = "отправка приветствия при каждом присоединении пользователей в группе"
+    del_mark = " ✅" if cfg["delete_last"] else " ❌"
+    always_label = "🔔 всегда отправл... ✅" if cfg["mode"] == "always" else "🔔 всегда отправл..."
+    once_label = "1️⃣ отправить 1 раз ✅" if cfg["mode"] == "once" else "1️⃣ отправить 1 раз"
+
+    text = (
+        "<b>💬 Приветственное сообщение</b>\n\n"
+        "В этом меню вы можете установить приветственное сообщение, "
+        "которое будет отправлено, когда пользователь присоединяется к группе.\n\n"
+        f"<b>Статус:</b> {status_str}\n"
+        f"<b>Режим:</b> {mode_str}"
+    )
+    kb = [
+        [
+            InlineKeyboardButton("❌ Отключить", callback_data=f"st:wel_off:{chat_id}"),
+            InlineKeyboardButton("✔️ Включить", callback_data=f"st:wel_on:{chat_id}"),
+        ],
+        [InlineKeyboardButton("✍🏻 Настроить сообщение", callback_data=f"st:wel_cfg:{chat_id}")],
+        [
+            InlineKeyboardButton(always_label, callback_data=f"st:wel_mode:{chat_id}:always"),
+            InlineKeyboardButton(once_label, callback_data=f"st:wel_mode:{chat_id}:once"),
+        ],
+        [InlineKeyboardButton(f"♻️ Удалять последнее сообщение{del_mark}", callback_data=f"st:wel_del:{chat_id}")],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:chat:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+def _build_welcome_config_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+    has_text = "✅" if cfg.get("text_html") else "❌"
+    has_media = "✅" if (cfg.get("media_type") and cfg.get("media_file_id")) else "❌"
+    has_btns = "✅" if cfg.get("buttons_json") else "❌"
+    media_below = "✅" if cfg.get("media_below_text") else "❌"
+    topic_label = f"📁 Тема: {cfg['topic_id']}" if cfg.get("topic_id") else "📁 Выбрать Тему"
+
+    text = (
+        "<b>💬 Приветственное сообщение</b>\n\n"
+        f"📄 Текст {has_text}\n"
+        f"📸 Медиа {has_media}\n"
+        f"🔠 URL - кнопки {has_btns}\n\n"
+        "<i>👈 Используйте кнопки ниже, чтобы выбрать то, что вы хотите установить</i>"
+    )
+    kb = [
+        [
+            InlineKeyboardButton("📄 Текст", callback_data=f"st:wel_set:{chat_id}:text"),
+            InlineKeyboardButton("👀 Просмотр", callback_data=f"st:wel_view:{chat_id}:text"),
+        ],
+        [
+            InlineKeyboardButton("📸 Медиа", callback_data=f"st:wel_set:{chat_id}:media"),
+            InlineKeyboardButton("👀 Просмотр", callback_data=f"st:wel_view:{chat_id}:media"),
+        ],
+        [
+            InlineKeyboardButton("🔠 URL - кнопки", callback_data=f"st:wel_set:{chat_id}:buttons"),
+            InlineKeyboardButton("👀 Просмотр", callback_data=f"st:wel_view:{chat_id}:buttons"),
+        ],
+        [InlineKeyboardButton(f"🖼 Медиа под текстом {media_below}", callback_data=f"st:wel_pos:{chat_id}")],
+        [InlineKeyboardButton("👀 Полный предпросмотр", callback_data=f"st:wel_view:{chat_id}:full")],
+        [InlineKeyboardButton(topic_label, callback_data=f"st:wel_set:{chat_id}:topic")],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:wel:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _safe_edit_settings_msg(query, text: str, markup: InlineKeyboardMarkup):
+    try:
+        await query.edit_message_text(
+            text=text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+    except BadRequest as e:
+        if "message is not modified" not in str(e).lower():
+            raise
+
+
+# --- Автоматическое отслеживание чатов, где есть бот ---
+
+async def track_bot_chat_membership(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    member = update.my_chat_member
+    if not member or not member.chat:
+        return
+    chat = member.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+    status = member.new_chat_member.status
+    is_active = status in ("member", "administrator")
+    title = chat.title or str(chat.id)
+    is_forum = bool(getattr(chat, "is_forum", False))
+    _KNOWN_CHATS_CACHE[chat.id] = (title, is_forum)
+    await asyncio.to_thread(_upsert_known_chat_db, chat.id, title, chat.type, is_forum, is_active)
+
+
+async def _track_chat_from_message(message):
+    if not message or not message.chat or message.chat.type not in ("group", "supergroup"):
+        return
+    chat = message.chat
+    title = chat.title or str(chat.id)
+    is_forum = bool(getattr(chat, "is_forum", False))
+    if _KNOWN_CHATS_CACHE.get(chat.id) != (title, is_forum):
+        _KNOWN_CHATS_CACHE[chat.id] = (title, is_forum)
+        await asyncio.to_thread(_upsert_known_chat_db, chat.id, title, chat.type, is_forum, True)
+
+
+# --- Команда «настройки» ---
+
+async def handle_settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or not message.text:
+        return False
+    if not re.match(r"^(?:/settings|настройки)$", message.text.strip(), flags=re.IGNORECASE):
+        return False
+
+    if message.from_user.id != ADMIN_ID:
+        return False
+
+    if message.chat.type != "private":
+        bot_username = context.bot.username or "ElytraMLbot"
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("⚙️ Открыть настройки в ЛС", url=f"https://t.me/{bot_username}")]]
+        )
+        await message.reply_text("Настройки открываются в личных сообщениях с ботом:", reply_markup=kb)
+        return True
+
+    context.user_data.pop("settings_input", None)
+    chats = await asyncio.to_thread(_get_known_chats_db)
+    text, markup = _build_chats_list_menu(chats)
+    await message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
+    return True
+
+
+# --- Ввод текста / кнопок / темы ---
+
+async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or message.chat.type != "private":
+        return False
+    if message.from_user.id != ADMIN_ID:
+        return False
+    state = context.user_data.get("settings_input")
+    if not state:
+        return False
+
+    raw_text = (message.text or "").strip()
+    if raw_text.lower() == "отмена":
+        context.user_data.pop("settings_input", None)
+        chat_id = state["chat_id"]
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        text, markup = _build_welcome_config_menu(chat_id, cfg)
+        await message.reply_text("Отменено.\n\n" + text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    field = state.get("field")
+    chat_id = state["chat_id"]
+    if field == "media":
+        await message.reply_text("Сейчас я жду фото, видео, GIF или документ (или напиши «отмена»).")
+        return True
+
+    if field == "text":
+        # Если в сообщении есть форматирование или премиум-эмодзи Telegram — берём text_html
+        if message.entities:
+            saved_html = message.text_html
+        else:
+            saved_html = message.text or ""
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"text_html": saved_html})
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
+        await message.reply_text("✅ Текст приветствия сохранён!\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    if field == "buttons":
+        rows = _parse_url_buttons_text(raw_text)
+        if not rows:
+            await message.reply_text(
+                "❌ Не удалось распознать кнопки.\n"
+                "Используй формат:\n"
+                "<code>Чат - https://t.me/ссылка</code>\n"
+                "Несколько в ряд — через <code>|</code>:\n"
+                "<code>Правила - https://t.me/a | Канал - https://t.me/b</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        await asyncio.to_thread(
+            _update_welcome_field_db,
+            chat_id,
+            {"buttons_json": json.dumps(rows, ensure_ascii=False)},
+        )
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
+        await message.reply_text("✅ URL-кнопки сохранены!\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    if field == "topic":
+        topic_id = None
+        if raw_text.lower() not in ("0", "сброс", "основная", "general"):
+            m_link = re.search(r"t\.me/(?:c/\d+|[A-Za-z0-9_]+)/(\d+)", raw_text)
+            if m_link:
+                topic_id = int(m_link.group(1))
+            elif raw_text.isdigit():
+                topic_id = int(raw_text)
+            else:
+                await message.reply_text(
+                    "❌ Отправь числовой ID темы, ссылку на сообщение в теме "
+                    "(например <code>https://t.me/c/.../123</code>) или <code>0</code> для сброса.",
+                    parse_mode=ParseMode.HTML,
+                )
+                return True
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"topic_id": topic_id})
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
+        status_note = f"✅ Выбрана тема <code>{topic_id}</code>!" if topic_id else "✅ Тема сброшена (основной чат)."
+        await message.reply_text(status_note + "\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    return False
+
+
+async def handle_settings_input_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.from_user or message.chat.type != "private":
+        return
+    if message.from_user.id != ADMIN_ID:
+        return
+    state = context.user_data.get("settings_input")
+    if not state or state.get("field") != "media":
+        return
+
+    media_type = None
+    file_id = None
+    if message.photo:
+        media_type = "photo"
+        file_id = message.photo[-1].file_id
+    elif message.video:
+        media_type = "video"
+        file_id = message.video.file_id
+    elif message.animation:
+        media_type = "animation"
+        file_id = message.animation.file_id
+    elif message.document:
+        media_type = "document"
+        file_id = message.document.file_id
+
+    if not media_type or not file_id:
+        return
+
+    chat_id = state["chat_id"]
+    await asyncio.to_thread(
+        _update_welcome_field_db,
+        chat_id,
+        {"media_type": media_type, "media_file_id": file_id},
+    )
+    context.user_data.pop("settings_input", None)
+    cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+    menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
+    await message.reply_text("✅ Медиа сохранено!\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
+    raise ApplicationHandlerStop
+
+
+# --- Обработчик кнопок меню настроек ---
+
+async def settings_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.from_user:
+        return
+    if query.from_user.id != ADMIN_ID:
+        await query.answer("❌ Только администратор может менять настройки.", show_alert=True)
+        return
+
+    data = query.data or ""
+    if data == "st:close":
+        context.user_data.pop("settings_input", None)
+        await query.answer()
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+        return
+
+    if data == "st:chats":
+        context.user_data.pop("settings_input", None)
+        await query.answer()
+        chats = await asyncio.to_thread(_get_known_chats_db)
+        text, markup = _build_chats_list_menu(chats)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else ""
+
+    if action == "chat":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
+        text, markup = _build_chat_params_menu(chat_id, title)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "bstop":
+        chat_id = int(parts[2])
+        if "_set_bot_stop_enabled_db" in globals() and "_is_bot_stop_enabled_db" in globals():
+            cur_val = await asyncio.to_thread(globals()["_is_bot_stop_enabled_db"])
+            new_val = not cur_val
+            await asyncio.to_thread(globals()["_set_bot_stop_enabled_db"], new_val)
+            globals()["_BOT_STOP_ENABLED_CACHE"] = new_val
+            await query.answer(
+                "Бот-стоп разрешён для всех!" if new_val else "Бот-стоп отключён для всех!",
+                show_alert=True,
+            )
+        else:
+            await query.answer("Функция бот-стоп не найдена.", show_alert=True)
+        title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
+        text, markup = _build_chat_params_menu(chat_id, title)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "bcast":
+        chat_id = int(parts[2])
+        await query.answer()
+        title = html.escape(await asyncio.to_thread(_get_known_chat_title_db, chat_id))
+        text = (
+            "<b>📢 Рассылка</b>\n"
+            f"<b>Чат:</b> {title}\n\n"
+            "Чтобы открыть конструктор рассылки, отправь команду:\n"
+            "<code>е.рассылка</code>"
+        )
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Назад", callback_data=f"st:chat:{chat_id}")]])
+        await _safe_edit_settings_msg(query, text, kb)
+        return
+
+    if action == "wel":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        text, markup = _build_welcome_main_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action in ("wel_on", "wel_off"):
+        chat_id = int(parts[2])
+        enabled = (action == "wel_on")
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"enabled": enabled})
+        await query.answer("Приветствие включено ✅" if enabled else "Приветствие отключено ❌")
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        text, markup = _build_welcome_main_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "wel_mode":
+        chat_id = int(parts[2])
+        mode = parts[3] if len(parts) > 3 and parts[3] in ("always", "once") else "always"
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"mode": mode})
+        await query.answer("Режим обновлён")
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        text, markup = _build_welcome_main_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "wel_del":
+        chat_id = int(parts[2])
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        new_val = not cfg["delete_last"]
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"delete_last": new_val})
+        await query.answer("Автоудаление прошлого включено" if new_val else "Автоудаление прошлого выключено")
+        cfg["delete_last"] = new_val
+        text, markup = _build_welcome_main_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "wel_cfg":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        text, markup = _build_welcome_config_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "wel_pos":
+        chat_id = int(parts[2])
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        new_val = not cfg["media_below_text"]
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"media_below_text": new_val})
+        await query.answer("Медиа будет под текстом ✅" if new_val else "Медиа будет над текстом")
+        cfg["media_below_text"] = new_val
+        text, markup = _build_welcome_config_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "wel_set":
+        chat_id = int(parts[2])
+        field = parts[3]
+        await query.answer()
+        context.user_data["settings_input"] = {"chat_id": chat_id, "field": field}
+
+        prompts = {
+            "text": (
+                "<b>📄 Отправь текст приветствия</b>\n\n"
+                "Поддерживаются форматирование, премиум-эмодзи и переменные:\n"
+                "• <code>{user}</code> — упоминание новичка\n"
+                "• <code>{name}</code> — имя\n"
+                "• <code>{username}</code> — @username\n"
+                "• <code>{chat}</code> — название чата"
+            ),
+            "media": (
+                "<b>📸 Отправь медиа для приветствия</b>\n\n"
+                "Подойдёт фото, видео, GIF или документ."
+            ),
+            "buttons": (
+                "<b>🔠 Отправь URL-кнопки</b>\n\n"
+                "Формат:\n"
+                "<code>Чат - https://t.me/ссылка</code>\n"
+                "Несколько кнопок в один ряд — через <code>|</code>:\n"
+                "<code>Правила - https://t.me/a | Канал - https://t.me/b</code>"
+            ),
+            "topic": (
+                "<b>📁 Выбрать тему (для форум-групп)</b>\n\n"
+                "Отправь ID темы, ссылку на любое сообщение в теме "
+                "или <code>0</code>, чтобы отправлять в основной чат."
+            ),
+        }
+        kb_rows = []
+        if field in ("text", "media", "buttons"):
+            kb_rows.append([InlineKeyboardButton("🗑 Удалить текущее", callback_data=f"st:wel_clr:{chat_id}:{field}")])
+        kb_rows.append([InlineKeyboardButton("❌ Отмена", callback_data=f"st:wel_cfg:{chat_id}")])
+        await _safe_edit_settings_msg(query, prompts.get(field, "Отправь значение:"), InlineKeyboardMarkup(kb_rows))
+        return
+
+    if action == "wel_clr":
+        chat_id = int(parts[2])
+        field = parts[3]
+        if field == "text":
+            await asyncio.to_thread(_update_welcome_field_db, chat_id, {"text_html": None})
+        elif field == "media":
+            await asyncio.to_thread(_update_welcome_field_db, chat_id, {"media_type": None, "media_file_id": None})
+        elif field == "buttons":
+            await asyncio.to_thread(_update_welcome_field_db, chat_id, {"buttons_json": None})
+        context.user_data.pop("settings_input", None)
+        await query.answer("Удалено ✅")
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        text, markup = _build_welcome_config_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "wel_view":
+        chat_id = int(parts[2])
+        only = parts[3]
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        if only == "text" and not cfg.get("text_html"):
+            await query.answer("Текст ещё не задан.", show_alert=True)
+            return
+        if only == "media" and not (cfg.get("media_type") and cfg.get("media_file_id")):
+            await query.answer("Медиа ещё не задано.", show_alert=True)
+            return
+        if only == "buttons" and not cfg.get("buttons_json"):
+            await query.answer("URL-кнопки ещё не заданы.", show_alert=True)
+            return
+        await query.answer()
+        chat_title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
+        try:
+            await _send_welcome_payload(
+                context.bot,
+                query.message.chat_id,
+                cfg,
+                query.from_user,
+                chat_title,
+                only=only,
+            )
+        except Exception as e:
+            logger.exception("Ошибка предпросмотра приветствия: %s", e)
+            await query.message.reply_text(f"❌ Ошибка предпросмотра: {e}")
+        return
+
+    await query.answer()
+
+
+# --- Отправка приветствия при входе нового участника ---
+
+async def send_welcome_on_join(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.chat or not message.new_chat_members:
+        return
+    chat = message.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+
+    await _track_chat_from_message(message)
+    cfg = await asyncio.to_thread(_get_welcome_settings_db, chat.id)
+    if not cfg.get("enabled"):
+        return
+    if not cfg.get("text_html") and not cfg.get("media_file_id"):
+        return
+
+    now_ts = time.monotonic()
+    for member in message.new_chat_members:
+        if member.is_bot:
+            continue
+
+        dedup_key = (chat.id, member.id)
+        if now_ts - _WELCOME_DEDUP.get(dedup_key, 0.0) < 10.0:
+            continue
+        _WELCOME_DEDUP[dedup_key] = now_ts
+
+        if cfg["mode"] == "once":
+            is_new = await asyncio.to_thread(_welcome_mark_sent_if_new_db, chat.id, member.id)
+            if not is_new:
+                continue
+
+        if cfg["delete_last"] and cfg.get("last_message_id"):
+            try:
+                await context.bot.delete_message(chat_id=chat.id, message_id=cfg["last_message_id"])
+            except Exception:
+                pass
+
+        try:
+            sent = await _send_welcome_payload(
+                context.bot,
+                chat.id,
+                cfg,
+                member,
+                chat.title or "",
+                thread_id=cfg.get("topic_id"),
+                only="full",
+            )
+            if sent and cfg["delete_last"]:
+                cfg["last_message_id"] = sent.message_id
+                await asyncio.to_thread(
+                    _update_welcome_field_db,
+                    chat.id,
+                    {"last_message_id": sent.message_id},
+                )
+        except Exception:
+            logger.exception("Ошибка отправки приветствия в чат %s", chat.id)
 
 
 def init_privacy_and_stop_tables():
@@ -8676,6 +9629,7 @@ def init_db():
         init_hero_rating_tables()
         init_scheduled_broadcast_tables()
         init_poll_tables()
+        init_settings_tables()
         init_privacy_and_stop_tables()
 
         logger.info("База данных успешно проинициализирована без дубликатов.")
@@ -9685,6 +10639,11 @@ async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_
     return True
 
 async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await handle_settings_input_text(update, context):
+        return
+    if await handle_settings_command(update, context):
+        return
+
     if await handle_account_privacy_command(update, context):
         return
 
@@ -10393,6 +11352,27 @@ def main():
     application.add_handler(MessageHandler(filters.Regex(r"^[0-9]{1,10} \([0-9]{1,6}\)\Z"), id_detection_handler))
     application.add_handler(MessageHandler(filters.Regex(re.compile(r"^(мои карты)$", re.IGNORECASE)), handle_moba_my_cards))
     application.add_handler(MessageHandler( filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,  unified_text_message_handler,  ) )
+
+    application.add_handler(ChatMemberHandler(track_bot_chat_membership, ChatMemberHandler.MY_CHAT_MEMBER))
+    application.add_handler(CallbackQueryHandler(settings_callback_handler, pattern=r"^st:"))
+    application.add_handler(
+        MessageHandler(
+            filters.UpdateType.MESSAGE & filters.StatusUpdate.NEW_CHAT_MEMBERS,
+            send_welcome_on_join,
+        ),
+        group=-5,
+    )
+    application.add_handler(
+        MessageHandler(
+            filters.UpdateType.MESSAGE
+            & filters.ChatType.PRIVATE
+            & (filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.Document.ALL),
+            handle_settings_input_media,
+        ),
+        group=-5,
+    )
+
+    
     application.add_handler(PreCheckoutQueryHandler(precheckout_callback))
     application.add_handler(CallbackQueryHandler(unified_button_callback_handler))
     application.add_error_handler(error_handler)
