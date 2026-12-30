@@ -661,18 +661,37 @@ async def handle_settings_command(update: Update, context: ContextTypes.DEFAULT_
     if not re.match(r"^(?:/settings|настройки)$", message.text.strip(), flags=re.IGNORECASE):
         return False
 
+    # Только у админа и только в ЛС — в группах бот полностью молчит
     if message.from_user.id != ADMIN_ID:
         return False
-
     if message.chat.type != "private":
-        bot_username = context.bot.username or "ElytraMLbot"
-        kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("⚙️ Открыть настройки в ЛС", url=f"https://t.me/{bot_username}")]]
-        )
-        await message.reply_text("Настройки открываются в личных сообщениях с ботом:", reply_markup=kb)
         return True
 
     context.user_data.pop("settings_input", None)
+    chats = await asyncio.to_thread(_get_known_chats_db)
+    existing_ids = {c["chat_id"] for c in chats}
+
+    # Автоматически подтягиваем основные чаты прямо из ЛС
+    for known_id in (GROUP_CHAT_ID, AQUATORIA_CHAT_ID, NOTIFY_LOG_CHAT_ID):
+        if known_id in existing_ids:
+            continue
+        try:
+            chat_obj = await context.bot.get_chat(known_id)
+            if chat_obj and chat_obj.type in ("group", "supergroup"):
+                title = chat_obj.title or str(chat_obj.id)
+                is_forum = bool(getattr(chat_obj, "is_forum", False))
+                _KNOWN_CHATS_CACHE[chat_obj.id] = (title, is_forum)
+                await asyncio.to_thread(
+                    _upsert_known_chat_db,
+                    chat_obj.id,
+                    title,
+                    chat_obj.type,
+                    is_forum,
+                    True,
+                )
+        except Exception as e:
+            logger.warning("Не удалось получить чат %s для настроек: %s", known_id, e)
+
     chats = await asyncio.to_thread(_get_known_chats_db)
     text, markup = _build_chats_list_menu(chats)
     await message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
