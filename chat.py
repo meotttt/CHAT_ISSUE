@@ -1020,98 +1020,6 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
     if not state:
         return False
 
-    raw_text = (message.text or "").strip()
-    if raw_text.lower() == "отмена":
-        context.user_data.pop("settings_input", None)
-        chat_id = state["chat_id"]
-        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
-        text, markup = _build_welcome_config_menu(chat_id, cfg)
-        await message.reply_text("Отменено.\n\n" + text, parse_mode=ParseMode.HTML, reply_markup=markup)
-        return True
-
-    field = state.get("field")
-    chat_id = state["chat_id"]
-    section = state.get("section", "welcome")
-    is_rules = (section == "rules")
-    update_fn = _update_rules_field_db if is_rules else _update_welcome_field_db
-    get_cfg_fn = _get_rules_settings_db if is_rules else _get_welcome_settings_db
-    build_menu_fn = _build_rules_config_menu if is_rules else _build_welcome_config_menu
-    label_ru = "правил" if is_rules else "приветствия"
-
-    if field == "media":
-        await message.reply_text("Сейчас я жду фото, видео, GIF или документ (или напиши «отмена»).")
-        return True
-
-    if field == "text":
-        # Если в сообщении есть форматирование или премиум-эмодзи Telegram — берём text_html
-        if message.entities:
-            saved_html = message.text_html
-        else:
-            saved_html = message.text or ""
-        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"text_html": saved_html})
-        context.user_data.pop("settings_input", None)
-        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
-        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
-        await message.reply_text("✅ Текст приветствия сохранён!\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
-        return True
-
-    if field == "buttons":
-        rows = _parse_url_buttons_text(raw_text)
-        if not rows:
-            await message.reply_text(
-                "❌ Не удалось распознать кнопки.\n"
-                "Используй формат:\n"
-                "<code>Чат - https://t.me/ссылка</code>\n"
-                "Несколько в ряд — через <code>|</code>:\n"
-                "<code>Правила - https://t.me/a | Канал - https://t.me/b</code>",
-                parse_mode=ParseMode.HTML,
-            )
-            return True
-        await asyncio.to_thread(
-            _update_welcome_field_db,
-            chat_id,
-            {"buttons_json": json.dumps(rows, ensure_ascii=False)},
-        )
-        context.user_data.pop("settings_input", None)
-        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
-        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
-        await message.reply_text("✅ URL-кнопки сохранены!\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
-        return True
-
-    if field == "topic":
-        topic_id = None
-        if raw_text.lower() not in ("0", "сброс", "основная", "general"):
-            m_link = re.search(r"t\.me/(?:c/\d+|[A-Za-z0-9_]+)/(\d+)", raw_text)
-            if m_link:
-                topic_id = int(m_link.group(1))
-            elif raw_text.isdigit():
-                topic_id = int(raw_text)
-            else:
-                await message.reply_text(
-                    "❌ Отправь числовой ID темы, ссылку на сообщение в теме "
-                    "(например <code>https://t.me/c/.../123</code>) или <code>0</code> для сброса.",
-                    parse_mode=ParseMode.HTML,
-                )
-                return True
-        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"topic_id": topic_id})
-        context.user_data.pop("settings_input", None)
-        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
-        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
-        status_note = f"✅ Выбрана тема <code>{topic_id}</code>!" if topic_id else "✅ Тема сброшена (основной чат)."
-        await message.reply_text(status_note + "\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
-        return True
-
-    return False
-
-    message = update.effective_message
-    if not message or not message.from_user or message.chat.type != "private":
-        return False
-    if message.from_user.id != ADMIN_ID:
-        return False
-    state = context.user_data.get("settings_input")
-    if not state:
-        return False
-
     field = state.get("field")
     chat_id = state["chat_id"]
     section = state.get("section", "welcome")
@@ -1201,7 +1109,6 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
         return True
 
     return False
-
 # --- Обработчик кнопок меню настроек ---
 async def handle_settings_input_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
@@ -1251,6 +1158,20 @@ async def handle_settings_input_media(update: Update, context: ContextTypes.DEFA
         reply_markup=markup,
     )
     raise ApplicationHandlerStop
+async def _clear_settings_previews(context: ContextTypes.DEFAULT_TYPE):
+    items = context.user_data.pop("settings_preview_msgs", [])
+    for p_chat_id, p_msg_id in items:
+        try:
+            await context.bot.delete_message(chat_id=p_chat_id, message_id=p_msg_id)
+        except Exception:
+            pass
+
+
+def _remember_settings_preview(context: ContextTypes.DEFAULT_TYPE, sent_msg):
+    if not sent_msg:
+        return
+    items = context.user_data.setdefault("settings_preview_msgs", [])
+    items.append((sent_msg.chat_id, sent_msg.message_id))
 
 async def settings_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -1261,6 +1182,8 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         return
 
     data = query.data or ""
+    if data != "st:noop":
+        await _clear_settings_previews(context)
     if data == "st:close":
         context.user_data.pop("settings_input", None)
         await query.answer()
@@ -1518,7 +1441,7 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         await query.answer()
         chat_title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
         try:
-            await _send_welcome_payload(
+            sent_preview = await _send_welcome_payload(
                 context.bot,
                 query.message.chat_id,
                 cfg,
@@ -1526,7 +1449,9 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
                 chat_title,
                 only=only,
             )
+            _remember_settings_preview(context, sent_preview)
         except Exception as e:
+
             logger.exception("Ошибка предпросмотра правил: %s", e)
             await query.message.reply_text(f"❌ Ошибка предпросмотра: {e}")
         return
@@ -1579,7 +1504,7 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         await query.answer()
         chat_title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
         try:
-            await _send_welcome_payload(
+            sent_preview = await _send_welcome_payload(
                 context.bot,
                 query.message.chat_id,
                 cfg,
@@ -1587,6 +1512,7 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
                 chat_title,
                 only=only,
             )
+            _remember_settings_preview(context, sent_preview)
         except Exception as e:
             logger.exception("Ошибка предпросмотра приветствия: %s", e)
             await query.message.reply_text(f"❌ Ошибка предпросмотра: {e}")
