@@ -655,6 +655,21 @@ async def handle_rep_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
     return True
 
+def _replace_cmd_placeholder(text: str, name: str, value: str) -> str:
+    name_pat = (
+        name.replace("e", "[eе]")
+        .replace("a", "[aа]")
+        .replace("o", "[oо]")
+        .replace("c", "[cс]")
+
+    )
+    pattern = re.compile(
+        rf"(?:\{{|&#123;|&lcub;)\s*(?:<[^>]+>\s*)*{name_pat}(?:\s*<[^>]+>)*\s*(?:\}}|&#125;|&rcub;)",
+        flags=re.IGNORECASE,
+    )
+    return pattern.sub(lambda _: value, text)
+
+
 async def handle_custom_command_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
     if not message or not message.from_user or not message.chat or not message.text:
@@ -678,7 +693,7 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
 
     sender = message.from_user
 
-    # Определяем реального пользователя из реплая
+    # Определяем реального пользователя из реплая (игнорируем служебные события форума)
     reply_msg = message.reply_to_message
     target_user = None
     if (
@@ -695,34 +710,33 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
             await message.reply_text("↩️ Эту команду нужно использовать ответом на сообщение другого пользователя.")
             return True
 
-    # 1. Заменяем {user} и HTML-экранированные варианты &#123;user&#125;
-    rendered = cmd_cfg["response_html"]
+    raw_template = cmd_cfg["response_html"]
+    logger.info(
+        "CUSTOM CMD key=%r target=%s raw=%r",
+        key,
+        target_user.id if target_user else None,
+        raw_template,
+    )
+
+    rendered = raw_template
     safe_name = html.escape(sender.first_name or "Участник")
     user_mention = f'<a href="tg://user?id={sender.id}">{safe_name}</a>'
     user_uname = html.escape(f"@{sender.username}" if sender.username else safe_name)
 
-    for ph in ("{user}", "{mention}", "&#123;user&#125;", "&#123;mention&#125;"):
-        rendered = rendered.replace(ph, user_mention)
-    for ph in ("{name}", "&#123;name&#125;"):
-        rendered = rendered.replace(ph, safe_name)
-    for ph in ("{username}", "&#123;username&#125;"):
-        rendered = rendered.replace(ph, user_uname)
-    for ph in ("{chat}", "&#123;chat&#125;"):
-        rendered = rendered.replace(ph, html.escape(message.chat.title or ""))
+    rendered = _replace_cmd_placeholder(rendered, "user", user_mention)
+    rendered = _replace_cmd_placeholder(rendered, "mention", user_mention)
+    rendered = _replace_cmd_placeholder(rendered, "name", safe_name)
+    rendered = _replace_cmd_placeholder(rendered, "username", user_uname)
+    rendered = _replace_cmd_placeholder(rendered, "chat", html.escape(message.chat.title or ""))
 
-    # 2. Заменяем {target}
     if target_user:
-        t_name = html.escape(target_user.first_user_name if hasattr(target_user, "first_user_name") else (target_user.first_name or "Участник"))
+        t_name = html.escape(target_user.first_name or "Участник")
         t_mention = f'<a href="tg://user?id={target_user.id}">{t_name}</a>'
-        t_uname = f"@{target_user.username}" if target_user.username else t_name
-        t_uname_safe = html.escape(t_uname)
+        t_uname = html.escape(f"@{target_user.username}" if target_user.username else t_name)
 
-        for ph in ("{target}", "&#123;target&#125;"):
-            rendered = rendered.replace(ph, t_mention)
-        for ph in ("{target_name}", "&#123;target_name&#125;"):
-            rendered = rendered.replace(ph, t_name)
-        for ph in ("{target_username}", "&#123;target_username&#125;"):
-            rendered = rendered.replace(ph, t_uname_safe)
+        rendered = _replace_cmd_placeholder(rendered, "target", t_mention)
+        rendered = _replace_cmd_placeholder(rendered, "target_name", t_name)
+        rendered = _replace_cmd_placeholder(rendered, "target_username", t_uname)
 
     try:
         await message.reply_text(
@@ -730,7 +744,6 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
-        # Логируем вызов команды для последующей команды «реп»
         t_id = target_user.id if target_user else None
         await asyncio.to_thread(_log_custom_cmd_usage_db, chat_id, sender.id, t_id, key)
     except Exception:
@@ -2858,57 +2871,62 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
 
     if hit_blocker_id is not None:
         text_raw = (message.text or "").strip()
-        # Если заблокированный пытался выполнить команду — выполним её перед удалением
+        ran_custom = False
+        # Выполняем команды (в том числе персональные, например .ап) до удаления
         if text_raw:
             await handle_account_privacy_command(update, context)
             await handle_bot_stop_command(update, context)
+            if "handle_rep_command" in globals():
+                if await handle_rep_command(update, context):
+                    ran_custom = True
+            if not ran_custom and "handle_custom_command_trigger" in globals():
+                ran_custom = bool(await handle_custom_command_trigger(update, context))
 
-        # Проверяем антиспам: не чаще 1 раза в минуту
-        # Проверяем антиспам: не чаще 1 раза в минуту
-        now_ts = time.monotonic()
-        warn_key = (sender.id, hit_blocker_id)
-        last_ts = _BOT_STOP_WARN_TS.get(warn_key, 0.0)
-        if now_ts - last_ts >= BOT_STOP_WARN_COOLDOWN:
-            _BOT_STOP_WARN_TS[warn_key] = now_ts
-            thread_id = getattr(message, "message_thread_id", None)
-            chat_key = (message.chat_id, thread_id)
+        # Если сработала команда (.ап / реп) — не спамим предупреждением бот стоп
+        if not ran_custom:
+            now_ts = time.monotonic()
+            warn_key = (sender.id, hit_blocker_id)
+            last_ts = _BOT_STOP_WARN_TS.get(warn_key, 0.0)
+            if now_ts - last_ts >= BOT_STOP_WARN_COOLDOWN:
+                _BOT_STOP_WARN_TS[warn_key] = now_ts
+                thread_id = getattr(message, "message_thread_id", None)
+                chat_key = (message.chat_id, thread_id)
 
-            # Удаляем все предыдущие предупреждения от бота в этом чате/ветке
-            prev_ids = _BOT_STOP_WARN_MSG_IDS.pop(chat_key, [])
-            for old_msg_id in prev_ids:
+                prev_ids = _BOT_STOP_WARN_MSG_IDS.pop(chat_key, [])
+                for old_msg_id in prev_ids:
+                    try:
+                        await context.bot.delete_message(
+                            chat_id=message.chat_id,
+                            message_id=old_msg_id,
+                        )
+                    except Exception:
+                        pass
+
                 try:
-                    await context.bot.delete_message(
+                    sent_warn = await context.bot.send_message(
                         chat_id=message.chat_id,
-                        message_id=old_msg_id,
+                        message_thread_id=thread_id,
+                        text="<tg-emoji emoji-id='5291966640060147778'>🔥</tg-emoji> Ты не можешь реплить и отмечать этого пользователя",
+                        parse_mode=ParseMode.HTML,
+                        reply_to_message_id=message.message_id,
+                        allow_sending_without_reply=True,
                     )
-                except Exception:
-                    pass
-
-            try:
-                sent_warn = await context.bot.send_message(
-                    chat_id=message.chat_id,
-                    message_thread_id=thread_id,
-                    text="<tg-emoji emoji-id='5291966640060147778'>🔥</tg-emoji> Ты не можешь реплить и отмечать этого пользователя",
-                    parse_mode=ParseMode.HTML,
-                    reply_to_message_id=message.message_id,
-                    allow_sending_without_reply=True,
-                )
-                _BOT_STOP_WARN_MSG_IDS[chat_key] = [sent_warn.message_id]
-                task = asyncio.create_task(
-                    _delete_bot_stop_msg_later(
-                        context.bot,
-                        message.chat_id,
-                        thread_id,
-                        sent_warn.message_id,
-                        _BOT_STOP_DELETE_DELAY,
+                    _BOT_STOP_WARN_MSG_IDS[chat_key] = [sent_warn.message_id]
+                    task = asyncio.create_task(
+                        _delete_bot_stop_msg_later(
+                            context.bot,
+                            message.chat_id,
+                            thread_id,
+                            sent_warn.message_id,
+                            _BOT_STOP_DELETE_DELAY,
+                        )
                     )
-                )
-                _BOT_STOP_BG_TASKS.add(task)
-                task.add_done_callback(_BOT_STOP_BG_TASKS.discard)
-            except Exception as e:
-                logger.warning("Не удалось отправить предупреждение бот стоп: %s", e)
+                    _BOT_STOP_BG_TASKS.add(task)
+                    task.add_done_callback(_BOT_STOP_BG_TASKS.discard)
+                except Exception as e:
+                    logger.warning("Не удалось отправить предупреждение бот стоп: %s", e)
 
-        # Удаляем сообщение нарушителя
+        # Удаляем сообщение нарушителя (если хочешь оставлять .ап в чате — добавь `if ran_custom: raise ApplicationHandlerStop` строкой выше)
         try:
             await message.delete()
         except Exception as e:
