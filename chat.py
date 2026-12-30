@@ -636,11 +636,18 @@ def _welcome_mark_sent_if_new_db(chat_id: int, user_id: int) -> bool:
 
 # --- Парсинг URL-кнопок ---
 
+_TG_EMOJI_RE = re.compile(
+    r"<tg-emoji\s+[^>]*emoji-id=[\"'](\d+)[\"'][^>]*>(.*?)</tg-emoji>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def _parse_url_buttons_text(raw: str) -> list[list[dict]]:
     """
     Формат:
-      Кнопка 1 - https://t.me/channel
+      🔥 Правила - https://t.me/channel
       Кнопка 2 - https://t.me/a | Кнопка 3 - https://t.me/b
+    Поддерживаются обычные и премиум-эмодзи (и <tg-emoji emoji-id="...">...</tg-emoji>).
     """
     rows = []
     for line in (raw or "").splitlines():
@@ -659,11 +666,27 @@ def _parse_url_buttons_text(raw: str) -> list[list[dict]]:
                     break
             if not sep:
                 continue
-            label, url = part.rsplit(sep, 1)
-            label = label.strip()
-            url = url.strip()
-            if label and url.startswith(("http://", "https://", "tg://")):
-                row.append({"text": label, "url": url})
+            label_raw, url_raw = part.rsplit(sep, 1)
+
+            # Вытаскиваем первый премиум-эмодзи (если есть) в icon_custom_emoji_id
+            emoji_match = _TG_EMOJI_RE.search(label_raw)
+            icon_emoji_id = emoji_match.group(1) if emoji_match else None
+            emoji_fallback = emoji_match.group(2).strip() if emoji_match else ""
+
+            label_clean = _TG_EMOJI_RE.sub("", label_raw)
+            label_clean = re.sub(r"<[^>]+>", "", label_clean)
+            label_clean = html.unescape(label_clean).strip()
+            if not label_clean:
+                label_clean = emoji_fallback
+
+            url_clean = re.sub(r"<[^>]+>", "", url_raw)
+            url_clean = html.unescape(url_clean).strip()
+
+            if label_clean and url_clean.startswith(("http://", "https://", "tg://")):
+                btn_data = {"text": label_clean, "url": url_clean}
+                if icon_emoji_id:
+                    btn_data["icon_custom_emoji_id"] = icon_emoji_id
+                row.append(btn_data)
         if row:
             rows.append(row)
     return rows
@@ -678,11 +701,19 @@ def _buttons_json_to_markup(buttons_json: str | None) -> InlineKeyboardMarkup | 
         return None
     kb = []
     for row in rows_data:
-        btns = [
-            InlineKeyboardButton(text=b["text"], url=b["url"])
-            for b in row
-            if b.get("text") and b.get("url")
-        ]
+        btns = []
+        for b in row:
+            if not (b.get("text") and b.get("url")):
+                continue
+            api_kwargs = {}
+            if b.get("icon_custom_emoji_id"):
+                api_kwargs["icon_custom_emoji_id"] = str(b["icon_custom_emoji_id"])
+            if b.get("style"):
+                api_kwargs["style"] = str(b["style"])
+            if api_kwargs:
+                btns.append(InlineKeyboardButton(text=b["text"], url=b["url"], api_kwargs=api_kwargs))
+            else:
+                btns.append(InlineKeyboardButton(text=b["text"], url=b["url"]))
         if btns:
             kb.append(btns)
     return InlineKeyboardMarkup(kb) if kb else None
@@ -1059,7 +1090,10 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
         return True
 
     if field == "buttons":
-        rows = _parse_url_buttons_text(raw_text)
+        has_custom_emoji = any(ent.type == "custom_emoji" for ent in (message.entities or ()))
+        buttons_raw = message.text_html if has_custom_emoji else (message.text or "")
+        rows = _parse_url_buttons_text(buttons_raw)
+
         if not rows:
             await message.reply_text(
                 "❌ Не удалось распознать кнопки.\n"
@@ -11003,6 +11037,46 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
     chat = update.effective_chat
     if chat:
         await asyncio.to_thread( remember_broadcast_chat,  chat.id,  chat.type,  chat.title or chat.username or chat.first_name )
+
+    if context.args and context.args[0].startswith("rules_"):
+        raw_cid = context.args[0].removeprefix("rules_")
+        try:
+            rules_chat_id = int(raw_cid)
+        except ValueError:
+            rules_chat_id = None
+
+        if rules_chat_id is not None:
+            perm = await asyncio.to_thread(_get_command_perm_db, rules_chat_id, "rules", "all")
+            if perm == "none":
+                await update.effective_message.reply_text("📜 Правила для этого чата отключены.")
+                return
+            if perm == "admin":
+                is_admin = await _is_chat_admin_or_owner(context.bot, rules_chat_id, update.effective_user.id)
+                if not is_admin:
+                    await update.effective_message.reply_text("📜 Правила доступны только администраторам.")
+                    return
+
+            cfg = await asyncio.to_thread(_get_rules_settings_db, rules_chat_id)
+            if not cfg.get("text_html") and not cfg.get("media_file_id"):
+                await update.effective_message.reply_text("📜 Правила для этого чата ещё не настроены.")
+                return
+
+            title = await asyncio.to_thread(_get_known_chat_title_db, rules_chat_id)
+            try:
+                await _send_welcome_payload(
+                    context.bot,
+                    update.effective_user.id,
+                    cfg,
+                    update.effective_user,
+                    title,
+                    only="full",
+                )
+            except Exception:
+                logger.exception("Ошибка отправки правил по deep link для чата %s", rules_chat_id)
+                await update.effective_message.reply_text("❌ Не удалось отправить правила.")
+            return
+
+
     
     if context.args and context.args[0] == "poll_reg":
         cfg = await asyncio.to_thread(_get_poll_config)
