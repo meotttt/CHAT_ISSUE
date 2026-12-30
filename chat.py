@@ -157,9 +157,7 @@ PERM_COMMANDS = [
 
 # ==================== ПЕРСОНАЛЬНЫЕ КОМАНДЫ ЧАТА ====================
 
-_CUSTOM_CMDS_CACHE: dict[int, dict[str, str]] = {}
-
-
+_CUSTOM_CMDS_CACHE: dict[int, dict[str, dict]] = {}
 def init_custom_commands_table():
     conn = get_db_connection()
     try:
@@ -171,12 +169,21 @@ def init_custom_commands_table():
                     trigger_key TEXT NOT NULL,
                     trigger_display TEXT NOT NULL,
                     response_html TEXT NOT NULL,
+                    reply_only BOOLEAN NOT NULL DEFAULT FALSE,
                     UNIQUE (chat_id, trigger_key)
                 )
+            """)
+            cur.execute("""
+                ALTER TABLE chat_custom_commands
+                ADD COLUMN IF NOT EXISTS reply_only BOOLEAN NOT NULL DEFAULT FALSE
             """)
         conn.commit()
     finally:
         conn.close()
+
+
+
+
 
 
 def _list_custom_cmds_db(chat_id: int) -> list[dict]:
@@ -185,7 +192,7 @@ def _list_custom_cmds_db(chat_id: int) -> list[dict]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, trigger_key, trigger_display, response_html
+                SELECT id, trigger_key, trigger_display, response_html, reply_only
                 FROM chat_custom_commands
                 WHERE chat_id = %s
                 ORDER BY id ASC
@@ -198,6 +205,7 @@ def _list_custom_cmds_db(chat_id: int) -> list[dict]:
                     "trigger_key": r[1],
                     "trigger_display": r[2],
                     "response_html": r[3],
+                    "reply_only": bool(r[4]),
                 }
                 for r in cur.fetchall()
             ]
@@ -211,7 +219,7 @@ def _get_custom_cmd_by_id_db(chat_id: int, cmd_id: int) -> dict | None:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, trigger_key, trigger_display, response_html
+                SELECT id, trigger_key, trigger_display, response_html, reply_only
                 FROM chat_custom_commands
                 WHERE chat_id = %s AND id = %s
                 """,
@@ -225,25 +233,41 @@ def _get_custom_cmd_by_id_db(chat_id: int, cmd_id: int) -> dict | None:
                 "trigger_key": row[1],
                 "trigger_display": row[2],
                 "response_html": row[3],
+                "reply_only": bool(row[4]),
             }
     finally:
         conn.close()
 
 
-def _load_custom_cmds_map_db(chat_id: int) -> dict[str, str]:
+def _load_custom_cmds_map_db(chat_id: int) -> dict[str, dict]:
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT trigger_key, response_html FROM chat_custom_commands WHERE chat_id = %s",
+                """
+                SELECT trigger_key, response_html, reply_only
+                FROM chat_custom_commands
+                WHERE chat_id = %s
+                """,
                 (chat_id,),
             )
-            return {str(r[0]).lower(): str(r[1]) for r in cur.fetchall()}
+            return {
+                str(r[0]).lower(): {
+                    "response_html": str(r[1]),
+                    "reply_only": bool(r[2]),
+                }
+                for r in cur.fetchall()
+            }
     finally:
         conn.close()
 
 
-def _create_custom_cmd_db(chat_id: int, trigger_display: str, response_html: str) -> tuple[bool, int | str]:
+def _create_custom_cmd_db(
+    chat_id: int,
+    trigger_display: str,
+    response_html: str,
+    reply_only: bool = False,
+) -> tuple[bool, int | str]:
     trigger_clean = trigger_display.strip()
     trigger_key = trigger_clean.lower()
     conn = get_db_connection()
@@ -257,16 +281,37 @@ def _create_custom_cmd_db(chat_id: int, trigger_display: str, response_html: str
                 return False, "Команда с таким названием уже существует."
             cur.execute(
                 """
-                INSERT INTO chat_custom_commands (chat_id, trigger_key, trigger_display, response_html)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO chat_custom_commands (chat_id, trigger_key, trigger_display, response_html, reply_only)
+                VALUES (%s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (chat_id, trigger_key, trigger_clean, response_html),
+                (chat_id, trigger_key, trigger_clean, response_html, bool(reply_only)),
             )
             new_id = int(cur.fetchone()[0])
         conn.commit()
         _CUSTOM_CMDS_CACHE.pop(chat_id, None)
         return True, new_id
+    finally:
+        conn.close()
+
+
+def _toggle_custom_cmd_reply_only_db(chat_id: int, cmd_id: int) -> bool | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE chat_custom_commands
+                SET reply_only = NOT reply_only
+                WHERE chat_id = %s AND id = %s
+                RETURNING reply_only
+                """,
+                (chat_id, cmd_id),
+            )
+            row = cur.fetchone()
+        conn.commit()
+        _CUSTOM_CMDS_CACHE.pop(chat_id, None)
+        return bool(row[0]) if row else None
     finally:
         conn.close()
 
@@ -367,20 +412,25 @@ def _build_custom_cmd_editor_menu(
     cmd_id: int,
     trigger_display: str | None,
     response_html: str | None,
+    reply_only: bool = False,
 ) -> tuple[str, InlineKeyboardMarkup]:
     title = "➕ Новая команда" if cmd_id == 0 else "✏️ Редактирование команды"
     name_str = f"<code>{html.escape(trigger_display)}</code> ✅" if trigger_display else "❌ не задано"
     resp_str = "✅ задан" if response_html else "❌ не задан"
+    reply_str = "да ✅" if reply_only else "нет ❌"
+    reply_btn = "↩️ Только реплаем ✅" if reply_only else "↩️ Только реплаем ❌"
 
     text = (
         f"<b>{title}</b>\n\n"
         f"🏷 <b>Название команды:</b> {name_str}\n"
-        f"💬 <b>Ответ команды:</b> {resp_str}\n\n"
-        "<i>Настройте название и ответ, затем нажмите «Сохранить» (для новой команды).</i>"
+        f"💬 <b>Ответ команды:</b> {resp_str}\n"
+        f"↩️ <b>Только реплаем:</b> {reply_str}\n\n"
+        "<i>Настройте параметры и нажмите «Сохранить» (для новой команды).</i>"
     )
     kb = [
         [InlineKeyboardButton("🏷 Название команды", callback_data=f"st:cmd_set:{chat_id}:{cmd_id}:name")],
         [InlineKeyboardButton("💬 Ответ команды", callback_data=f"st:cmd_set:{chat_id}:{cmd_id}:resp")],
+        [InlineKeyboardButton(reply_btn, callback_data=f"st:cmd_rep:{chat_id}:{cmd_id}")],
         [InlineKeyboardButton("👀 Просмотр ответа", callback_data=f"st:cmd_view:{chat_id}:{cmd_id}")],
     ]
     if cmd_id == 0:
@@ -403,12 +453,12 @@ async def _handle_custom_cmd_input(
     cmd_id = int(state.get("cmd_id", 0))
     field = state.get("field")
     raw_text = (message.text or "").strip()
-
     async def _show_editor(notice: str = ""):
         if cmd_id == 0:
             draft = context.user_data.get("custom_cmd_draft") or {"chat_id": chat_id}
             trig = draft.get("trigger")
             resp = draft.get("response_html")
+            rep_only = bool(draft.get("reply_only", False))
         else:
             item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
             if not item:
@@ -418,7 +468,8 @@ async def _handle_custom_cmd_input(
                 return
             trig = item["trigger_display"]
             resp = item["response_html"]
-        t, m = _build_custom_cmd_editor_menu(chat_id, cmd_id, trig, resp)
+            rep_only = bool(item.get("reply_only", False))
+        t, m = _build_custom_cmd_editor_menu(chat_id, cmd_id, trig, resp, rep_only)
         full_text = f"{notice}\n\n{t}" if notice else t
         await message.reply_text(full_text, parse_mode=ParseMode.HTML, reply_markup=m)
 
@@ -496,11 +547,39 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
         return False
 
     key = message.text.strip().lower()
-    template = cmd_map.get(key)
-    if template is None:
+    cmd_cfg = cmd_map.get(key)
+    if not cmd_cfg:
         return False
 
-    rendered = _format_welcome_text(template, message.from_user, message.chat.title or "")
+    # Определяем реального пользователя из реплая (игнорируя служебный "реплай" создания темы в форумах)
+    reply_msg = message.reply_to_message
+    target_user = None
+    if (
+        reply_msg
+        and not getattr(reply_msg, "forum_topic_created", None)
+        and not getattr(reply_msg, "forum_topic_edited", None)
+        and reply_msg.from_user
+    ):
+        target_user = reply_msg.from_user
+
+    # Проверка режима «Только реплаем»
+    if cmd_cfg.get("reply_only"):
+        if not target_user or target_user.id == message.from_user.id:
+            await message.reply_text("↩️ Эту команду нужно использовать ответом на сообщение другого пользователя.")
+            return True
+
+    rendered = _format_welcome_text(cmd_cfg["response_html"], message.from_user, message.chat.title or "")
+    if target_user:
+        t_name = html.escape(target_user.first_name or "Участник")
+        t_mention = f'<a href="tg://user?id={target_user.id}">{t_name}</a>'
+        t_username = html.escape(f"@{target_user.username}" if target_user.username else t_name)
+        rendered = (
+            rendered
+            .replace("{target}", t_mention)
+            .replace("{target_name}", t_name)
+            .replace("{target_username}", t_username)
+        )
+
     try:
         await message.reply_text(
             rendered,
@@ -510,6 +589,7 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
     except Exception:
         logger.exception("Ошибка отправки персональной команды %r в чат %s", key, chat_id)
     return True
+
 def init_rules_tables():
     conn = get_db_connection()
     try:
@@ -1901,7 +1981,9 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
             "chat_id": chat_id,
             "trigger": None,
             "response_html": None,
+            "reply_only": False,
         }
+
         text, markup = _build_custom_cmd_editor_menu(chat_id, 0, None, None)
         await _safe_edit_settings_msg(query, text, markup)
         return
@@ -1920,8 +2002,9 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
             return
         await query.answer()
         text, markup = _build_custom_cmd_editor_menu(
-            chat_id, cmd_id, item["trigger_display"], item["response_html"]
+            chat_id, cmd_id, item["trigger_display"], item["response_html"], item.get("reply_only", False)
         )
+
         await _safe_edit_settings_msg(query, text, markup)
         return
 
@@ -1964,8 +2047,9 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         if cmd_id == 0:
             draft = context.user_data.get("custom_cmd_draft") or {"chat_id": chat_id}
             text, markup = _build_custom_cmd_editor_menu(
-                chat_id, 0, draft.get("trigger"), draft.get("response_html")
+                chat_id, 0, draft.get("trigger"), draft.get("response_html"), bool(draft.get("reply_only", False))
             )
+
         else:
             item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
             if not item:
@@ -1973,8 +2057,9 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
                 text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
             else:
                 text, markup = _build_custom_cmd_editor_menu(
-                    chat_id, cmd_id, item["trigger_display"], item["response_html"]
-                )
+                chat_id, cmd_id, item["trigger_display"], item["response_html"], bool(item.get("reply_only", False))
+            )
+
         await _safe_edit_settings_msg(query, text, markup)
         return
 
@@ -1992,7 +2077,13 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         if not trig or not resp.strip():
             await query.answer("Сначала задай название и ответ команды!", show_alert=True)
             return
-        ok, res = await asyncio.to_thread(_create_custom_cmd_db, chat_id, trig, resp)
+        ok, res = await asyncio.to_thread(
+            _create_custom_cmd_db,
+            chat_id,
+            trig,
+            resp,
+            bool(draft.get("reply_only", False)),
+        )
         if not ok:
             await query.answer(str(res), show_alert=True)
             return
@@ -2004,6 +2095,40 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         await _safe_edit_settings_msg(query, text, markup)
         return
 
+    if action == "cmd_rep":
+        chat_id = int(parts[2])
+        cmd_id = int(parts[3])
+        if cmd_id == 0:
+            draft = context.user_data.setdefault(
+                "custom_cmd_draft",
+                {"chat_id": chat_id, "trigger": None, "response_html": None, "reply_only": False},
+            )
+            new_val = not bool(draft.get("reply_only", False))
+            draft["reply_only"] = new_val
+            await query.answer("Только реплаем: ВКЛ ✅" if new_val else "Только реплаем: ВЫКЛ ❌")
+            text, markup = _build_custom_cmd_editor_menu(
+                chat_id, 0, draft.get("trigger"), draft.get("response_html"), new_val
+            )
+            await _safe_edit_settings_msg(query, text, markup)
+            return
+
+        new_val = await asyncio.to_thread(_toggle_custom_cmd_reply_only_db, chat_id, cmd_id)
+        if new_val is None:
+            await query.answer("Команда не найдена.", show_alert=True)
+            cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+            text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+            await _safe_edit_settings_msg(query, text, markup)
+            return
+        item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
+        await query.answer("Только реплаем: ВКЛ ✅" if new_val else "Только реплаем: ВЫКЛ ❌")
+        text, markup = _build_custom_cmd_editor_menu(
+            chat_id, cmd_id, item["trigger_display"], item["response_html"], new_val
+        )
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+
+    
     if action == "cmd_del":
         chat_id = int(parts[2])
         cmd_id = int(parts[3])
