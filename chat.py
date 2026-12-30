@@ -1916,9 +1916,8 @@ async def _apply_warn_punishment(bot, chat_id: int, target_id: int, target_html:
 async def handle_moderation_actions_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
     if not message or not message.from_user or not message.chat or not message.text:
-        return False
+        return False    
     if message.chat.type not in ("group", "supergroup"):
-        
 return False
 
     text = message.text.strip()
