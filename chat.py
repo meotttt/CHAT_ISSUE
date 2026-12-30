@@ -155,7 +155,361 @@ PERM_COMMANDS = [
     # ("link", "/link", "all"),
 ]
 
+# ==================== ПЕРСОНАЛЬНЫЕ КОМАНДЫ ЧАТА ====================
 
+_CUSTOM_CMDS_CACHE: dict[int, dict[str, str]] = {}
+
+
+def init_custom_commands_table():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_custom_commands (
+                    id SERIAL PRIMARY KEY,
+                    chat_id BIGINT NOT NULL,
+                    trigger_key TEXT NOT NULL,
+                    trigger_display TEXT NOT NULL,
+                    response_html TEXT NOT NULL,
+                    UNIQUE (chat_id, trigger_key)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _list_custom_cmds_db(chat_id: int) -> list[dict]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, trigger_key, trigger_display, response_html
+                FROM chat_custom_commands
+                WHERE chat_id = %s
+                ORDER BY id ASC
+                """,
+                (chat_id,),
+            )
+            return [
+                {
+                    "id": int(r[0]),
+                    "trigger_key": r[1],
+                    "trigger_display": r[2],
+                    "response_html": r[3],
+                }
+                for r in cur.fetchall()
+            ]
+    finally:
+        conn.close()
+
+
+def _get_custom_cmd_by_id_db(chat_id: int, cmd_id: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, trigger_key, trigger_display, response_html
+                FROM chat_custom_commands
+                WHERE chat_id = %s AND id = %s
+                """,
+                (chat_id, cmd_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return {
+                "id": int(row[0]),
+                "trigger_key": row[1],
+                "trigger_display": row[2],
+                "response_html": row[3],
+            }
+    finally:
+        conn.close()
+
+
+def _load_custom_cmds_map_db(chat_id: int) -> dict[str, str]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT trigger_key, response_html FROM chat_custom_commands WHERE chat_id = %s",
+                (chat_id,),
+            )
+            return {str(r[0]).lower(): str(r[1]) for r in cur.fetchall()}
+    finally:
+        conn.close()
+
+
+def _create_custom_cmd_db(chat_id: int, trigger_display: str, response_html: str) -> tuple[bool, int | str]:
+    trigger_clean = trigger_display.strip()
+    trigger_key = trigger_clean.lower()
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM chat_custom_commands WHERE chat_id = %s AND trigger_key = %s",
+                (chat_id, trigger_key),
+            )
+            if cur.fetchone():
+                return False, "Команда с таким названием уже существует."
+            cur.execute(
+                """
+                INSERT INTO chat_custom_commands (chat_id, trigger_key, trigger_display, response_html)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id
+                """,
+                (chat_id, trigger_key, trigger_clean, response_html),
+            )
+            new_id = int(cur.fetchone()[0])
+        conn.commit()
+        _CUSTOM_CMDS_CACHE.pop(chat_id, None)
+        return True, new_id
+    finally:
+        conn.close()
+
+
+def _update_custom_cmd_name_db(chat_id: int, cmd_id: int, trigger_display: str) -> tuple[bool, str]:
+    trigger_clean = trigger_display.strip()
+    trigger_key = trigger_clean.lower()
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id FROM chat_custom_commands
+                WHERE chat_id = %s AND trigger_key = %s AND id <> %s
+                """,
+                (chat_id, trigger_key, cmd_id),
+            )
+            if cur.fetchone():
+                return False, "Команда с таким названием уже существует."
+            cur.execute(
+                """
+                UPDATE chat_custom_commands
+                SET trigger_key = %s, trigger_display = %s
+                WHERE chat_id = %s AND id = %s
+                """,
+                (trigger_key, trigger_clean, chat_id, cmd_id),
+            )
+        conn.commit()
+        _CUSTOM_CMDS_CACHE.pop(chat_id, None)
+        return True, ""
+    finally:
+        conn.close()
+
+
+def _update_custom_cmd_response_db(chat_id: int, cmd_id: int, response_html: str):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE chat_custom_commands
+                SET response_html = %s
+                WHERE chat_id = %s AND id = %s
+                """,
+                (response_html, chat_id, cmd_id),
+            )
+        conn.commit()
+        _CUSTOM_CMDS_CACHE.pop(chat_id, None)
+    finally:
+        conn.close()
+
+
+def _delete_custom_cmd_db(chat_id: int, cmd_id: int):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM chat_custom_commands WHERE chat_id = %s AND id = %s",
+                (chat_id, cmd_id),
+            )
+        conn.commit()
+        _CUSTOM_CMDS_CACHE.pop(chat_id, None)
+    finally:
+        conn.close()
+
+
+# --- Построители меню команд ---
+
+def _build_custom_cmds_list_menu(chat_id: int, cmds: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
+    lines = [
+        "<b>📱 Персональные команды</b>\n",
+        "Создавайте свои команды-триггеры для этого чата.\n",
+    ]
+    if cmds:
+        lines.append(f"Всего команд: <b>{len(cmds)}</b>")
+    else:
+        lines.append("<i>Команд пока нет. Нажмите «Добавить команду».</i>")
+
+    kb = [[InlineKeyboardButton("➕ Добавить команду", callback_data=f"st:cmd_add:{chat_id}")]]
+    row = []
+    for c in cmds:
+        label = c["trigger_display"]
+        if len(label) > 22:
+            label = label[:21] + "…"
+        row.append(InlineKeyboardButton(label, callback_data=f"st:cmd_edit:{chat_id}:{c['id']}"))
+        if len(row) == 2:
+            kb.append(row)
+            row = []
+    if row:
+        kb.append(row)
+
+    kb.append([InlineKeyboardButton("⬅️ Назад", callback_data=f"st:chat:{chat_id}")])
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+def _build_custom_cmd_editor_menu(
+    chat_id: int,
+    cmd_id: int,
+    trigger_display: str | None,
+    response_html: str | None,
+) -> tuple[str, InlineKeyboardMarkup]:
+    title = "➕ Новая команда" if cmd_id == 0 else "✏️ Редактирование команды"
+    name_str = f"<code>{html.escape(trigger_display)}</code> ✅" if trigger_display else "❌ не задано"
+    resp_str = "✅ задан" if response_html else "❌ не задан"
+
+    text = (
+        f"<b>{title}</b>\n\n"
+        f"🏷 <b>Название команды:</b> {name_str}\n"
+        f"💬 <b>Ответ команды:</b> {resp_str}\n\n"
+        "<i>Настройте название и ответ, затем нажмите «Сохранить» (для новой команды).</i>"
+    )
+    kb = [
+        [InlineKeyboardButton("🏷 Название команды", callback_data=f"st:cmd_set:{chat_id}:{cmd_id}:name")],
+        [InlineKeyboardButton("💬 Ответ команды", callback_data=f"st:cmd_set:{chat_id}:{cmd_id}:resp")],
+        [InlineKeyboardButton("👀 Просмотр ответа", callback_data=f"st:cmd_view:{chat_id}:{cmd_id}")],
+    ]
+    if cmd_id == 0:
+        kb.append([InlineKeyboardButton("✅ Сохранить команду", callback_data=f"st:cmd_save:{chat_id}")])
+    else:
+        kb.append([InlineKeyboardButton("🗑 Удалить команду", callback_data=f"st:cmd_del:{chat_id}:{cmd_id}")])
+    kb.append([InlineKeyboardButton("⬅️ Назад", callback_data=f"st:cmd:{chat_id}")])
+    return text, InlineKeyboardMarkup(kb)
+
+
+# --- Обработка ввода текста (название / ответ) ---
+
+async def _handle_custom_cmd_input(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    state: dict,
+) -> bool:
+    message = update.effective_message
+    chat_id = state["chat_id"]
+    cmd_id = int(state.get("cmd_id", 0))
+    field = state.get("field")
+    raw_text = (message.text or "").strip()
+
+    async def _show_editor(notice: str = ""):
+        if cmd_id == 0:
+            draft = context.user_data.get("custom_cmd_draft") or {"chat_id": chat_id}
+            trig = draft.get("trigger")
+            resp = draft.get("response_html")
+        else:
+            item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
+            if not item:
+                cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+                t, m = _build_custom_cmds_list_menu(chat_id, cmds)
+                await message.reply_text("Команда не найдена.\n\n" + t, parse_mode=ParseMode.HTML, reply_markup=m)
+                return
+            trig = item["trigger_display"]
+            resp = item["response_html"]
+        t, m = _build_custom_cmd_editor_menu(chat_id, cmd_id, trig, resp)
+        full_text = f"{notice}\n\n{t}" if notice else t
+        await message.reply_text(full_text, parse_mode=ParseMode.HTML, reply_markup=m)
+
+    if raw_text.lower() == "отмена":
+        context.user_data.pop("settings_input", None)
+        await _show_editor("Отменено.")
+        return True
+
+    if field == "name":
+        if not raw_text:
+            await message.reply_text("❌ Отправь текстовое название команды (или «отмена»).")
+            return True
+        if len(raw_text) > 64:
+            await message.reply_text("❌ Название команды не должно быть длиннее 64 символов.")
+            return True
+
+        if cmd_id == 0:
+            draft = context.user_data.setdefault(
+                "custom_cmd_draft",
+                {"chat_id": chat_id, "trigger": None, "response_html": None},
+            )
+            draft["trigger"] = raw_text
+            context.user_data.pop("settings_input", None)
+            await _show_editor(f"✅ Название задано: <code>{html.escape(raw_text)}</code>")
+            return True
+
+        ok, err = await asyncio.to_thread(_update_custom_cmd_name_db, chat_id, cmd_id, raw_text)
+        if not ok:
+            await message.reply_text(f"❌ {err}\nОтправь другое название (или «отмена»).")
+            return True
+        context.user_data.pop("settings_input", None)
+        await _show_editor("✅ Название команды обновлено!")
+        return True
+
+    if field == "resp":
+        saved_html = message.text_html if message.entities else (message.text or "")
+        if not saved_html.strip():
+            await message.reply_text("❌ Отправь текст ответа для команды (или «отмена»).")
+            return True
+
+        if cmd_id == 0:
+            draft = context.user_data.setdefault(
+                "custom_cmd_draft",
+                {"chat_id": chat_id, "trigger": None, "response_html": None},
+            )
+            draft["response_html"] = saved_html
+            context.user_data.pop("settings_input", None)
+            await _show_editor("✅ Ответ задан!")
+            return True
+
+        await asyncio.to_thread(_update_custom_cmd_response_db, chat_id, cmd_id, saved_html)
+        context.user_data.pop("settings_input", None)
+        await _show_editor("✅ Ответ команды обновлён!")
+        return True
+
+    return False
+
+
+# --- Срабатывание персональных команд в группе ---
+
+async def handle_custom_command_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat or not message.text:
+        return False
+    if message.chat.type not in ("group", "supergroup"):
+        return False
+
+    chat_id = message.chat.id
+    cmd_map = _CUSTOM_CMDS_CACHE.get(chat_id)
+    if cmd_map is None:
+        cmd_map = await asyncio.to_thread(_load_custom_cmds_map_db, chat_id)
+        _CUSTOM_CMDS_CACHE[chat_id] = cmd_map
+
+    if not cmd_map:
+        return False
+
+    key = message.text.strip().lower()
+    template = cmd_map.get(key)
+    if template is None:
+        return False
+
+    rendered = _format_welcome_text(template, message.from_user, message.chat.title or "")
+    try:
+        await message.reply_text(
+            rendered,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        logger.exception("Ошибка отправки персональной команды %r в чат %s", key, chat_id)
+    return True
 def init_rules_tables():
     conn = get_db_connection()
     try:
@@ -872,7 +1226,10 @@ def _build_chat_params_menu(chat_id: int, chat_title: str) -> tuple[str, InlineK
             InlineKeyboardButton("💬 Приветствие", callback_data=f"st:wel:{chat_id}"),
         ],
         [
+            InlineKeyboardButton("📱 Команды", callback_data=f"st:cmd:{chat_id}"),
             InlineKeyboardButton("📢 Рассылка", callback_data=f"st:bcast:{chat_id}"),
+        ],
+        [
             InlineKeyboardButton(bstop_label, callback_data=f"st:bstop:{chat_id}"),
         ],
         [
@@ -1050,6 +1407,11 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
     state = context.user_data.get("settings_input")
     if not state:
         return False
+    if state.get("section") == "custom_cmd":
+        return await _handle_custom_cmd_input(update, context, state)
+   
+
+    
 
     field = state.get("field")
     chat_id = state["chat_id"]
@@ -1521,7 +1883,166 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         text, markup = _build_welcome_config_menu(chat_id, cfg)
         await _safe_edit_settings_msg(query, text, markup)
         return
+    if action == "cmd":
+        context.user_data.pop("settings_input", None)
+        context.user_data.pop("custom_cmd_draft", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+        text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
 
+    if action == "cmd_add":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        context.user_data["custom_cmd_draft"] = {
+            "chat_id": chat_id,
+            "trigger": None,
+            "response_html": None,
+        }
+        text, markup = _build_custom_cmd_editor_menu(chat_id, 0, None, None)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "cmd_edit":
+        context.user_data.pop("settings_input", None)
+        context.user_data.pop("custom_cmd_draft", None)
+        chat_id = int(parts[2])
+        cmd_id = int(parts[3])
+        item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
+        if not item:
+            await query.answer("Команда не найдена.", show_alert=True)
+            cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+            text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+            await _safe_edit_settings_msg(query, text, markup)
+            return
+        await query.answer()
+        text, markup = _build_custom_cmd_editor_menu(
+            chat_id, cmd_id, item["trigger_display"], item["response_html"]
+        )
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "cmd_set":
+        chat_id = int(parts[2])
+        cmd_id = int(parts[3])
+        field = parts[4]
+        await query.answer()
+        context.user_data["settings_input"] = {
+            "section": "custom_cmd",
+            "chat_id": chat_id,
+            "cmd_id": cmd_id,
+            "field": field,
+        }
+        if field == "name":
+            prompt = (
+                "<b>🏷 Отправь название команды</b>\n\n"
+                "Это слово или фраза, на которую будет отвечать бот (например: <code>прайс</code>, "
+                "<code>инфо</code> или <code>/info</code>). Регистр не важен."
+            )
+        else:
+            prompt = (
+                "<b>💬 Отправь ответ команды</b>\n\n"
+                "Поддерживаются форматирование, премиум-эмодзи и переменные:\n"
+                "• <code>{user}</code> — упоминание\n"
+                "• <code>{name}</code> — имя\n"
+                "• <code>{username}</code> — @username\n"
+                "• <code>{chat}</code> — название чата"
+            )
+        back_cb = f"st:cmd_back:{chat_id}:{cmd_id}"
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Отмена", callback_data=back_cb)]])
+        await _safe_edit_settings_msg(query, prompt, kb)
+        return
+
+    if action == "cmd_back":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        cmd_id = int(parts[3])
+        await query.answer()
+        if cmd_id == 0:
+            draft = context.user_data.get("custom_cmd_draft") or {"chat_id": chat_id}
+            text, markup = _build_custom_cmd_editor_menu(
+                chat_id, 0, draft.get("trigger"), draft.get("response_html")
+            )
+        else:
+            item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
+            if not item:
+                cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+                text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+            else:
+                text, markup = _build_custom_cmd_editor_menu(
+                    chat_id, cmd_id, item["trigger_display"], item["response_html"]
+                )
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "cmd_save":
+        chat_id = int(parts[2])
+        draft = context.user_data.get("custom_cmd_draft")
+        if not draft or draft.get("chat_id") != chat_id:
+            await query.answer("Черновик не найден, начни заново.", show_alert=True)
+            cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+            text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+            await _safe_edit_settings_msg(query, text, markup)
+            return
+        trig = (draft.get("trigger") or "").strip()
+        resp = draft.get("response_html") or ""
+        if not trig or not resp.strip():
+            await query.answer("Сначала задай название и ответ команды!", show_alert=True)
+            return
+        ok, res = await asyncio.to_thread(_create_custom_cmd_db, chat_id, trig, resp)
+        if not ok:
+            await query.answer(str(res), show_alert=True)
+            return
+        context.user_data.pop("custom_cmd_draft", None)
+        context.user_data.pop("settings_input", None)
+        await query.answer("Команда сохранена ✅", show_alert=True)
+        cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+        text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "cmd_del":
+        chat_id = int(parts[2])
+        cmd_id = int(parts[3])
+        await asyncio.to_thread(_delete_custom_cmd_db, chat_id, cmd_id)
+        context.user_data.pop("settings_input", None)
+        await query.answer("Команда удалена 🗑")
+        cmds = await asyncio.to_thread(_list_custom_cmds_db, chat_id)
+        text, markup = _build_custom_cmds_list_menu(chat_id, cmds)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "cmd_view":
+        chat_id = int(parts[2])
+        cmd_id = int(parts[3])
+        if cmd_id == 0:
+            draft = context.user_data.get("custom_cmd_draft") or {}
+            resp = draft.get("response_html")
+        else:
+            item = await asyncio.to_thread(_get_custom_cmd_by_id_db, chat_id, cmd_id)
+            resp = item["response_html"] if item else None
+        if not resp:
+            await query.answer("Ответ ещё не задан.", show_alert=True)
+            return
+        await query.answer()
+        chat_title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
+        rendered = _format_welcome_text(resp, query.from_user, chat_title)
+        try:
+            sent_preview = await context.bot.send_message(
+                chat_id=query.message.chat_id,
+                text=rendered,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+            if "_remember_settings_preview" in globals():
+                globals()["_remember_settings_preview"](context, sent_preview)
+        except Exception as e:
+            logger.exception("Ошибка предпросмотра команды: %s", e)
+            await query.message.reply_text(f"❌ Ошибка предпросмотра: {e}")
+        return
     if action == "wel_view":
         chat_id = int(parts[2])
         only = parts[3]
@@ -10203,6 +10724,7 @@ def init_db():
         init_settings_tables()
         init_privacy_and_stop_tables()
         init_rules_tables()
+        init_custom_commands_table()
 
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
@@ -11270,15 +11792,14 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         return
     if await handle_settings_command(update, context):
         return
+    if await handle_custom_command_trigger(update, context):
+        return
     if await handle_rules_text_command(update, context):
         return
-
     if await handle_account_privacy_command(update, context):
         return
-
     if await handle_bot_stop_toggle_command(update, context):
         return
-
     if await handle_bot_stop_command(update, context):
         return
     if await handle_account_profile_routing(update, context):
