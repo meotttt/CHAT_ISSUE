@@ -148,6 +148,7 @@ PERM_MODE_LABELS = {
 
 PERM_COMMANDS = [
     ("rules", "/rules", "all"),
+    ("staff", "/staff", "all")
     # Позже можно легко добавить остальные команды со скриншота:
     # ("staff", "/staff", "admin"),
     # ("me", "/me", "private"),
@@ -881,7 +882,7 @@ def _build_cmd_perms_menu(chat_id: int, back_cb: str | None = None) -> tuple[str
             row.append(
                 InlineKeyboardButton(
                     emoji,
-                    callback_data=f"st:perm_set:{chat_id}:{cmd_key}:{mode_key}",
+                    callback_data=f"st:perm_set:{chat_id}:{cmd_key}:{mode_key}:{origin}",
                     **extra,
                 )
             )
@@ -975,6 +976,505 @@ async def handle_rules_text_command(update: Update, context: ContextTypes.DEFAUL
         return False
     await _execute_rules_command(update, context)
     return True
+
+# ==================== МОДЕРАЦИЯ: РОЛИ, АДМИНЫ, /staff ====================
+
+MOD_ROLE_LEVELS = {
+    "helper": 1,
+    "moderator": 2,
+    "owner": 3,
+    "creator": 4,
+}
+
+MOD_ROLE_ORDER = ("creator", "owner", "moderator", "helper")
+
+MOD_ROLE_META = {
+    "creator": {
+        "emoji": "🌟",
+        "title": "Создатель",
+        "card_html": (
+            "<b>🌟 Создатель</b>\n"
+            "➕ Имеет все права во всех группах, где есть бот\n"
+            "➕ Нельзя снять или изменить эту роль\n"
+            "➕ Может назначать и снимать модераторов и хелперов\n"
+            "➕ Управляет настройками бота\n"
+            "<b>Команды:</b> постоянная роль (ID владельца бота)"
+        ),
+    },
+    "owner": {
+        "emoji": "👑",
+        "title": "Владелец",
+        "card_html": (
+            "<b>👑 Владелец</b>\n"
+            "➕ Имеет все функции, кроме функций Создателя\n"
+            "➕ Имеет все права Модератора и Хелпера\n"
+            "➕ Может назначать и снимать модераторов и хелперов\n"
+            "➖ Роль выдаётся автоматически создателю чата в Telegram\n"
+            "<b>Команды:</b> выдаётся автоматически"
+        ),
+    },
+    "moderator": {
+        "emoji": "👮",
+        "title": "Модератор",
+        "card_html": (
+            "<b>👮 Модератор</b>\n"
+            "➕ Имеет все права Хелпера\n"
+            "➕ Может выдавать бан, мут и предупреждения (пред)\n"
+            "➕ Может назначать и снимать хелперов\n"
+            "➖ Назначить/снять может только Владелец или Создатель\n"
+            "<b>Команды:</b> <code>+модер</code> / <code>-модер</code>"
+        ),
+    },
+    "helper": {
+        "emoji": "⛑",
+        "title": "Хелпер",
+        "card_html": (
+            "<b>⛑ Хелпер</b>\n"
+            "➕ Может выдавать предупреждения (пред)\n"
+            "➕ Может вызывать списки\n"
+            "➕ Может подтверждать наказания\n"
+            "➕ Может удалять сообщения\n"
+            "➖ Назначить/снять может Модератор, Владелец или Создатель\n"
+            "<b>Команды:</b> <code>+хелпер</code> / <code>-хелпер</code>"
+        ),
+    },
+}
+
+
+def init_moderation_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_staff_roles (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('moderator', 'helper')),
+                    assigned_by BIGINT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, user_id)
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_hidden_admins (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    PRIMARY KEY (chat_id, user_id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_staff_roles_db(chat_id: int) -> dict[int, str]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT user_id, role FROM chat_staff_roles WHERE chat_id = %s ORDER BY created_at ASC",
+                (chat_id,),
+            )
+            return {int(r[0]): str(r[1]) for r in cur.fetchall()}
+    finally:
+        conn.close()
+
+
+def _get_user_db_role(chat_id: int, user_id: int) -> str | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT role FROM chat_staff_roles WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            row = cur.fetchone()
+            return str(row[0]) if row else None
+    finally:
+        conn.close()
+
+
+def _set_staff_role_db(chat_id: int, user_id: int, role: str, assigned_by: int):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_staff_roles (chat_id, user_id, role, assigned_by, created_at)
+                VALUES (%s, %s, %s, %s, NOW())
+                ON CONFLICT (chat_id, user_id) DO UPDATE
+                SET role = EXCLUDED.role,
+                    assigned_by = EXCLUDED.assigned_by
+                """,
+                (chat_id, user_id, role, assigned_by),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _remove_staff_role_db(chat_id: int, user_id: int) -> bool:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM chat_staff_roles WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            deleted = cur.rowcount > 0
+        conn.commit()
+        return deleted
+    finally:
+        conn.close()
+
+
+def _get_hidden_admins_db(chat_id: int) -> set[int]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id FROM chat_hidden_admins WHERE chat_id = %s", (chat_id,))
+            return {int(r[0]) for r in cur.fetchall()}
+    finally:
+        conn.close()
+
+
+def _toggle_hidden_admin_db(chat_id: int, user_id: int) -> bool:
+    """Возвращает True, если админ теперь скрыт."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM chat_hidden_admins WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            if cur.fetchone():
+                cur.execute(
+                    "DELETE FROM chat_hidden_admins WHERE chat_id = %s AND user_id = %s",
+                    (chat_id, user_id),
+                )
+                hidden = False
+            else:
+                cur.execute(
+                    "INSERT INTO chat_hidden_admins (chat_id, user_id) VALUES (%s, %s)",
+                    (chat_id, user_id),
+                )
+                hidden = True
+        conn.commit()
+        return hidden
+    finally:
+        conn.close()
+
+
+async def get_user_mod_level(bot, chat_id: int, user_id: int) -> int:
+    if user_id == ADMIN_ID:
+        return MOD_ROLE_LEVELS["creator"]
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+        if member.status == "creator":
+            return MOD_ROLE_LEVELS["owner"]
+    except Exception:
+        pass
+    db_role = await asyncio.to_thread(_get_user_db_role, chat_id, user_id)
+    return MOD_ROLE_LEVELS.get(db_role or "", 0)
+
+
+async def _collect_chat_staff_by_role(bot, chat_id: int) -> dict[str, list[dict]]:
+    """Собирает участников по 4 ролям без дублей (по высшей роли)."""
+    grouped: dict[str, list[dict]] = {r: [] for r in MOD_ROLE_ORDER}
+    seen_ids: set[int] = set()
+
+    # 1. Создатель (всегда ADMIN_ID)
+    seen_ids.add(ADMIN_ID)
+    grouped["creator"].append({"user_id": ADMIN_ID})
+
+    # 2. Владелец (только creator чата в Telegram)
+    try:
+        tg_admins = await bot.get_chat_administrators(chat_id)
+        for adm in tg_admins:
+            u = adm.user
+            if adm.status == "creator" and u.id not in seen_ids:
+                seen_ids.add(u.id)
+                grouped["owner"].append({"user_id": u.id, "user_obj": u})
+    except Exception as e:
+        logger.warning("Не удалось получить администраторов чата %s: %s", chat_id, e)
+
+    # 3–4. Модераторы и хелперы из БД
+    db_roles = await asyncio.to_thread(_get_staff_roles_db, chat_id)
+    for uid, role in db_roles.items():
+        if uid in seen_ids or role not in ("moderator", "helper"):
+            continue
+        seen_ids.add(uid)
+        grouped[role].append({"user_id": uid})
+
+    return grouped
+
+
+async def _resolve_staff_display(bot, chat_id: int, entry: dict) -> tuple[str, str]:
+    """Возвращает (short_label_for_button, html_mention_for_chat)."""
+    uid = entry["user_id"]
+    u = entry.get("user_obj")
+    if not u:
+        try:
+            cm = await bot.get_chat_member(chat_id, uid)
+            u = cm.user
+        except Exception:
+            u = None
+
+    if u:
+        uname = u.username
+        fname = u.first_name or str(uid)
+        if uname:
+            return f"@{uname}", f"@{html.escape(uname)}"
+        return fname[:24], f'<a href="tg://user?id={uid}">{html.escape(fname)}</a>'
+
+    cached = _USER_CACHE_MEM.get(uid) if "_USER_CACHE_MEM" in globals() else None
+    if cached:
+        uname, fname = cached
+        if uname:
+            return f"@{uname}", f"@{html.escape(uname)}"
+        if fname:
+            return fname[:24], f'<a href="tg://user?id={uid}">{html.escape(fname)}</a>'
+
+    return f"ID {uid}", f'<a href="tg://user?id={uid}">{uid}</a>'
+
+
+# --- Построители меню «Модерация» ---
+
+def _build_moderation_main_menu(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        "<b>🛡 Модерация</b>\n\n"
+        "Управляйте ролями персонала и правами команд в этом чате."
+    )
+    kb = [
+        [
+            InlineKeyboardButton("👥 Админы", callback_data=f"st:adm:{chat_id}"),
+            InlineKeyboardButton("🕹 Команды", callback_data=f"st:perms:{chat_id}:mod"),
+        ],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:chat:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _build_admins_roles_menu(bot, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    grouped = await _collect_chat_staff_by_role(bot, chat_id)
+    hidden = await asyncio.to_thread(_get_hidden_admins_db, chat_id)
+
+    lines = [
+        "<b>👥 Роли пользователей</b>",
+        "Выберите роль, чтобы посмотреть её права, список админов и скрыть/показать их в команде <code>админы</code>.",
+        "",
+    ]
+    for role in MOD_ROLE_ORDER:
+        meta = MOD_ROLE_META[role]
+        count = len(grouped[role])
+        hidden_count = sum(1 for e in grouped[role] if e["user_id"] in hidden)
+        suffix = f" (скрыто: {hidden_count})" if hidden_count else ""
+        lines.append(f"{meta['emoji']} <b>{meta['title']}</b>: {count}{suffix}")
+
+    kb = [
+        [
+            InlineKeyboardButton("🌟 Создатель", callback_data=f"st:role:{chat_id}:creator"),
+            InlineKeyboardButton("👑 Владелец", callback_data=f"st:role:{chat_id}:owner"),
+        ],
+        [
+            InlineKeyboardButton("👮 Модератор", callback_data=f"st:role:{chat_id}:moderator"),
+            InlineKeyboardButton("⛑ Хелпер", callback_data=f"st:role:{chat_id}:helper"),
+        ],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:mod:{chat_id}")],
+    ]
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+async def _build_role_card_menu(bot, chat_id: int, role: str) -> tuple[str, InlineKeyboardMarkup]:
+    meta = MOD_ROLE_META[role]
+    grouped = await _collect_chat_staff_by_role(bot, chat_id)
+    hidden = await asyncio.to_thread(_get_hidden_admins_db, chat_id)
+    members = grouped.get(role, [])
+
+    lines = [meta["card_html"], ""]
+    kb = []
+
+    if members:
+        lines.append("<b>Участники с этой ролью:</b>")
+        for entry in members:
+            uid = entry["user_id"]
+            btn_name, html_name = await _resolve_staff_display(bot, chat_id, entry)
+            is_hidden = uid in hidden
+            status_mark = " (скрыт)" if is_hidden else ""
+            lines.append(f"• {html_name}{status_mark}")
+            if is_hidden:
+                btn_text = f"👁 Показать {btn_name}"
+            else:
+                btn_text = f"🙈 Скрыть {btn_name}"
+            kb.append([InlineKeyboardButton(btn_text, callback_data=f"st:adm_h:{chat_id}:{role}:{uid}")])
+    else:
+        lines.append("<i>С этой ролью пока никого нет.</i>")
+
+    kb.append([InlineKeyboardButton("⬅️ Вернуться к ролям", callback_data=f"st:adm:{chat_id}")])
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+# --- Команда «админы» / «/staff» ---
+
+async def _execute_staff_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat:
+        return
+    chat = message.chat
+    user = message.from_user
+
+    if chat.type not in ("group", "supergroup"):
+        await message.reply_text("Команда /staff (админы) работает в группах.")
+        return
+
+    perm = await asyncio.to_thread(_get_command_perm_db, chat.id, "staff", "all")
+    if perm == "none":
+        return
+    if perm == "admin":
+        level = await get_user_mod_level(context.bot, chat.id, user.id)
+        if level < MOD_ROLE_LEVELS["helper"]:
+            is_tg_admin = await _is_chat_admin_or_owner(context.bot, chat.id, user.id)
+            if not is_tg_admin:
+                return
+
+    grouped = await _collect_chat_staff_by_role(context.bot, chat.id)
+    hidden = await asyncio.to_thread(_get_hidden_admins_db, chat.id)
+
+    sections = ["<b>ПЕРСОНАЛ ГРУППЫ</b>"]
+    any_shown = False
+
+    for role in MOD_ROLE_ORDER:
+        visible = [e for e in grouped[role] if e["user_id"] not in hidden]
+        if not visible:
+            continue
+        any_shown = True
+        meta = MOD_ROLE_META[role]
+        block = [f"\n{meta['emoji']} <b>{meta['title']}</b>"]
+        for i, entry in enumerate(visible):
+            _, html_name = await _resolve_staff_display(context.bot, chat.id, entry)
+            branch = "└" if i == len(visible) - 1 else "├"
+            block.append(f"{branch} {html_name}")
+        sections.append("\n".join(block))
+
+    if not any_shown:
+        sections.append("\n<i>Список персонала пуст.</i>")
+
+    staff_html = "\n".join(sections)
+
+    if perm == "private":
+        try:
+            await context.bot.send_message(
+                chat_id=user.id,
+                text=staff_html,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+            await message.reply_text("👥 Список админов отправлен вам в личные сообщения.")
+        except Exception:
+            await message.reply_text("Не удалось отправить список в ЛС. Сначала запустите бота в личных сообщениях.")
+        return
+
+    await message.reply_text(
+        staff_html,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+async def staff_command_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _execute_staff_command(update, context)
+
+
+async def handle_staff_text_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.text:
+        return False
+    if not re.match(r"^(?:/staff(?:@[A-Za-z0-9_]+)?|админы)$", message.text.strip(), flags=re.IGNORECASE):
+        return False
+    await _execute_staff_command(update, context)
+    return True
+
+
+# --- Команды назначения ролей: +модер / -модер / +хелпер / -хелпер ---
+
+async def handle_mod_role_change_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat or not message.text:
+        return False
+
+    m = re.match(r"^([+-])\s*(модер(?:атор)?|хелпер)(?:\s+(.+))?$", message.text.strip(), flags=re.IGNORECASE)
+    if not m:
+        return False
+
+    if message.chat.type not in ("group", "supergroup"):
+        await message.reply_text("Эта команда работает только в группах.")
+        return True
+
+    sign = m.group(1)
+    role_word = m.group(2).lower()
+    raw_arg = m.group(3)
+    target_role = "moderator" if role_word.startswith("модер") else "helper"
+    role_title = MOD_ROLE_META[target_role]["title"]
+
+    actor = message.from_user
+    chat_id = message.chat.id
+    actor_level = await get_user_mod_level(context.bot, chat_id, actor.id)
+
+    # Проверка прав назначающего
+    required_level = MOD_ROLE_LEVELS["owner"] if target_role == "moderator" else MOD_ROLE_LEVELS["moderator"]
+    if actor_level < required_level:
+        if target_role == "moderator":
+            await message.reply_text("❌ Назначать и снимать модераторов могут только Владелец или Создатель.")
+        else:
+            await message.reply_text("❌ Назначать и снимать хелперов могут только Модератор, Владелец или Создатель.")
+        return True
+
+    target = await _resolve_target_user(message, raw_arg)
+    if not target:
+        await message.reply_text(
+            f"Укажите пользователя реплаем или через @username (например: <code>{sign}{role_word} @user</code>).",
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    target_id = target[0]
+    if target_id == ADMIN_ID:
+        await message.reply_text("❌ Нельзя изменить роль Создателя.")
+        return True
+
+    target_level = await get_user_mod_level(context.bot, chat_id, target_id)
+    if target_level >= MOD_ROLE_LEVELS["owner"]:
+        await message.reply_text("❌ Нельзя изменить роль Владельца чата.")
+        return True
+
+    # Модератор не может менять роль другого модератора
+    if actor_level < MOD_ROLE_LEVELS["owner"] and target_level >= MOD_ROLE_LEVELS["moderator"]:
+        await message.reply_text("❌ Вы не можете изменить роль Модератора.")
+        return True
+
+    _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+
+    if sign == "+":
+        await asyncio.to_thread(_set_staff_role_db, chat_id, target_id, target_role, actor.id)
+        await message.reply_text(
+            f"✅ {target_html} назначен(а) на роль <b>{MOD_ROLE_META[target_role]['emoji']} {role_title}</b>.",
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        cur_db_role = await asyncio.to_thread(_get_user_db_role, chat_id, target_id)
+        if cur_db_role != target_role:
+            await message.reply_text(
+                f"У {target_html} сейчас нет роли <b>{role_title}</b>.",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        await asyncio.to_thread(_remove_staff_role_db, chat_id, target_id)
+        await message.reply_text(
+            f"🗑 С {target_html} снята роль <b>{MOD_ROLE_META[target_role]['emoji']} {role_title}</b>.",
+            parse_mode=ParseMode.HTML,
+        )
+    return True
+
 
 # ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
 
@@ -1401,14 +1901,15 @@ def _build_chat_params_menu(chat_id: int, chat_title: str) -> tuple[str, InlineK
     )
     kb = [
         [
+            InlineKeyboardButton("🛡 Модерация", callback_data=f"st:mod:{chat_id}"),
             InlineKeyboardButton("📜 Правила", callback_data=f"st:rul:{chat_id}"),
+        ],
+        [
             InlineKeyboardButton("💬 Приветствие", callback_data=f"st:wel:{chat_id}"),
-        ],
-        [
             InlineKeyboardButton("📱 Команды", callback_data=f"st:cmd:{chat_id}"),
-            InlineKeyboardButton("📢 Рассылка", callback_data=f"st:bcast:{chat_id}"),
         ],
         [
+            InlineKeyboardButton("📢 Рассылка", callback_data=f"st:bcast:{chat_id}"),
             InlineKeyboardButton(bstop_label, callback_data=f"st:bstop:{chat_id}"),
         ],
         [
@@ -2033,8 +2534,9 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
 
     if action == "perms":
         chat_id = int(parts[2])
+        origin = parts[3] if len(parts) > 3 else "rul"
         await query.answer()
-        text, markup = await asyncio.to_thread(_build_cmd_perms_menu, chat_id)
+        text, markup = await asyncio.to_thread(_build_cmd_perms_menu, chat_id, None, origin)
         await _safe_edit_settings_msg(query, text, markup)
         return
 
@@ -2042,11 +2544,50 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         chat_id = int(parts[2])
         cmd_key = parts[3]
         mode_key = parts[4]
+        origin = parts[5] if len(parts) > 5 else "rul"
         await asyncio.to_thread(_set_command_perm_db, chat_id, cmd_key, mode_key)
         await query.answer(f"Сохранено: {PERM_MODE_LABELS.get(mode_key, mode_key)}")
-        text, markup = await asyncio.to_thread(_build_cmd_perms_menu, chat_id)
+        text, markup = await asyncio.to_thread(_build_cmd_perms_menu, chat_id, None, origin)
         await _safe_edit_settings_msg(query, text, markup)
         return
+
+    if action == "mod":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        text, markup = _build_moderation_main_menu(chat_id)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "adm":
+        chat_id = int(parts[2])
+        await query.answer()
+        text, markup = await _build_admins_roles_menu(context.bot, chat_id)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "role":
+        chat_id = int(parts[2])
+        role = parts[3]
+        if role not in MOD_ROLE_META:
+            await query.answer("Неизвестная роль.", show_alert=True)
+            return
+        await query.answer()
+        text, markup = await _build_role_card_menu(context.bot, chat_id, role)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "adm_h":
+        chat_id = int(parts[2])
+        role = parts[3]
+        target_uid = int(parts[4])
+        hidden = await asyncio.to_thread(_toggle_hidden_admin_db, chat_id, target_uid)
+        await query.answer("Скрыт из списка «админы» 🙈" if hidden else "Снова отображается в списке 👁")
+        text, markup = await _build_role_card_menu(context.bot, chat_id, role)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    
     if action == "wel_clr":
         chat_id = int(parts[2])
         field = parts[3]
@@ -10951,6 +11492,7 @@ def init_db():
         init_privacy_and_stop_tables()
         init_rules_tables()
         init_custom_commands_table()
+        init_moderation_tables()
 
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
@@ -12022,6 +12564,11 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         return
     if await handle_rules_text_command(update, context):
         return
+    if await handle_mod_role_change_command(update, context):
+        return
+    if await handle_staff_text_command(update, context):
+        return
+    
     if await handle_account_privacy_command(update, context):
         return
     if await handle_bot_stop_toggle_command(update, context):
@@ -12675,6 +13222,8 @@ def main():
     application.add_handler(CommandHandler("poll_results", poll_results_command))
     application.add_handler(CommandHandler("poll_close_reg", poll_close_reg_command))
     application.add_handler(CommandHandler("rules", rules_command_handler))
+    application.add_handler(CommandHandler("staff", staff_command_handler))
+
 
     if application.job_queue is None:
         raise RuntimeError("JobQueue недоступен. Установи python-telegram-bot[job-queue]")
