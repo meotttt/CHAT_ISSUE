@@ -14,6 +14,7 @@ from psycopg2 import Error
 from datetime import datetime
 from dotenv import load_dotenv
 from functools import wraps, partial
+from telegram import ChatPermissions
 from telegram.error import BadRequest
 from psycopg2.extras import DictCursor
 from telegram.constants import ParseMode
@@ -148,7 +149,10 @@ PERM_MODE_LABELS = {
 
 PERM_COMMANDS = [
     ("rules", "/rules", "all"),
-    ("staff", "/staff", "all")
+    ("staff", "/staff", "all"),
+    ("warn", "варн/пред", "admin"),
+    ("ban", "бан/разбан", "admin"),
+    ("pref", "преф/-преф", "admin"),
     # Позже можно легко добавить остальные команды со скриншота:
     # ("staff", "/staff", "admin"),
     # ("me", "/me", "private"),
@@ -1240,20 +1244,23 @@ async def _resolve_staff_display(bot, chat_id: int, entry: dict) -> tuple[str, s
 
 
 # --- Построители меню «Модерация» ---
-
 def _build_moderation_main_menu(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         "<b>🛡 Модерация</b>\n\n"
-        "Управляйте ролями персонала и правами команд в этом чате."
+        "Управляйте ролями персонала, варнами и правами команд в этом чате."
     )
     kb = [
         [
             InlineKeyboardButton("👥 Админы", callback_data=f"st:adm:{chat_id}"),
             InlineKeyboardButton("🕹 Команды", callback_data=f"st:perms:{chat_id}:mod"),
         ],
+        [
+            InlineKeyboardButton("⚠️ Настройки варнов", callback_data=f"st:warn_cfg:{chat_id}"),
+        ],
         [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:chat:{chat_id}")],
     ]
     return text, InlineKeyboardMarkup(kb)
+
 
 
 async def _build_admins_roles_menu(bot, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -1476,7 +1483,755 @@ async def handle_mod_role_change_command(update: Update, context: ContextTypes.D
         )
     return True
 
+# ==================== МОДЕРАЦИЯ: ВАРНЫ, БАНЫ, ПРЕФИКСЫ ====================
 
+WARN_ACTION_LABELS = {
+    "mute": "🔇 Мут",
+    "kick": "👢 Кик",
+    "ban": "⛔ Бан",
+}
+
+
+def init_moderation_actions_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_warn_settings (
+                    chat_id BIGINT PRIMARY KEY,
+                    warn_limit INTEGER NOT NULL DEFAULT 3,
+                    action TEXT NOT NULL DEFAULT 'mute' CHECK (action IN ('mute', 'kick', 'ban')),
+                    mute_minutes INTEGER NOT NULL DEFAULT 60
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_warns (
+                    id BIGSERIAL PRIMARY KEY,
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    moderator_id BIGINT,
+                    reason TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_chat_warns_chat_user
+                ON chat_warns (chat_id, user_id, id DESC)
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_bans (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    banned_by BIGINT,
+                    reason TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, user_id)
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_prefixes (
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    title TEXT NOT NULL,
+                    added_by_bot BOOLEAN NOT NULL DEFAULT FALSE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (chat_id, user_id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# --- Настройки и операции БД: варны ---
+
+def _get_warn_settings_db(chat_id: int) -> dict:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT warn_limit, action, mute_minutes FROM chat_warn_settings WHERE chat_id = %s",
+                (chat_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return {"warn_limit": 3, "action": "mute", "mute_minutes": 60}
+            return {
+                "warn_limit": int(row[0]),
+                "action": str(row[1]),
+                "mute_minutes": int(row[2]),
+            }
+    finally:
+        conn.close()
+
+
+def _update_warn_settings_db(chat_id: int, updates: dict):
+    allowed = {"warn_limit", "action", "mute_minutes"}
+    clean = {k: v for k, v in updates.items() if k in allowed}
+    if not clean:
+        return
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO chat_warn_settings (chat_id) VALUES (%s) ON CONFLICT (chat_id) DO NOTHING",
+                (chat_id,),
+            )
+            set_clause = ", ".join(f"{k} = %s" for k in clean.keys())
+            values = list(clean.values()) + [chat_id]
+            cur.execute(
+                f"UPDATE chat_warn_settings SET {set_clause} WHERE chat_id = %s",
+                values,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _add_warn_db(chat_id: int, user_id: int, moderator_id: int, reason: str | None) -> int:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_warns (chat_id, user_id, moderator_id, reason)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (chat_id, user_id, moderator_id, reason),
+            )
+            cur.execute(
+                "SELECT COUNT(*) FROM chat_warns WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            count = int(cur.fetchone()[0])
+        conn.commit()
+        return count
+    finally:
+        conn.close()
+
+
+def _remove_last_warn_db(chat_id: int, user_id: int) -> tuple[bool, int]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id FROM chat_warns
+                WHERE chat_id = %s AND user_id = %s
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (chat_id, user_id),
+            )
+            row = cur.fetchone()
+            removed = False
+            if row:
+                cur.execute("DELETE FROM chat_warns WHERE id = %s", (row[0],))
+                removed = True
+            cur.execute(
+                "SELECT COUNT(*) FROM chat_warns WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            remaining = int(cur.fetchone()[0])
+        conn.commit()
+        return removed, remaining
+    finally:
+        conn.close()
+
+
+def _clear_warns_db(chat_id: int, user_id: int):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM chat_warns WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# --- Операции БД: бан-лист ---
+
+def _add_ban_db(chat_id: int, user_id: int, banned_by: int, reason: str | None):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_bans (chat_id, user_id, banned_by, reason, created_at)
+                VALUES (%s, %s, %s, %s, NOW())
+                ON CONFLICT (chat_id, user_id) DO UPDATE
+                SET banned_by = EXCLUDED.banned_by,
+                    reason = EXCLUDED.reason,
+                    created_at = NOW()
+                """,
+                (chat_id, user_id, banned_by, reason),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _remove_ban_db(chat_id: int, user_id: int) -> bool:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM chat_bans WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            removed = cur.rowcount > 0
+        conn.commit()
+        return removed
+    finally:
+        conn.close()
+
+
+# --- Операции БД: префиксы ---
+
+def _get_prefix_db(chat_id: int, user_id: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT title, added_by_bot FROM chat_prefixes WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return {"title": str(row[0]), "added_by_bot": bool(row[1])}
+    finally:
+        conn.close()
+
+
+def _set_prefix_db(chat_id: int, user_id: int, title: str, added_by_bot: bool):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_prefixes (chat_id, user_id, title, added_by_bot, updated_at)
+                VALUES (%s, %s, %s, %s, NOW())
+                ON CONFLICT (chat_id, user_id) DO UPDATE
+                SET title = EXCLUDED.title,
+                    added_by_bot = EXCLUDED.added_by_bot,
+                    updated_at = NOW()
+                """,
+                (chat_id, user_id, title, bool(added_by_bot)),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _remove_prefix_db(chat_id: int, user_id: int):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM chat_prefixes WHERE chat_id = %s AND user_id = %s",
+                (chat_id, user_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# --- Вспомогательные функции ---
+
+def _format_mute_duration(minutes: int) -> str:
+    if minutes >= 1440 and minutes % 1440 == 0:
+        days = minutes // 1440
+        return f"{days} д."
+    if minutes >= 60 and minutes % 60 == 0:
+        hours = minutes // 60
+        return f"{hours} ч."
+    return f"{minutes} мин."
+
+
+def _build_warn_settings_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+    limit = cfg["warn_limit"]
+    action = cfg["action"]
+    mute_min = cfg["mute_minutes"]
+
+    action_text = WARN_ACTION_LABELS.get(action, action)
+    if action == "mute":
+        action_text += f" ({_format_mute_duration(mute_min)})"
+
+    text = (
+        "<b>⚠️ Настройки варнов (предупреждений)</b>\n\n"
+        f"<b>Лимит варнов:</b> {limit}\n"
+        f"<b>Наказание при лимите:</b> {action_text}\n\n"
+        "<i>После наказания счётчик варнов сбрасывается.</i>"
+    )
+    kb = [
+        [
+            InlineKeyboardButton(
+                f"{n}",
+                callback_data=f"st:warn_set:{chat_id}:limit:{n}",
+                **({"api_kwargs": {"style": "success"}} if limit == n else {}),
+            )
+            for n in (2, 3, 4, 5)
+        ],
+        [
+            InlineKeyboardButton(
+                "🔇 Мут 1ч",
+                callback_data=f"st:warn_set:{chat_id}:act:mute_60",
+                **({"api_kwargs": {"style": "success"}} if action == "mute" and mute_min == 60 else {}),
+            ),
+            InlineKeyboardButton(
+                "🔇 Мут 24ч",
+                callback_data=f"st:warn_set:{chat_id}:act:mute_1440",
+                **({"api_kwargs": {"style": "success"}} if action == "mute" and mute_min == 1440 else {}),
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                "👢 Кик",
+                callback_data=f"st:warn_set:{chat_id}:act:kick",
+                **({"api_kwargs": {"style": "success"}} if action == "kick" else {}),
+            ),
+            InlineKeyboardButton(
+                "⛔ Бан",
+                callback_data=f"st:warn_set:{chat_id}:act:ban",
+                **({"api_kwargs": {"style": "success"}} if action == "ban" else {}),
+            ),
+        ],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:mod:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _parse_target_and_rest(message, raw_arg: str | None) -> tuple[int | None, str]:
+    """
+    Возвращает (target_user_id, остаток_текста).
+    Примеры:
+      реплай + 'варн спам' -> (id_из_реплая, 'спам')
+      'варн @user спам'    -> (id_user, 'спам')
+      'преф @user Котик'   -> (id_user, 'Котик')
+    """
+    arg = (raw_arg or "").strip()
+    full_text = message.text or ""
+
+    # 1. Проверяем text_mention сразу в начале аргумента
+    if arg:
+        arg_start = full_text.find(arg)
+        for ent in (message.entities or ()):
+            if ent.type == "text_mention" and ent.user and ent.offset == arg_start:
+                rest = full_text[ent.offset + ent.length:].strip()
+                return ent.user.id, rest
+
+    # 2. Если аргумент начинается с @username или числового ID
+    if arg:
+        parts = arg.split(maxsplit=1)
+        first_tok = parts[0]
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        if first_tok.startswith("@") or first_tok.isdigit():
+            target = await _resolve_target_user(message, first_tok)
+            if target:
+                return target[0], rest
+            # Если явно указан @username, но он не найден — не подставляем реплай случайно
+            return None, rest
+
+    # 3. Реплай на реального пользователя (игнорируем служебные сообщения тем форума)
+    reply_msg = message.reply_to_message
+    if (
+        reply_msg
+        and not getattr(reply_msg, "forum_topic_created", None)
+        and not getattr(reply_msg, "forum_topic_edited", None)
+        and reply_msg.from_user
+    ):
+        return reply_msg.from_user.id, arg
+
+    return None, arg
+
+
+async def _check_mod_cmd_access(bot, chat_id: int, user_id: int, cmd_key: str, min_level: int) -> tuple[bool, str]:
+    """Возвращает (разрешено, режим)."""
+    perm = await asyncio.to_thread(_get_command_perm_db, chat_id, cmd_key, "admin")
+    if perm == "none":
+        return False, perm
+    if perm == "all":
+        return True, perm
+    level = await get_user_mod_level(bot, chat_id, user_id)
+    return level >= min_level, perm
+
+
+async def _reply_or_dm_mod(context, message, perm: str, text_html: str):
+    if perm == "private":
+        try:
+            await context.bot.send_message(
+                chat_id=message.from_user.id,
+                text=text_html,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+            return
+        except Exception:
+            pass
+    await message.reply_text(text_html, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
+async def _apply_warn_punishment(bot, chat_id: int, target_id: int, target_html: str, cfg: dict) -> str:
+    action = cfg["action"]
+    mute_min = cfg["mute_minutes"]
+
+    if action == "ban":
+        await bot.ban_chat_member(chat_id=chat_id, user_id=target_id)
+        await asyncio.to_thread(_add_ban_db, chat_id, target_id, bot.id, "Достигнут лимит предупреждений")
+        return f"⛔ {target_html} забанен(а) за превышение лимита варнов."
+
+    if action == "kick":
+        await bot.ban_chat_member(chat_id=chat_id, user_id=target_id)
+        await bot.unban_chat_member(chat_id=chat_id, user_id=target_id, only_if_banned=True)
+        return f"👢 {target_html} исключён(а) из чата за превышение лимита варнов."
+
+    until_dt = datetime.now(timezone.utc) + timedelta(minutes=mute_min)
+    perms = ChatPermissions(
+        can_send_messages=False,
+        can_send_audios=False,
+        can_send_documents=False,
+        can_send_photos=False,
+        can_send_videos=False,
+        can_send_video_notes=False,
+        can_send_voice_notes=False,
+        can_send_polls=False,
+        can_send_other_messages=False,
+        can_add_web_page_previews=False,
+    )
+    await bot.restrict_chat_member(
+        chat_id=chat_id,
+        user_id=target_id,
+        permissions=perms,
+        until_date=until_dt,
+    )
+    return f"🔇 {target_html} получил(а) мут на <b>{_format_mute_duration(mute_min)}</b> за превышение лимита варнов."
+
+
+# --- Основной обработчик команд: варн/пред, -варн/-пред, бан/разбан, преф/-преф ---
+
+async def handle_moderation_actions_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat or not message.text:
+        return False
+    if message.chat.type not in ("group", "supergroup"):
+        
+return False
+
+    text = message.text.strip()
+    chat_id = message.chat.id
+    actor = message.from_user
+
+    # 1. ВАРН / ПРЕД
+    m_warn = re.match(r"^(?:/warn|варн|пред)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
+    if m_warn:
+        allowed, perm = await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", MOD_ROLE_LEVELS["helper"])
+        if not allowed:
+            return True
+        target_id, reason = await _parse_target_and_rest(message, m_warn.group(1))
+        if not target_id:
+            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>варн @user причина</code>).", parse_mode=ParseMode.HTML)
+            return True
+        if target_id == actor.id:
+            await message.reply_text("❌ Нельзя выдать варн самому себе.")
+            return True
+        if target_id == context.bot.id:
+            await message.reply_text("❌ Нельзя выдать варн боту.")
+            return True
+        if target_id == ADMIN_ID:
+            await message.reply_text("❌ Нельзя выдать варн Создателю.")
+            return True
+        actor_lvl = await get_user_mod_level(context.bot, chat_id, actor.id)
+        target_lvl = await get_user_mod_level(context.bot, chat_id, target_id)
+        if actor.id != ADMIN_ID and target_lvl >= actor_lvl and target_lvl > 0:
+            await message.reply_text("❌ Нельзя выдать варн участнику с равной или более высокой ролью.")
+            return True
+
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+        cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
+        warn_count = await asyncio.to_thread(_add_warn_db, chat_id, target_id, actor.id, reason or None)
+        reason_line = f"\n📝 Причина: {html.escape(reason)}" if reason else ""
+
+        if warn_count >= cfg["warn_limit"]:
+            try:
+                punish_text = await _apply_warn_punishment(context.bot, chat_id, target_id, target_html, cfg)
+                await asyncio.to_thread(_clear_warns_db, chat_id, target_id)
+                out = (
+                    f"⚠️ {target_html} получил(а) предупреждение <b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}\n\n"
+                    f"{punish_text}\n"
+                    "<i>Счётчик варнов сброшен.</i>"
+                )
+            except Exception as e:
+                logger.warning("Не удалось применить наказание за лимит варнов в %s: %s", chat_id, e)
+                out = (
+                    f"⚠️ {target_html} получил(а) предупреждение <b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}\n\n"
+                    f"❌ Не удалось применить наказание (проверь права админа у бота): <code>{html.escape(str(e))}</code>"
+                )
+        else:
+            out = (
+                f"⚠️ {target_html} получил(а) предупреждение "
+                f"<b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}"
+            )
+        await _reply_or_dm_mod(context, message, perm, out)
+        return True
+
+    # 2. -ВАРН / -ПРЕД
+    m_unwarn = re.match(r"^(?:/unwarn|-\s*варн|-\s*пред)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
+    if m_unwarn:
+        allowed, perm = await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", MOD_ROLE_LEVELS["helper"])
+        if not allowed:
+            return True
+        target_id, _ = await _parse_target_and_rest(message, m_unwarn.group(1))
+        if not target_id:
+            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>-варн @user</code>).", parse_mode=ParseMode.HTML)
+            return True
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+        cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
+        removed, remaining = await asyncio.to_thread(_remove_last_warn_db, chat_id, target_id)
+        if not removed:
+            await _reply_or_dm_mod(context, message, perm, f"ℹ️ У {target_html} нет активных предупреждений.")
+        else:
+            await _reply_or_dm_mod(
+                context,
+                message,
+                perm,
+                f"✅ С {target_html} снято 1 предупреждение. Осталось: <b>{remaining}/{cfg['warn_limit']}</b>",
+            )
+        return True
+
+    # 3. БАН
+    m_ban = re.match(r"^(?:/ban|бан)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
+    if m_ban:
+        allowed, perm = await _check_mod_cmd_access(context.bot, chat_id, actor.id, "ban", MOD_ROLE_LEVELS["moderator"])
+        if not allowed:
+            return True
+        target_id, reason = await _parse_target_and_rest(message, m_ban.group(1))
+        if not target_id:
+            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>бан @user причина</code>).", parse_mode=ParseMode.HTML)
+            return True
+        if target_id == actor.id:
+            await message.reply_text("❌ Нельзя забанить самого себя.")
+            return True
+        if target_id == context.bot.id:
+            await message.reply_text("❌ Нельзя забанить бота.")
+            return True
+        if target_id == ADMIN_ID:
+            await message.reply_text("❌ Нельзя забанить Создателя.")
+            return True
+        actor_lvl = await get_user_mod_level(context.bot, chat_id, actor.id)
+        target_lvl = await get_user_mod_level(context.bot, chat_id, target_id)
+        if actor.id != ADMIN_ID and target_lvl >= actor_lvl and target_lvl > 0:
+            await message.reply_text("❌ Нельзя забанить участника с равной или более высокой ролью.")
+            return True
+
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+        try:
+            await context.bot.ban_chat_member(chat_id=chat_id, user_id=target_id)
+            await asyncio.to_thread(_add_ban_db, chat_id, target_id, actor.id, reason or None)
+            reason_line = f"\n📝 Причина: {html.escape(reason)}" if reason else ""
+            await _reply_or_dm_mod(
+                context,
+                message,
+                perm,
+                f"⛔ {target_html} забанен(а) и добавлен(а) в бан-лист.{reason_line}",
+            )
+        except Exception as e:
+            logger.warning("Ошибка бана %s в %s: %s", target_id, chat_id, e)
+            await message.reply_text(
+                f"❌ Не удалось забанить пользователя (проверь право на блокировку у бота): <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+        return True
+
+    # 4. РАЗБАН
+    m_unban = re.match(r"^(?:/unban|разбан)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
+    if m_unban:
+        allowed, perm = await _check_mod_cmd_access(context.bot, chat_id, actor.id, "ban", MOD_ROLE_LEVELS["moderator"])
+        if not allowed:
+            return True
+        target_id, _ = await _parse_target_and_rest(message, m_unban.group(1))
+        if not target_id:
+            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>разбан @user</code>).", parse_mode=ParseMode.HTML)
+            return True
+
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+        try:
+            await context.bot.unban_chat_member(chat_id=chat_id, user_id=target_id, only_if_banned=True)
+        except Exception as e:
+            logger.warning("Ошибка разбана %s в %s: %s", target_id, chat_id, e)
+            await message.reply_text(
+                f"❌ Не удалось разбанить пользователя: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+
+        await asyncio.to_thread(_remove_ban_db, chat_id, target_id)
+
+        # Создаём одноразовую ссылку-приглашение и пытаемся отправить в ЛС
+        invite_note = ""
+        try:
+            invite = await context.bot.create_chat_invite_link(chat_id=chat_id, member_limit=1)
+            safe_chat = html.escape(message.chat.title or "группу")
+            try:
+                await context.bot.send_message(
+                    chat_id=target_id,
+                    text=(
+                        f"✅ Вы разбанены в чате <b>{safe_chat}</b>!\n\n"
+                        f"Вот одноразовая ссылка для возвращения:\n{invite.invite_link}"
+                    ),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+                invite_note = "\n📩 Приглашение отправлено пользователю в ЛС."
+            except Exception:
+                invite_note = (
+                    "\n⚠️ Не удалось отправить приглашение в ЛС "
+                    "(пользователь не запускал бота или заблокировал его)."
+                )
+        except Exception as e:
+            logger.warning("Не удалось создать ссылку-приглашение в %s: %s", chat_id, e)
+            invite_note = "\n⚠️ Не удалось создать приглашение (нужно право бота «Приглашать пользователей»)."
+
+        await _reply_or_dm_mod(
+            context,
+            message,
+            perm,
+            f"✅ {target_html} разбанен(а) и убран(а) из бан-листа.{invite_note}",
+        )
+        return True
+
+    # 5. ПРЕФ (выдать префикс)
+    m_pref = re.match(r"^(?:/pref|преф)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
+    if m_pref:
+        allowed, perm = await _check_mod_cmd_access(context.bot, chat_id, actor.id, "pref", MOD_ROLE_LEVELS["moderator"])
+        if not allowed:
+            return True
+        target_id, title = await _parse_target_and_rest(message, m_pref.group(1))
+        title = title.strip()
+        if not target_id or not title:
+            await message.reply_text(
+                "Укажите пользователя и префикс (например: <code>преф @user Легенда</code> или реплаем <code>преф Легенда</code>).",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        if len(title) > 16:
+            await message.reply_text("❌ Префикс в Telegram не может быть длиннее 16 символов.")
+            return True
+
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+        try:
+            member = await context.bot.get_chat_member(chat_id, target_id)
+        except Exception as e:
+            await message.reply_text(f"❌ Не удалось получить участника: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
+            return True
+
+        if member.status == "creator":
+            await message.reply_text("❌ Telegram не позволяет менять префикс владельцу чата через бота.")
+            return True
+
+        added_by_bot = False
+        existing_pref = await asyncio.to_thread(_get_prefix_db, chat_id, target_id)
+        if existing_pref:
+            added_by_bot = bool(existing_pref.get("added_by_bot"))
+
+        try:
+            # Если пользователь ещё НЕ админ — добавляем с минимальным безопасным флагом,
+            # иначе НЕ трогаем его существующие права админа
+            if member.status != "administrator":
+                await context.bot.promote_chat_member(
+                    chat_id=chat_id,
+                    user_id=target_id,
+                    is_anonymous=False,
+                    can_manage_chat=True,
+                    can_delete_messages=False,
+                    can_manage_video_chats=False,
+                    can_restrict_members=False,
+                    can_promote_members=False,
+                    can_change_info=False,
+                    can_invite_users=False,
+                    can_pin_messages=False,
+                    can_manage_topics=False,
+                )
+                added_by_bot = True
+
+            await context.bot.set_chat_administrator_custom_title(
+                chat_id=chat_id,
+                user_id=target_id,
+                custom_title=title,
+            )
+            await asyncio.to_thread(_set_prefix_db, chat_id, target_id, title, added_by_bot)
+            await _reply_or_dm_mod(
+                context,
+                message,
+                perm,
+                f"🏷 Пользователю {target_html} установлен префикс: <b>{html.escape(title)}</b>",
+            )
+        except Exception as e:
+            logger.warning("Ошибка выдачи префикса %s в %s: %s", target_id, chat_id, e)
+            await message.reply_text(
+                "❌ Не удалось установить префикс. Убедитесь, что у бота включено право "
+                "«Добавлять администраторов» (а если пользователь уже админ — что он был назначен этим же ботом).\n"
+                f"<code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+        return True
+
+    # 6. -ПРЕФ (убрать префикс)
+    m_unpref = re.match(r"^(?:/unpref|-\s*преф)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
+    if m_unpref:
+        allowed, perm = await _check_mod_cmd_access(context.bot, chat_id, actor.id, "pref", MOD_ROLE_LEVELS["moderator"])
+        if not allowed:
+            return True
+        target_id, _ = await _parse_target_and_rest(message, m_unpref.group(1))
+        if not target_id:
+            await message.reply_text(
+                "Укажите пользователя реплаем или через @username (например: <code>-преф @user</code>).",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+        existing_pref = await asyncio.to_thread(_get_prefix_db, chat_id, target_id)
+        added_by_bot = bool(existing_pref and existing_pref.get("added_by_bot"))
+
+        try:
+            if added_by_bot:
+                # Если админку выдавал бот ради префикса — аккуратно снимаем её целиком
+                await context.bot.promote_chat_member(
+                    chat_id=chat_id,
+                    user_id=target_id,
+                    is_anonymous=False,
+                    can_manage_chat=False,
+                    can_delete_messages=False,
+                    can_manage_video_chats=False,
+                    can_restrict_members=False,
+                    can_promote_members=False,
+                    can_change_info=False,
+                    can_invite_users=False,
+                    can_pin_messages=False,
+                    can_manage_topics=False,
+                )
+            else:
+                # Если это настоящий админ — убираем только приписку, не трогая его права
+                await context.bot.set_chat_administrator_custom_title(
+                    chat_id=chat_id,
+                    user_id=target_id,
+                    custom_title="",
+                )
+            await asyncio.to_thread(_remove_prefix_db, chat_id, target_id)
+            await _reply_or_dm_mod(context, message, perm, f"🗑 С {target_html} снят префикс.")
+        except Exception as e:
+            logger.warning("Ошибка снятия префикса %s в %s: %s", target_id, chat_id, e)
+            await message.reply_text(
+                f"❌ Не удалось снять префикс: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+        return True
+
+    return False
 # ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
 
 _KNOWN_CHATS_CACHE: dict[int, tuple[str, bool]] = {}
@@ -2648,7 +3403,38 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
 
         await _safe_edit_settings_msg(query, text, markup)
         return
+    if action == "warn_cfg":
+        chat_id = int(parts[2])
+        await query.answer()
+        cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
+        text, markup = _build_warn_settings_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
 
+    if action == "warn_set":
+        chat_id = int(parts[2])
+        kind = parts[3]
+        val = parts[4]
+        if kind == "limit":
+            await asyncio.to_thread(_update_warn_settings_db, chat_id, {"warn_limit": int(val)})
+            await query.answer(f"Лимит варнов: {val} ✅")
+        elif kind == "act":
+            if val == "mute_60":
+                await asyncio.to_thread(_update_warn_settings_db, chat_id, {"action": "mute", "mute_minutes": 60})
+                await query.answer("Наказание: мут 1 ч. ✅")
+            elif val == "mute_1440":
+                await asyncio.to_thread(_update_warn_settings_db, chat_id, {"action": "mute", "mute_minutes": 1440})
+                await query.answer("Наказание: мут 24 ч. ✅")
+            elif val in ("kick", "ban"):
+                await asyncio.to_thread(_update_warn_settings_db, chat_id, {"action": val})
+                await query.answer(f"Наказание: {WARN_ACTION_LABELS[val]} ✅")
+        cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
+        text, markup = _build_warn_settings_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+
+    
     if action == "cmd_set":
         chat_id = int(parts[2])
         cmd_id = int(parts[3])
@@ -11494,6 +12280,7 @@ def init_db():
         init_rules_tables()
         init_custom_commands_table()
         init_moderation_tables()
+        init_moderation_actions_tables()
 
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
@@ -12565,6 +13352,9 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         return
     if await handle_rules_text_command(update, context):
         return
+    if await handle_moderation_actions_command(update, context):
+        return
+
     if await handle_mod_role_change_command(update, context):
         return
     if await handle_staff_text_command(update, context):
