@@ -135,6 +135,314 @@ POLL_NOMINATIONS = { 1: "Неудачник чата <tg-emoji emoji-id='5283159
     8: "Король чата <tg-emoji emoji-id='5283159938468721240'>🔥</tg-emoji>"}
 
 
+
+
+# ==================== ПРАВИЛА ГРУППЫ И ПРАВА НА КОМАНДЫ ====================
+
+PERM_MODE_LABELS = {
+    "none": "❌ Никто",
+    "admin": "👮 Админ",
+    "all": "👥 Все",
+    "private": "🤖 Приват",
+}
+
+PERM_COMMANDS = [
+    ("rules", "/rules", "all"),
+    # Позже можно легко добавить остальные команды со скриншота:
+    # ("staff", "/staff", "admin"),
+    # ("me", "/me", "private"),
+    # ("translate", "/translate", "all"),
+    # ("link", "/link", "all"),
+]
+
+
+def init_rules_tables():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_rules_settings (
+                    chat_id BIGINT PRIMARY KEY,
+                    text_html TEXT,
+                    media_type TEXT,
+                    media_file_id TEXT,
+                    buttons_json TEXT,
+                    media_below_text BOOLEAN NOT NULL DEFAULT FALSE
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_command_permissions (
+                    chat_id BIGINT NOT NULL,
+                    command TEXT NOT NULL,
+                    mode TEXT NOT NULL CHECK (mode IN ('none', 'admin', 'all', 'private')),
+                    PRIMARY KEY (chat_id, command)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_rules_settings_db(chat_id: int) -> dict:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT text_html, media_type, media_file_id, buttons_json, media_below_text
+                FROM chat_rules_settings
+                WHERE chat_id = %s
+                """,
+                (chat_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return {
+                    "chat_id": chat_id,
+                    "text_html": None,
+                    "media_type": None,
+                    "media_file_id": None,
+                    "buttons_json": None,
+                    "media_below_text": False,
+                }
+            return {
+                "chat_id": chat_id,
+                "text_html": row[0],
+                "media_type": row[1],
+                "media_file_id": row[2],
+                "buttons_json": row[3],
+                "media_below_text": bool(row[4]),
+            }
+    finally:
+        conn.close()
+
+
+def _update_rules_field_db(chat_id: int, updates: dict):
+    allowed = {"text_html", "media_type", "media_file_id", "buttons_json", "media_below_text"}
+    clean = {k: v for k, v in updates.items() if k in allowed}
+    if not clean:
+        return
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO chat_rules_settings (chat_id) VALUES (%s) ON CONFLICT (chat_id) DO NOTHING",
+                (chat_id,),
+            )
+            set_clause = ", ".join(f"{k} = %s" for k in clean.keys())
+            values = list(clean.values()) + [chat_id]
+            cur.execute(
+                f"UPDATE chat_rules_settings SET {set_clause} WHERE chat_id = %s",
+                values,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_command_perm_db(chat_id: int, command: str, default: str = "all") -> str:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT mode FROM chat_command_permissions WHERE chat_id = %s AND command = %s",
+                (chat_id, command),
+            )
+            row = cur.fetchone()
+            return row[0] if row and row[0] in PERM_MODE_LABELS else default
+    finally:
+        conn.close()
+
+
+def _set_command_perm_db(chat_id: int, command: str, mode: str):
+    if mode not in PERM_MODE_LABELS:
+        return
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_command_permissions (chat_id, command, mode)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (chat_id, command) DO UPDATE SET mode = EXCLUDED.mode
+                """,
+                (chat_id, command, mode),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _build_rules_main_menu(chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        "<b>📜 Правила группы</b>\n"
+        "В этом меню вы можете управлять правилами группы, "
+        "которые будут отображаться с командой <code>/rules</code>.\n\n"
+        'Чтобы изменить, кто может использовать команду <code>/rules</code>, '
+        'перейдите в раздел "Права на команды".'
+    )
+    kb = [
+        [InlineKeyboardButton("✍🏻 Настроить сообщение", callback_data=f"st:rul_cfg:{chat_id}")],
+        [InlineKeyboardButton("🕹 Права на команды", callback_data=f"st:perms:{chat_id}")],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:chat:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+def _build_rules_config_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+    has_text = "✅" if cfg.get("text_html") else "❌"
+    has_media = "✅" if (cfg.get("media_type") and cfg.get("media_file_id")) else "❌"
+    has_btns = "✅" if cfg.get("buttons_json") else "❌"
+    media_below = "✅" if cfg.get("media_below_text") else "❌"
+
+    text = (
+        "<b>📜 Правила</b>\n\n"
+        f"📄 Текст {has_text}\n"
+        f"📸 Медиа {has_media}\n"
+        f"🔠 URL - кнопки {has_btns}\n\n"
+        "<i>👈 Используйте кнопки ниже, чтобы выбрать то, что вы хотите установить</i>"
+    )
+    kb = [
+        [
+            InlineKeyboardButton("📄 Текст", callback_data=f"st:rul_set:{chat_id}:text"),
+            InlineKeyboardButton("👀 Просмотр", callback_data=f"st:rul_view:{chat_id}:text"),
+        ],
+        [
+            InlineKeyboardButton("📸 Медиа", callback_data=f"st:rul_set:{chat_id}:media"),
+            InlineKeyboardButton("👀 Просмотр", callback_data=f"st:rul_view:{chat_id}:media"),
+        ],
+        [
+            InlineKeyboardButton("🔠 URL - кнопки", callback_data=f"st:rul_set:{chat_id}:buttons"),
+            InlineKeyboardButton("👀 Просмотр", callback_data=f"st:rul_view:{chat_id}:buttons"),
+        ],
+        [InlineKeyboardButton(f"🖼 Медиа под текстом {media_below}", callback_data=f"st:rul_pos:{chat_id}")],
+        [InlineKeyboardButton("👀 Полный предпросмотр", callback_data=f"st:rul_view:{chat_id}:full")],
+        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:rul:{chat_id}")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+def _build_cmd_perms_menu(chat_id: int, back_cb: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+    lines = [
+        "<b>🕹 Права на Команды</b>",
+        "В этом меню вы можете настроить права следующих команд.",
+        "",
+        "❌ = Никто  |  👥 = Все",
+        "🤖 = Все, в приватном чате",
+        "👮 = Администраторы и модераторы",
+        "",
+    ]
+    kb = []
+    mode_buttons = [
+        ("none", "❌"),
+        ("admin", "👮"),
+        ("all", "👥"),
+        ("private", "🤖"),
+    ]
+    for cmd_key, cmd_label, default_mode in PERM_COMMANDS:
+        current_mode = _get_command_perm_db(chat_id, cmd_key, default_mode)
+        lines.append(f"• <code>{cmd_label}</code> » {PERM_MODE_LABELS[current_mode]}")
+        row = [InlineKeyboardButton(cmd_label, callback_data="st:noop")]
+        for mode_key, emoji in mode_buttons:
+            extra = {"api_kwargs": {"style": "success"}} if mode_key == current_mode else {}
+            row.append(
+                InlineKeyboardButton(
+                    emoji,
+                    callback_data=f"st:perm_set:{chat_id}:{cmd_key}:{mode_key}",
+                    **extra,
+                )
+            )
+        kb.append(row)
+
+    kb.append([InlineKeyboardButton("⬅️ Назад", callback_data=back_cb or f"st:rul:{chat_id}")])
+    return "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+async def _is_chat_admin_or_owner(bot, chat_id: int, user_id: int) -> bool:
+    if user_id == ADMIN_ID:
+        return True
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+        return member.status in ("creator", "administrator")
+    except Exception:
+        return False
+
+
+async def _execute_rules_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat:
+        return
+    chat = message.chat
+    user = message.from_user
+
+    if chat.type not in ("group", "supergroup"):
+        await message.reply_text("Команда /rules работает в группах.")
+        return
+
+    perm = await asyncio.to_thread(_get_command_perm_db, chat.id, "rules", "all")
+    if perm == "none":
+        return
+    if perm == "admin":
+        is_admin = await _is_chat_admin_or_owner(context.bot, chat.id, user.id)
+        if not is_admin:
+            return
+
+    cfg = await asyncio.to_thread(_get_rules_settings_db, chat.id)
+    if not cfg.get("text_html") and not cfg.get("media_file_id"):
+        await message.reply_text("Правила для этого чата ещё не настроены.")
+        return
+
+    chat_title = chat.title or ""
+    if perm == "private":
+        try:
+            await _send_welcome_payload(
+                context.bot,
+                user.id,
+                cfg,
+                user,
+                chat_title,
+                only="full",
+            )
+            await message.reply_text("📜 Правила отправлены вам в личные сообщения.")
+        except Exception:
+            bot_username = context.bot.username or "ElytraMLbot"
+            kb = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("📩 Открыть правила в ЛС", url=f"https://t.me/{bot_username}?start=rules_{chat.id}")]]
+            )
+            await message.reply_text(
+                "Не удалось отправить правила в ЛС. Нажмите кнопку ниже:",
+                reply_markup=kb,
+            )
+        return
+
+    # perm == "all" или разрешённый "admin"
+    try:
+        await _send_welcome_payload(
+            context.bot,
+            chat.id,
+            cfg,
+            user,
+            chat_title,
+            thread_id=getattr(message, "message_thread_id", None),
+            only="full",
+        )
+    except Exception:
+        logger.exception("Ошибка отправки правил в чат %s", chat.id)
+
+
+async def rules_command_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _execute_rules_command(update, context)
+
+
+async def handle_rules_text_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.text:
+        return False
+    if not re.match(r"^(?:/rules(?:@[A-Za-z0-9_]+)?|правила)$", message.text.strip(), flags=re.IGNORECASE):
+        return False
+    await _execute_rules_command(update, context)
+    return True
+
 # ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
 
 _KNOWN_CHATS_CACHE: dict[int, tuple[str, bool]] = {}
@@ -529,10 +837,11 @@ def _build_chat_params_menu(chat_id: int, chat_title: str) -> tuple[str, InlineK
     )
     kb = [
         [
+            InlineKeyboardButton("📜 Правила", callback_data=f"st:rul:{chat_id}"),
             InlineKeyboardButton("💬 Приветствие", callback_data=f"st:wel:{chat_id}"),
-            InlineKeyboardButton("📢 Рассылка", callback_data=f"st:bcast:{chat_id}"),
         ],
         [
+            InlineKeyboardButton("📢 Рассылка", callback_data=f"st:bcast:{chat_id}"),
             InlineKeyboardButton(bstop_label, callback_data=f"st:bstop:{chat_id}"),
         ],
         [
@@ -540,6 +849,7 @@ def _build_chat_params_menu(chat_id: int, chat_title: str) -> tuple[str, InlineK
             InlineKeyboardButton("❌ Закрыть", callback_data="st:close"),
         ],
     ]
+
     return text, InlineKeyboardMarkup(kb)
 
 
@@ -721,6 +1031,13 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
 
     field = state.get("field")
     chat_id = state["chat_id"]
+    section = state.get("section", "welcome")
+    is_rules = (section == "rules")
+    update_fn = _update_rules_field_db if is_rules else _update_welcome_field_db
+    get_cfg_fn = _get_rules_settings_db if is_rules else _get_welcome_settings_db
+    build_menu_fn = _build_rules_config_menu if is_rules else _build_welcome_config_menu
+    label_ru = "правил" if is_rules else "приветствия"
+
     if field == "media":
         await message.reply_text("Сейчас я жду фото, видео, GIF или документ (или напиши «отмена»).")
         return True
@@ -786,47 +1103,104 @@ async def handle_settings_input_text(update: Update, context: ContextTypes.DEFAU
 
     return False
 
-
-async def handle_settings_input_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if not message or not message.from_user or message.chat.type != "private":
-        return
+        return False
     if message.from_user.id != ADMIN_ID:
-        return
+        return False
     state = context.user_data.get("settings_input")
-    if not state or state.get("field") != "media":
-        return
+    if not state:
+        return False
 
-    media_type = None
-    file_id = None
-    if message.photo:
-        media_type = "photo"
-        file_id = message.photo[-1].file_id
-    elif message.video:
-        media_type = "video"
-        file_id = message.video.file_id
-    elif message.animation:
-        media_type = "animation"
-        file_id = message.animation.file_id
-    elif message.document:
-        media_type = "document"
-        file_id = message.document.file_id
-
-    if not media_type or not file_id:
-        return
-
+    field = state.get("field")
     chat_id = state["chat_id"]
-    await asyncio.to_thread(
-        _update_welcome_field_db,
-        chat_id,
-        {"media_type": media_type, "media_file_id": file_id},
-    )
-    context.user_data.pop("settings_input", None)
-    cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
-    menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
-    await message.reply_text("✅ Медиа сохранено!\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
-    raise ApplicationHandlerStop
+    section = state.get("section", "welcome")
+    is_rules = (section == "rules")
+    update_fn = _update_rules_field_db if is_rules else _update_welcome_field_db
+    get_cfg_fn = _get_rules_settings_db if is_rules else _get_welcome_settings_db
+    build_menu_fn = _build_rules_config_menu if is_rules else _build_welcome_config_menu
+    label_ru = "правил" if is_rules else "приветствия"
 
+    raw_text = (message.text or "").strip()
+    if raw_text.lower() == "отмена":
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(get_cfg_fn, chat_id)
+        text, markup = build_menu_fn(chat_id, cfg)
+        await message.reply_text("Отменено.\n\n" + text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    if field == "media":
+        await message.reply_text("Сейчас я жду фото, видео, GIF или документ (или напиши «отмена»).")
+        return True
+
+    if field == "text":
+        # Если в сообщении есть форматирование или премиум-эмодзи Telegram — берём text_html
+        if message.entities:
+            saved_html = message.text_html
+        else:
+            saved_html = message.text or ""
+        await asyncio.to_thread(update_fn, chat_id, {"text_html": saved_html})
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(get_cfg_fn, chat_id)
+        menu_text, markup = build_menu_fn(chat_id, cfg)
+        await message.reply_text(
+            f"✅ Текст {label_ru} сохранён!\n\n" + menu_text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+        )
+        return True
+
+    if field == "buttons":
+        rows = _parse_url_buttons_text(raw_text)
+        if not rows:
+            await message.reply_text(
+                "❌ Не удалось распознать кнопки.\n"
+                "Используй формат:\n"
+                "<code>Чат - https://t.me/ссылка</code>\n"
+                "Несколько в ряд — через <code>|</code>:\n"
+                "<code>Правила - https://t.me/a | Канал - https://t.me/b</code>",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        await asyncio.to_thread(
+            update_fn,
+            chat_id,
+            {"buttons_json": json.dumps(rows, ensure_ascii=False)},
+        )
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(get_cfg_fn, chat_id)
+        menu_text, markup = build_menu_fn(chat_id, cfg)
+        await message.reply_text(
+            "✅ URL-кнопки сохранены!\n\n" + menu_text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+        )
+        return True
+
+    if field == "topic":
+        topic_id = None
+        if raw_text.lower() not in ("0", "сброс", "основная", "general"):
+            m_link = re.search(r"t\.me/(?:c/\d+|[A-Za-z0-9_]+)/(\d+)", raw_text)
+            if m_link:
+                topic_id = int(m_link.group(1))
+            elif raw_text.isdigit():
+                topic_id = int(raw_text)
+            else:
+                await message.reply_text(
+                    "❌ Отправь числовой ID темы, ссылку на сообщение в теме "
+                    "(например <code>https://t.me/c/.../123</code>) или <code>0</code> для сброса.",
+                    parse_mode=ParseMode.HTML,
+                )
+                return True
+        await asyncio.to_thread(_update_welcome_field_db, chat_id, {"topic_id": topic_id})
+        context.user_data.pop("settings_input", None)
+        cfg = await asyncio.to_thread(_get_welcome_settings_db, chat_id)
+        menu_text, markup = _build_welcome_config_menu(chat_id, cfg)
+        status_note = f"✅ Выбрана тема <code>{topic_id}</code>!" if topic_id else "✅ Тема сброшена (основной чат)."
+        await message.reply_text(status_note + "\n\n" + menu_text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return True
+
+    return False
 
 # --- Обработчик кнопок меню настроек ---
 
@@ -998,7 +1372,133 @@ async def settings_callback_handler(update: Update, context: ContextTypes.DEFAUL
         kb_rows.append([InlineKeyboardButton("❌ Отмена", callback_data=f"st:wel_cfg:{chat_id}")])
         await _safe_edit_settings_msg(query, prompts.get(field, "Отправь значение:"), InlineKeyboardMarkup(kb_rows))
         return
+    if action == "noop":
+        await query.answer()
+        return
 
+    if action == "rul":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        text, markup = _build_rules_main_menu(chat_id)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "rul_cfg":
+        context.user_data.pop("settings_input", None)
+        chat_id = int(parts[2])
+        await query.answer()
+        cfg = await asyncio.to_thread(_get_rules_settings_db, chat_id)
+        text, markup = _build_rules_config_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "rul_pos":
+        chat_id = int(parts[2])
+        cfg = await asyncio.to_thread(_get_rules_settings_db, chat_id)
+        new_val = not cfg["media_below_text"]
+        await asyncio.to_thread(_update_rules_field_db, chat_id, {"media_below_text": new_val})
+        await query.answer("Медиа будет под текстом ✅" if new_val else "Медиа будет над текстом")
+        cfg["media_below_text"] = new_val
+        text, markup = _build_rules_config_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "rul_set":
+        chat_id = int(parts[2])
+        field = parts[3]
+        await query.answer()
+        context.user_data["settings_input"] = {"section": "rules", "chat_id": chat_id, "field": field}
+
+        prompts = {
+            "text": (
+                "<b>📄 Отправь текст правил</b>\n\n"
+                "Поддерживаются форматирование, премиум-эмодзи и переменные:\n"
+                "• <code>{user}</code> — упоминание\n"
+                "• <code>{name}</code> — имя\n"
+                "• <code>{username}</code> — @username\n"
+                "• <code>{chat}</code> — название чата"
+            ),
+            "media": (
+                "<b>📸 Отправь медиа для правил</b>\n\n"
+                "Подойдёт фото, видео, GIF или документ."
+            ),
+            "buttons": (
+                "<b>🔠 Отправь URL-кнопки</b>\n\n"
+                "Формат:\n"
+                "<code>Чат - https://t.me/ссылка</code>\n"
+                "Несколько кнопок в один ряд — через <code>|</code>:\n"
+                "<code>Чат - https://t.me/a | Канал - https://t.me/b</code>"
+            ),
+        }
+        kb_rows = [
+            [InlineKeyboardButton("🗑 Удалить текущее", callback_data=f"st:rul_clr:{chat_id}:{field}")],
+            [InlineKeyboardButton("❌ Отмена", callback_data=f"st:rul_cfg:{chat_id}")],
+        ]
+        await _safe_edit_settings_msg(query, prompts.get(field, "Отправь значение:"), InlineKeyboardMarkup(kb_rows))
+        return
+
+    if action == "rul_clr":
+        chat_id = int(parts[2])
+        field = parts[3]
+        if field == "text":
+            await asyncio.to_thread(_update_rules_field_db, chat_id, {"text_html": None})
+        elif field == "media":
+            await asyncio.to_thread(_update_rules_field_db, chat_id, {"media_type": None, "media_file_id": None})
+        elif field == "buttons":
+            await asyncio.to_thread(_update_rules_field_db, chat_id, {"buttons_json": None})
+        context.user_data.pop("settings_input", None)
+        await query.answer("Удалено ✅")
+        cfg = await asyncio.to_thread(_get_rules_settings_db, chat_id)
+        text, markup = _build_rules_config_menu(chat_id, cfg)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "rul_view":
+        chat_id = int(parts[2])
+        only = parts[3]
+        cfg = await asyncio.to_thread(_get_rules_settings_db, chat_id)
+        if only == "text" and not cfg.get("text_html"):
+            await query.answer("Текст ещё не задан.", show_alert=True)
+            return
+        if only == "media" and not (cfg.get("media_type") and cfg.get("media_file_id")):
+            await query.answer("Медиа ещё не задано.", show_alert=True)
+            return
+        if only == "buttons" and not cfg.get("buttons_json"):
+            await query.answer("URL-кнопки ещё не заданы.", show_alert=True)
+            return
+        await query.answer()
+        chat_title = await asyncio.to_thread(_get_known_chat_title_db, chat_id)
+        try:
+            await _send_welcome_payload(
+                context.bot,
+                query.message.chat_id,
+                cfg,
+                query.from_user,
+                chat_title,
+                only=only,
+            )
+        except Exception as e:
+            logger.exception("Ошибка предпросмотра правил: %s", e)
+            await query.message.reply_text(f"❌ Ошибка предпросмотра: {e}")
+        return
+
+    if action == "perms":
+        chat_id = int(parts[2])
+        await query.answer()
+        text, markup = await asyncio.to_thread(_build_cmd_perms_menu, chat_id)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
+
+    if action == "perm_set":
+        chat_id = int(parts[2])
+        cmd_key = parts[3]
+        mode_key = parts[4]
+        await asyncio.to_thread(_set_command_perm_db, chat_id, cmd_key, mode_key)
+        await query.answer(f"Сохранено: {PERM_MODE_LABELS.get(mode_key, mode_key)}")
+        text, markup = await asyncio.to_thread(_build_cmd_perms_menu, chat_id)
+        await _safe_edit_settings_msg(query, text, markup)
+        return
     if action == "wel_clr":
         chat_id = int(parts[2])
         field = parts[3]
@@ -9694,6 +10194,7 @@ def init_db():
         init_poll_tables()
         init_settings_tables()
         init_privacy_and_stop_tables()
+        init_rules_tables()
 
         logger.info("База данных успешно проинициализирована без дубликатов.")
     except Exception as e:
@@ -10595,7 +11096,22 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
             )
 
         return
+    if context.args and context.args[0].startswith("rules_"):
+        try:
+            rules_chat_id = int(context.args[0].replace("rules_", ""))
+            perm = await asyncio.to_thread(_get_command_perm_db, rules_chat_id, "rules", "all")
+            if perm in ("all", "private"):
+                cfg = await asyncio.to_thread(_get_rules_settings_db, rules_chat_id)
+                if cfg.get("text_html") or cfg.get("media_file_id"):
+                    title = await asyncio.to_thread(_get_known_chat_title_db, rules_chat_id)
+                    await _send_welcome_payload(context.bot, update.effective_user.id, cfg, update.effective_user, title, only="full")
+                    return
+        except Exception:
+            logger.exception("Ошибка deep link правил")
 
+
+
+    
     if context.args and context.args[0] == "vote":
         cfg = await asyncio.to_thread(_get_poll_config)
         if not cfg or not cfg[1]:
@@ -10705,6 +11221,8 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     if await handle_settings_input_text(update, context):
         return
     if await handle_settings_command(update, context):
+        return
+    if await handle_rules_text_command(update, context):
         return
 
     if await handle_account_privacy_command(update, context):
@@ -11361,6 +11879,8 @@ def main():
     application.add_handler(CommandHandler("poll_start_voting", poll_open_voting_command))
     application.add_handler(CommandHandler("poll_results", poll_results_command))
     application.add_handler(CommandHandler("poll_close_reg", poll_close_reg_command))
+    application.add_handler(CommandHandler("rules", rules_command_handler))
+
 
 
     if application.job_queue is None:
