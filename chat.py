@@ -178,11 +178,76 @@ def init_custom_commands_table():
                 ADD COLUMN IF NOT EXISTS reply_only BOOLEAN NOT NULL DEFAULT FALSE
             """)
         conn.commit()
+        init_custom_cmd_logs_table()
+
     finally:
         conn.close()
 
 
 
+def init_custom_cmd_logs_table():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS chat_cmd_usage_logs (
+                    id BIGSERIAL PRIMARY KEY,
+                    chat_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    target_id BIGINT,
+                    cmd_key TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_cmd_usage_user 
+                ON chat_cmd_usage_logs (chat_id, user_id, created_at DESC)
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _log_custom_cmd_usage_db(chat_id: int, user_id: int, target_id: int | None, cmd_key: str):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_cmd_usage_logs (chat_id, user_id, target_id, cmd_key, created_at)
+                VALUES (%s, %s, %s, %s, NOW())
+                """,
+                (chat_id, user_id, target_id, cmd_key),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_last_cmd_usage_db(chat_id: int, user_id: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT cmd_key, target_id, created_at
+                FROM chat_cmd_usage_logs
+                WHERE chat_id = %s AND user_id = %s
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (chat_id, user_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return {
+                "cmd_key": row[0],
+                "target_id": int(row[1]) if row[1] else None,
+                "created_at": row[2],
+            }
+    finally:
+        conn.close()
 
 
 
@@ -529,6 +594,66 @@ async def _handle_custom_cmd_input(
 
 
 # --- Срабатывание персональных команд в группе ---
+async def handle_rep_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    message = update.effective_message
+    if not message or not message.from_user or not message.chat or not message.text:
+        return False
+    if message.chat.type not in ("group", "supergroup"):
+        return False
+
+    raw = message.text.strip().lower()
+    if not re.match(r"^(?:/rep|реп)(?:@[A-Za-z0-9_]+)?$", raw):
+        return False
+
+    user = message.from_user
+    chat_id = message.chat.id
+
+    last_log = await asyncio.to_thread(_get_last_cmd_usage_db, chat_id, user.id)
+    if not last_log:
+        await message.reply_text(
+            "❌ Вы ещё не вызывали никаких команд (например <code>.ап</code>) в этом чате.",
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    # Определяем target @username / имя
+    target_str = "@user"
+    target_id = last_log.get("target_id")
+    if target_id:
+        target_tuple = _USER_CACHE_MEM.get(target_id)
+        if target_tuple and target_tuple[0]:
+            target_str = f"@{target_tuple[0]}"
+        else:
+            try:
+                cm = await context.bot.get_chat_member(chat_id, target_id)
+                if cm.user.username:
+                    target_str = f"@{cm.user.username}"
+                else:
+                    target_str = f'<a href="tg://user?id={target_id}">{html.escape(cm.user.first_name)}</a>'
+            except Exception:
+                target_str = f"ID: {target_id}"
+
+    # Время по МСК (UTC+3)
+    msk_tz = timezone(timedelta(hours=3))
+    cmd_time_str = last_log["created_at"].astimezone(msk_tz).strftime("%H:%M")
+    now_time_str = datetime.now(msk_tz).strftime("%H:%M")
+
+    cmd_used = html.escape(last_log["cmd_key"].lstrip("."))
+
+    rep_text = (
+        "Репорт 💘\n"
+        "последний вызов команды пользователем:\n"
+        f"<b>{cmd_used}</b> в адрес {target_str} в <b>{cmd_time_str}</b>\n"
+        f"время сервера сейчас: <b>{now_time_str}</b>\n\n"
+        "<i>Просьба админов принять меры</i> 😁"
+    )
+
+    await message.reply_text(
+        rep_text,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+    return True
 
 async def handle_custom_command_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
@@ -551,7 +676,9 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
     if not cmd_cfg:
         return False
 
-    # Определяем реального пользователя из реплая (игнорируя служебный "реплай" создания темы в форумах)
+    sender = message.from_user
+
+    # Определяем реального пользователя из реплая
     reply_msg = message.reply_to_message
     target_user = None
     if (
@@ -564,21 +691,38 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
 
     # Проверка режима «Только реплаем»
     if cmd_cfg.get("reply_only"):
-        if not target_user or target_user.id == message.from_user.id:
+        if not target_user or target_user.id == sender.id:
             await message.reply_text("↩️ Эту команду нужно использовать ответом на сообщение другого пользователя.")
             return True
 
-    rendered = _format_welcome_text(cmd_cfg["response_html"], message.from_user, message.chat.title or "")
+    # 1. Заменяем {user} и HTML-экранированные варианты &#123;user&#125;
+    rendered = cmd_cfg["response_html"]
+    safe_name = html.escape(sender.first_name or "Участник")
+    user_mention = f'<a href="tg://user?id={sender.id}">{safe_name}</a>'
+    user_uname = html.escape(f"@{sender.username}" if sender.username else safe_name)
+
+    for ph in ("{user}", "{mention}", "&#123;user&#125;", "&#123;mention&#125;"):
+        rendered = rendered.replace(ph, user_mention)
+    for ph in ("{name}", "&#123;name&#125;"):
+        rendered = rendered.replace(ph, safe_name)
+    for ph in ("{username}", "&#123;username&#125;"):
+        rendered = rendered.replace(ph, user_uname)
+    for ph in ("{chat}", "&#123;chat&#125;"):
+        rendered = rendered.replace(ph, html.escape(message.chat.title or ""))
+
+    # 2. Заменяем {target}
     if target_user:
-        t_name = html.escape(target_user.first_name or "Участник")
+        t_name = html.escape(target_user.first_user_name if hasattr(target_user, "first_user_name") else (target_user.first_name or "Участник"))
         t_mention = f'<a href="tg://user?id={target_user.id}">{t_name}</a>'
-        t_username = html.escape(f"@{target_user.username}" if target_user.username else t_name)
-        rendered = (
-            rendered
-            .replace("{target}", t_mention)
-            .replace("{target_name}", t_name)
-            .replace("{target_username}", t_username)
-        )
+        t_uname = f"@{target_user.username}" if target_user.username else t_name
+        t_uname_safe = html.escape(t_uname)
+
+        for ph in ("{target}", "&#123;target&#125;"):
+            rendered = rendered.replace(ph, t_mention)
+        for ph in ("{target_name}", "&#123;target_name&#125;"):
+            rendered = rendered.replace(ph, t_name)
+        for ph in ("{target_username}", "&#123;target_username&#125;"):
+            rendered = rendered.replace(ph, t_uname_safe)
 
     try:
         await message.reply_text(
@@ -586,9 +730,13 @@ async def handle_custom_command_trigger(update: Update, context: ContextTypes.DE
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+        # Логируем вызов команды для последующей команды «реп»
+        t_id = target_user.id if target_user else None
+        await asyncio.to_thread(_log_custom_cmd_usage_db, chat_id, sender.id, t_id, key)
     except Exception:
         logger.exception("Ошибка отправки персональной команды %r в чат %s", key, chat_id)
     return True
+
 
 def init_rules_tables():
     conn = get_db_connection()
@@ -11916,6 +12064,8 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     if await handle_settings_input_text(update, context):
         return
     if await handle_settings_command(update, context):
+        return
+    if await handle_rep_command(update, context):
         return
     if await handle_custom_command_trigger(update, context):
         return
