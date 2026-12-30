@@ -1918,7 +1918,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     if not message or not message.from_user or not message.chat or not message.text:
         return False    
     if message.chat.type not in ("group", "supergroup"):
-return False
+        return False
 
     text = message.text.strip()
     chat_id = message.chat.id
