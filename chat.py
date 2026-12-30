@@ -856,7 +856,7 @@ def _build_rules_config_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboa
     return text, InlineKeyboardMarkup(kb)
 
 
-def _build_cmd_perms_menu(chat_id: int, back_cb: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+def _build_cmd_perms_menu(chat_id: int, back_cb: str | None = None, origin: str = "rul") -> tuple[str, InlineKeyboardMarkup]:
     lines = [
         "<b>🕹 Права на Команды</b>",
         "В этом меню вы можете настроить права следующих команд.",
@@ -888,7 +888,8 @@ def _build_cmd_perms_menu(chat_id: int, back_cb: str | None = None) -> tuple[str
             )
         kb.append(row)
 
-    kb.append([InlineKeyboardButton("⬅️ Назад", callback_data=back_cb or f"st:rul:{chat_id}")])
+    default_back = f"st:mod:{chat_id}" if origin == "mod" else f"st:rul:{chat_id}"
+    kb.append([InlineKeyboardButton("⬅️ Назад", callback_data=back_cb or default_back)])
     return "\n".join(lines), InlineKeyboardMarkup(kb)
 
 
@@ -2050,7 +2051,7 @@ async def handle_settings_command(update: Update, context: ContextTypes.DEFAULT_
     existing_ids = {c["chat_id"] for c in chats}
 
     # Автоматически подтягиваем основные чаты прямо из ЛС
-    for known_id in (GROUP_CHAT_ID, AQUATORIA_CHAT_ID, NOTIFY_LOG_CHAT_ID):
+    for known_id in (GROUP_CHAT_ID, NOTIFY_LOG_CHAT_ID):
         if known_id in existing_ids:
             continue
         try:
