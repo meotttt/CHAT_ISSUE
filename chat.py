@@ -2170,7 +2170,8 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 1. ВАРН / ПРЕД
     m_warn = re.match(r"^(?:/warn|варн|пред)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m_warn:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"): return True
+        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"):
+            return True
         if not allowed:
             return True
         target_id, reason = await _parse_target_and_rest(message, m_warn.group(1))
