@@ -2170,10 +2170,12 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 1. ВАРН / ПРЕД
     m_warn = re.match(r"^(?:/warn|варн|пред)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m_warn:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"):
+        if not await _check_mod_cmd_access(
+            context.bot, chat_id, actor.id, "warn", "helper"
+        ):
             return True
-        if not allowed:
-            return True
+        perm = "all"
+
         target_id, reason = await _parse_target_and_rest(message, m_warn.group(1))
         if not target_id:
             await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>варн @user причина</code>).", parse_mode=ParseMode.HTML)
@@ -2224,9 +2226,12 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 2. -ВАРН / -ПРЕД
     m_unwarn = re.match(r"^(?:/unwarn|-\s*варн|-\s*пред)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
     if m_unwarn:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"): return True
-        if not allowed:
+        if not await _check_mod_cmd_access(
+            context.bot, chat_id, actor.id, "warn", "helper"
+        ):
             return True
+        perm = "all"
+
         target_id, _ = await _parse_target_and_rest(message, m_unwarn.group(1))
         if not target_id:
             await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>-варн @user</code>).", parse_mode=ParseMode.HTML)
@@ -2248,9 +2253,12 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 3. БАН
     m_ban = re.match(r"^(?:/ban|бан)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m_ban:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"): return True
-        if not allowed:
+        if not await _check_mod_cmd_access(
+            context.bot, chat_id, actor.id, "ban", "moderator"
+        ):
             return True
+        perm = "all"
+
         target_id, reason = await _parse_target_and_rest(message, m_ban.group(1))
         if not target_id:
             await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>бан @user причина</code>).", parse_mode=ParseMode.HTML)
@@ -2292,9 +2300,12 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 4. РАЗБАН
     m_unban = re.match(r"^(?:/unban|разбан)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
     if m_unban:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"): return True
-        if not allowed:
+        if not await _check_mod_cmd_access(
+            context.bot, chat_id, actor.id, "ban", "moderator"
+        ):
             return True
+        perm = "all"
+
         target_id, _ = await _parse_target_and_rest(message, m_unban.group(1))
         if not target_id:
             await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>разбан @user</code>).", parse_mode=ParseMode.HTML)
@@ -2349,9 +2360,12 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 5. ПРЕФ (выдать префикс)
     m_pref = re.match(r"^(?:/pref|преф)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
     if m_pref:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"): return True
-        if not allowed:
+        if not await _check_mod_cmd_access(
+            context.bot, chat_id, actor.id, "pref", "moderator"
+        ):
             return True
+        perm = "all"
+
         target_id, title = await _parse_target_and_rest(message, m_pref.group(1))
         title = title.strip()
         if not target_id or not title:
@@ -2425,9 +2439,12 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     # 6. -ПРЕФ (убрать префикс)
     m_unpref = re.match(r"^(?:/unpref|-\s*преф)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
     if m_unpref:
-        allowed, perm = if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"): return True
-        if not allowed:
+        if not await _check_mod_cmd_access(
+            context.bot, chat_id, actor.id, "pref", "moderator"
+        ):
             return True
+        perm = "all"
+
         target_id, _ = await _parse_target_and_rest(message, m_unpref.group(1))
         if not target_id:
             await message.reply_text(
