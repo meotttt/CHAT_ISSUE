@@ -593,68 +593,6 @@ async def _handle_custom_cmd_input(
     return False
 
 
-# --- Срабатывание персональных команд в группе ---
-async def handle_rep_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    message = update.effective_message
-    if not message or not message.from_user or not message.chat or not message.text:
-        return False
-    if message.chat.type not in ("group", "supergroup"):
-        return False
-
-    raw = message.text.strip().lower()
-    if not re.match(r"^(?:/rep|реп)(?:@[A-Za-z0-9_]+)?$", raw):
-        return False
-
-    user = message.from_user
-    chat_id = message.chat.id
-
-    last_log = await asyncio.to_thread(_get_last_cmd_usage_db, chat_id, user.id)
-    if not last_log:
-        await message.reply_text(
-            "❌ Вы ещё не вызывали никаких команд (например <code>.ап</code>) в этом чате.",
-            parse_mode=ParseMode.HTML,
-        )
-        return True
-
-    # Определяем target @username / имя
-    target_str = "@user"
-    target_id = last_log.get("target_id")
-    if target_id:
-        target_tuple = _USER_CACHE_MEM.get(target_id)
-        if target_tuple and target_tuple[0]:
-            target_str = f"@{target_tuple[0]}"
-        else:
-            try:
-                cm = await context.bot.get_chat_member(chat_id, target_id)
-                if cm.user.username:
-                    target_str = f"@{cm.user.username}"
-                else:
-                    target_str = f'<a href="tg://user?id={target_id}">{html.escape(cm.user.first_name)}</a>'
-            except Exception:
-                target_str = f"ID: {target_id}"
-
-    # Время по МСК (UTC+3)
-    msk_tz = timezone(timedelta(hours=3))
-    cmd_time_str = last_log["created_at"].astimezone(msk_tz).strftime("%H:%M")
-    now_time_str = datetime.now(msk_tz).strftime("%H:%M")
-
-    cmd_used = html.escape(last_log["cmd_key"].lstrip("."))
-
-    rep_text = (
-        "Репорт 💘\n"
-        "последний вызов команды пользователем:\n"
-        f"<b>{cmd_used}</b> в адрес {target_str} в <b>{cmd_time_str}</b>\n"
-        f"время сервера сейчас: <b>{now_time_str}</b>\n\n"
-        "<i>Просьба админов принять меры</i> 😁"
-    )
-
-    await message.reply_text(
-        rep_text,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
-    return True
-
 def _replace_cmd_placeholder(text: str, name: str, value: str) -> str:
     name_pat = (
         name.replace("e", "[eе]")
@@ -2876,10 +2814,7 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
         if text_raw:
             await handle_account_privacy_command(update, context)
             await handle_bot_stop_command(update, context)
-            if "handle_rep_command" in globals():
-                if await handle_rep_command(update, context):
-                    ran_custom = True
-            if not ran_custom and "handle_custom_command_trigger" in globals():
+            if ran_custom and "handle_custom_command_trigger" in globals():
                 ran_custom = bool(await handle_custom_command_trigger(update, context))
 
         # Если сработала команда (.ап / реп) — не спамим предупреждением бот стоп
@@ -12082,8 +12017,6 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     if await handle_settings_input_text(update, context):
         return
     if await handle_settings_command(update, context):
-        return
-    if await handle_rep_command(update, context):
         return
     if await handle_custom_command_trigger(update, context):
         return
