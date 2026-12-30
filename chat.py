@@ -114,7 +114,9 @@ _BOT_STOP_CACHE: dict[int, set[int]] | None = None
 _BOT_STOP_ENABLED_CACHE: bool | None = None
 _BOT_STOP_WARN_TS: dict[tuple[int, int], float] = {}
 BOT_STOP_WARN_COOLDOWN = 60.0
-
+_BOT_STOP_BG_TASKS: set[asyncio.Task] = set()
+_BOT_STOP_WARN_MSG_IDS: dict[tuple[int, int | None], list[int]] = {}
+_BOT_STOP_DELETE_DELAY = 30.0  # секунд
 BROADCAST_WIZARD_STATE: dict[int, dict] = {}
 BROADCAST_PRESET_INTERVALS = {
     60: "раз в 1 час",
@@ -169,6 +171,27 @@ def init_privacy_and_stop_tables():
         conn.close()
 
 
+async def _delete_bot_stop_msg_later(
+    bot,
+    chat_id: int,
+    thread_id: int | None,
+    message_id: int,
+    delay: float = _BOT_STOP_DELETE_DELAY,
+):
+    try:
+        await asyncio.sleep(delay)
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=message_id)
+        except Exception:
+            pass
+        key = (chat_id, thread_id)
+        ids = _BOT_STOP_WARN_MSG_IDS.get(key)
+        if ids and message_id in ids:
+            ids.remove(message_id)
+            if not ids:
+                _BOT_STOP_WARN_MSG_IDS.pop(key, None)
+    except asyncio.CancelledError:
+        pass
 def _upsert_user_cache(user_id: int, username_lower: str | None, first_name: str):
     conn = get_db_connection()
     try:
@@ -523,20 +546,47 @@ async def enforce_bot_stop_and_cache(update: Update, context: ContextTypes.DEFAU
             await handle_bot_stop_command(update, context)
 
         # Проверяем антиспам: не чаще 1 раза в минуту
+        # Проверяем антиспам: не чаще 1 раза в минуту
         now_ts = time.monotonic()
         warn_key = (sender.id, hit_blocker_id)
         last_ts = _BOT_STOP_WARN_TS.get(warn_key, 0.0)
         if now_ts - last_ts >= BOT_STOP_WARN_COOLDOWN:
             _BOT_STOP_WARN_TS[warn_key] = now_ts
+            thread_id = getattr(message, "message_thread_id", None)
+            chat_key = (message.chat_id, thread_id)
+
+            # Удаляем все предыдущие предупреждения от бота в этом чате/ветке
+            prev_ids = _BOT_STOP_WARN_MSG_IDS.pop(chat_key, [])
+            for old_msg_id in prev_ids:
+                try:
+                    await context.bot.delete_message(
+                        chat_id=message.chat_id,
+                        message_id=old_msg_id,
+                    )
+                except Exception:
+                    pass
+
             try:
-                await context.bot.send_message(
+                sent_warn = await context.bot.send_message(
                     chat_id=message.chat_id,
-                    message_thread_id=getattr(message, "message_thread_id", None),
+                    message_thread_id=thread_id,
                     text="<tg-emoji emoji-id='5291966640060147778'>🔥</tg-emoji> Ты не можешь реплить и отмечать этого пользователя",
+                    parse_mode=ParseMode.HTML,
                     reply_to_message_id=message.message_id,
-                    parse_mode=ParseMode.HTML, 
                     allow_sending_without_reply=True,
                 )
+                _BOT_STOP_WARN_MSG_IDS[chat_key] = [sent_warn.message_id]
+                task = asyncio.create_task(
+                    _delete_bot_stop_msg_later(
+                        context.bot,
+                        message.chat_id,
+                        thread_id,
+                        sent_warn.message_id,
+                        _BOT_STOP_DELETE_DELAY,
+                    )
+                )
+                _BOT_STOP_BG_TASKS.add(task)
+                task.add_done_callback(_BOT_STOP_BG_TASKS.discard)
             except Exception as e:
                 logger.warning("Не удалось отправить предупреждение бот стоп: %s", e)
 
