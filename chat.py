@@ -1792,6 +1792,40 @@ def _list_mutes_with_reason_db(chat_id: int) -> list[tuple[int, datetime | None,
             return [(int(r[0]), r[1], r[2]) for r in cur.fetchall()]
     finally:
         conn.close()
+def _list_warns_with_reason_db(chat_id: int) -> list[tuple[int, str | None]]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, reason
+                FROM chat_warns
+                WHERE chat_id = %s
+                ORDER BY user_id ASC, id ASC
+                """,
+                (chat_id,),
+            )
+            return [(int(r[0]), r[1]) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def _list_bans_with_reason_db(chat_id: int) -> list[tuple[int, str | None]]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, reason
+                FROM chat_bans
+                WHERE chat_id = %s
+                ORDER BY user_id ASC
+                """,
+                (chat_id,),
+            )
+            return [(int(r[0]), r[1]) for r in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 def _list_warns_summary_db(chat_id: int) -> list[tuple[int, int]]:
@@ -2259,7 +2293,38 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     text = message.text.strip()
     chat_id = message.chat.id
     actor = message.from_user
+    # 0.5 ВАРН ЛИСТ / ПРЕД ЛИСТ
+    if re.match(r"^(?:(?:варн|пред)\s*лист|/warnlist)(?:@[A-Za-z0-9_]+)?$", text, flags=re.IGNORECASE):
+        if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"):
+            return True
+        cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
+        warn_limit = int(cfg.get("warn_limit", 3))
+        rows = await asyncio.to_thread(_list_warns_with_reason_db, chat_id)
+        if not rows:
+            await message.reply_text("<tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> Активных предупреждений в чате нет.")
+            return True
 
+        grouped: dict[int, list[str | None]] = {}
+        for uid, reason in rows:
+            grouped.setdefault(uid, []).append(reason.strip() if reason and reason.strip() else None)
+
+        lines = [f"<blockquote><tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> <b>Список варнов (макс. {warn_limit})</b></blockquote>"]
+        for uid, user_reasons in grouped.items():
+            _, u_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": uid})
+            lines.append(f"└ {u_html} — {len(user_reasons)}/{warn_limit}")
+            for r_text in user_reasons:
+                if r_text:
+                    lines.append(f"   └ {html.escape(r_text)}")
+
+        await message.reply_text(
+            "\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+        return True
+
+
+    
     # 1. ВАРН / ПРЕД
     m_warn = re.match(r"^(?:/warn|варн|пред)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m_warn:
@@ -2340,7 +2405,30 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
                 f"✅ С {target_html} снято 1 предупреждение. Осталось: <b>{remaining}/{cfg['warn_limit']}</b>",
             )
         return True
+    # 2.5 БАН ЛИСТ
+    if re.match(r"^(?:бан\s*лист|/banlist)(?:@[A-Za-z0-9_]+)?$", text, flags=re.IGNORECASE):
+        if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "ban", "moderator"):
+            return True
+        rows = await asyncio.to_thread(_list_bans_with_reason_db, chat_id)
+        if not rows:
+            await message.reply_text("<tg-emoji emoji-id='5890838600433536921'>🚫</tg-emoji> Бан-лист чата пуст.")
+            return True
 
+        lines = ["<blockquote><tg-emoji emoji-id='5890838600433536921'>🚫</tg-emoji> <b>Список банов</b></blockquote>"]
+        for uid, reason in rows:
+            _, u_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": uid})
+            lines.append(f"└ {u_html}")
+            if reason and reason.strip():
+                lines.append(f"   └ {html.escape(reason.strip())}")
+
+        await message.reply_text(
+            "\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+        return True
+
+    
     # 3. БАН
     m_ban = re.match(r"^(?:/ban|бан)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m_ban:
@@ -2377,7 +2465,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
                 context,
                 message,
                 perm,
-                f"⛔ {target_html} забанен(а) и добавлен(а) в бан-лист.{reason_line}",
+                f"<tg-emoji emoji-id='5879895758202735862'>⛔️</tg-emoji>{target_html} забанен(а) и добавлен(а) в бан-лист{reason_line}",
             )
         except Exception as e:
             logger.warning("Ошибка бана %s в %s: %s", target_id, chat_id, e)
