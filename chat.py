@@ -998,10 +998,10 @@ MOD_ROLE_META = {
         ),
     },
     "owner": {
-        "emoji": "👑",
+        "emoji": "<tg-emoji emoji-id='5807868868886009920'>👑</tg-emoji>",
         "title": "Владелец",
         "card_html": (
-            "<b>👑 Владелец</b>\n"
+            "<b><tg-emoji emoji-id='5807868868886009920'>👑</tg-emoji> Владелец</b>\n"
             "➕ Имеет все функции, кроме функций Создателя\n"
             "➕ Имеет все права Модератора и Хелпера\n"
             "➕ Может назначать и снимать модераторов и хелперов\n"
@@ -1010,10 +1010,10 @@ MOD_ROLE_META = {
         ),
     },
     "moderator": {
-        "emoji": "👮",
+        "emoji": "<tg-emoji emoji-id='5942877472163892475'>👮</tg-emoji>",
         "title": "Модератор",
         "card_html": (
-            "<b>👮 Модератор</b>\n"
+            "<b><tg-emoji emoji-id='5942877472163892475'>👮</tg-emoji> Модератор</b>\n"
             "➕ Имеет все права Хелпера\n"
             "➕ Может выдавать бан, мут и предупреждения (пред)\n"
             "➕ Может назначать и снимать хелперов\n"
@@ -1022,10 +1022,10 @@ MOD_ROLE_META = {
         ),
     },
     "helper": {
-        "emoji": "⛑",
+        "emoji": "<tg-emoji emoji-id='5942877472163892475'>⛑</tg-emoji>",
         "title": "Хелпер",
         "card_html": (
-            "<b>⛑ Хелпер</b>\n"
+            "<b><tg-emoji emoji-id='5942877472163892475'>⛑</tg-emoji> Хелпер</b>\n"
             "➕ Может выдавать предупреждения (пред)\n"
             "➕ Может вызывать списки\n"
             "➕ Может подтверждать наказания\n"
@@ -1340,7 +1340,7 @@ async def _execute_staff_command(update: Update, context: ContextTypes.DEFAULT_T
     grouped = await _collect_chat_staff_by_role(context.bot, chat.id)
     hidden = await asyncio.to_thread(_get_hidden_admins_db, chat.id)
 
-    sections = ["<b>ПЕРСОНАЛ ГРУППЫ</b>"]
+    sections = ["<b><tg-emoji emoji-id='5875271289605722323'>🔥</tg-emoji> Состав администрации</b>"]
     any_shown = False
 
     for role in MOD_ROLE_ORDER:
@@ -1349,24 +1349,16 @@ async def _execute_staff_command(update: Update, context: ContextTypes.DEFAULT_T
             continue
         any_shown = True
         meta = MOD_ROLE_META[role]
-        block = [f"\n{meta['emoji']} <b>{meta['title']}</b>"]
-        for i, entry in enumerate(visible):
+        lines = [f"\n<blockquote>{meta['emoji']} <b>{meta['title']}</b></blockquote>"]
+        for entry in visible:
             _, html_name = await _resolve_staff_display(context.bot, chat.id, entry)
-            branch = "└" if i == len(visible) - 1 else "├"
-            block.append(f"{branch} {html_name}")
-        sections.append("\n".join(block))
-
+            lines.append(f"└ {html_name}")
+        sections.append("\n".join(lines))
+        
     if not any_shown:
         sections.append("\n<i>Список персонала пуст.</i>")
-
     staff_html = "\n".join(sections)
-
-
-    await message.reply_text(
-        staff_html,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
+    await message.reply_text(  staff_html,  parse_mode=ParseMode.HTML,   disable_web_page_preview=True  )
 
 
 async def staff_command_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
