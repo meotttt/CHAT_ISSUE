@@ -1433,24 +1433,28 @@ async def handle_mod_role_change_command(update: Update, context: ContextTypes.D
         return True
 
     _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+    role_emoji = MOD_ROLE_META[target_role]["emoji"]
+    single_role_title = "Модератор" if target_role == "moderator" else "Хелпер"
 
     if sign == "+":
         await asyncio.to_thread(_set_staff_role_db, chat_id, target_id, target_role, actor.id)
         await message.reply_text(
-            f"<tg-emoji emoji-id='5823396554345549784'>⛑</tg-emoji> {target_html} назначен(а) на роль <b>{MOD_ROLE_META[target_role]['emoji']} {role_title}</b>",
+            f"<blockquote>{role_emoji} <b>{single_role_title}</b></blockquote>\n"
+            f"└ {target_html} назначен!",
             parse_mode=ParseMode.HTML,
         )
     else:
         cur_db_role = await asyncio.to_thread(_get_user_db_role, chat_id, target_id)
         if cur_db_role != target_role:
             await message.reply_text(
-                f"У {target_html} сейчас нет роли <b>{role_title}</b>.",
+                f"У {target_html} сейчас нет роли <b>{single_role_title}</b>.",
                 parse_mode=ParseMode.HTML,
             )
             return True
         await asyncio.to_thread(_remove_staff_role_db, chat_id, target_id)
         await message.reply_text(
-            f"🗑 С {target_html} снята роль <b>{MOD_ROLE_META[target_role]['emoji']} {role_title}</b>.",
+            f"<blockquote>{role_emoji} <b>{single_role_title}</b></blockquote>\n"
+            f"└ С {target_html} снята роль!",
             parse_mode=ParseMode.HTML,
         )
     return True
