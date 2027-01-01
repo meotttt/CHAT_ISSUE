@@ -2644,7 +2644,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             if is_permanent:
                 await context.bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=perms)
                 dur_label = "навсегда"
-                msg_text = f"🔇 {target_html} получил(а) мут <b>{dur_label}</b>."
+                msg_text = f"<tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> {target_html} получил(а) мут <b>{dur_label}</b>"
             else:
                 await context.bot.restrict_chat_member(
                     chat_id=chat_id,
@@ -2653,10 +2653,10 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
                     until_date=until_dt,
                 )
                 dur_label = _format_mute_duration(max(1, dur_sec // 60)) if dur_sec >= 60 else f"{dur_sec} сек."
-                msg_text = f"🔇 {target_html} получил(а) мут на <b>{dur_label}</b>."
+                msg_text = f"<tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> {target_html} получил(а) мут на <b>{dur_label}</b>"
             await asyncio.to_thread(_add_mute_db, chat_id, target_id, actor.id, reason or None, until_dt)
             if reason:
-                msg_text += f"\n📝 Причина: {html.escape(reason)}"
+                msg_text += f"\n<blockquote>{html.escape(reason)}</blockquote>"
             await message.reply_text(msg_text, parse_mode=ParseMode.HTML)
         except Exception as e:
             await message.reply_text(
