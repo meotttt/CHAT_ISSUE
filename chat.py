@@ -2551,7 +2551,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         try:
             await context.bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=full_perms)
             await asyncio.to_thread(_remove_mute_db, chat_id, target_id)
-            await message.reply_text(f"🔊 С {target_html} снят мут.", parse_mode=ParseMode.HTML)
+            await message.reply_text(f"<tg-emoji emoji-id='5890997763331591703'>🔊</tg-emoji>  {target_html} размучен(а)", parse_mode=ParseMode.HTML)
         except Exception as e:
             await message.reply_text(
                 f"❌ Не удалось снять мут: <code>{html.escape(str(e))}</code>",
