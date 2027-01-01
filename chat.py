@@ -2684,7 +2684,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             await asyncio.to_thread(_remove_mute_db, chat_id, target_id)
             await message.reply_text(f"<tg-emoji emoji-id='5890997763331591703'>🔊</tg-emoji>  {target_html} размучен(а)", parse_mode=ParseMode.HTML)
         except Exception as e:
-            await message.reply_text(
         return True
     return False
 # ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
