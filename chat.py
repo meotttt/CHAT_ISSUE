@@ -2666,6 +2666,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         return True
 
     # 8. РАЗМУТ
+    # 8. РАЗМУТ
     m_unmute = re.match(r"^(?:/unmute|размут)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE)
     if m_unmute:
         if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "mute", "moderator"):
@@ -2674,18 +2675,33 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         if not target_id:
             return True
         _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
-        full_perms = ChatPermissions( can_send_messages=True,  can_send_audios=True,
-            can_send_documents=True,  can_send_photos=True,
-            can_send_videos=True,can_send_video_notes=True,
-            can_send_voice_notes=True,can_send_polls=True,
-            can_send_other_messages=True,can_add_web_page_previews=True )
+        full_perms = ChatPermissions(
+            can_send_messages=True,
+            can_send_audios=True,
+            can_send_documents=True,
+            can_send_photos=True,
+            can_send_videos=True,
+            can_send_video_notes=True,
+            can_send_voice_notes=True,
+            can_send_polls=True,
+            can_send_other_messages=True,
+            can_add_web_page_previews=True,
+        )
         try:
             await context.bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=full_perms)
             await asyncio.to_thread(_remove_mute_db, chat_id, target_id)
-            await message.reply_text(f"<tg-emoji emoji-id='5890997763331591703'>🔊</tg-emoji>  {target_html} размучен(а)", parse_mode=ParseMode.HTML)
+            await message.reply_text(
+                f"<tg-emoji emoji-id='5890997763331591703'>🔊</tg-emoji>  {target_html} размучен(а)",
+                parse_mode=ParseMode.HTML,
+            )
         except Exception as e:
+            await message.reply_text(
+                f"❌ Не удалось снять мут: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
         return True
     return False
+
 # ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
 
 _KNOWN_CHATS_CACHE: dict[int, tuple[str, bool]] = {}
