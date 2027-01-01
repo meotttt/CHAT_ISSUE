@@ -2365,7 +2365,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             return True
         rows = await asyncio.to_thread(_list_bans_with_reason_db, chat_id)
         if not rows:
-            await message.reply_text("<tg-emoji emoji-id='5890838600433536921'>🚫</tg-emoji> Бан-лист чата пуст.")
+            await message.reply_text("<tg-emoji emoji-id='5890838600433536921'>🚫</tg-emoji> Бан-лист чата пуст", parse_mode=ParseMode.HTML,)
             return True
 
         lines = ["<blockquote><tg-emoji emoji-id='5890838600433536921'>🚫</tg-emoji> <b>Список банов</b></blockquote>"]
