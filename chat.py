@@ -1411,10 +1411,6 @@ async def handle_mod_role_change_command(update: Update, context: ContextTypes.D
 
     target = await _resolve_target_user(message, raw_arg)
     if not target:
-        await message.reply_text(
-            f"Укажите пользователя реплаем или через @username (например: <code>{sign}{role_word} @user</code>).",
-            parse_mode=ParseMode.HTML,
-        )
         return True
 
     target_id = target[0]
@@ -2118,21 +2114,15 @@ async def _apply_warn_punishment(bot, chat_id: int, target_id: int, target_html:
         return f"❗️ {target_html} исключён(а) из чата за превышение лимита варнов."
 
     until_dt = datetime.now(timezone.utc) + timedelta(minutes=mute_min)
-    perms = ChatPermissions(
-        can_send_messages=False,
-        can_send_audios=False,
-        can_send_documents=False,
-        can_send_photos=False,
-        can_send_videos=False,
-        can_send_video_notes=False,
-        can_send_voice_notes=False,
-        can_send_polls=False,
-        can_send_other_messages=False,
-        can_add_web_page_previews=False,
-    )
+    perms = ChatPermissions(can_send_messages=False,  can_send_audios=False,
+        can_send_documents=False,  can_send_photos=False,
+        can_send_videos=False, can_send_video_notes=False,
+        can_send_voice_notes=False, can_send_polls=False,
+        can_send_other_messages=False, can_add_web_page_previews=False )
+    
     await bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=perms, until_date=until_dt)
     await asyncio.to_thread(_add_mute_db, chat_id, target_id, bot.id, "Достигнут лимит предупреждений", until_dt)
-    return f"🔇 {target_html} ограничен(а) на <b>{_format_mute_duration(mute_min)}</b> за превышение лимита варнов."
+    return f"<b><tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> {target_html} ограничен(а) на {_format_mute_duration(mute_min)}</b> за превышение лимита варнов."
 
 
 async def _reply_or_dm_mod(context, message, perm: str, text_html: str):
@@ -2174,7 +2164,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
 
         target_id, reason = await _parse_target_and_rest(message, m_warn.group(1))
         if not target_id:
-            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>варн @user причина</code>).", parse_mode=ParseMode.HTML)
             return True
         if target_id == actor.id:
             await message.reply_text("<tg-emoji emoji-id='5985346521103604145'>❌</tg-emoji> Нельзя выдать варн самому себе")
@@ -2230,7 +2219,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
 
         target_id, _ = await _parse_target_and_rest(message, m_unwarn.group(1))
         if not target_id:
-            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>-варн @user</code>).", parse_mode=ParseMode.HTML)
             return True
         _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
         cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
@@ -2257,7 +2245,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
 
         target_id, reason = await _parse_target_and_rest(message, m_ban.group(1))
         if not target_id:
-            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>бан @user причина</code>).", parse_mode=ParseMode.HTML)
             return True
         if target_id == actor.id:
             await message.reply_text("❌ Нельзя забанить самого себя.")
@@ -2304,7 +2291,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
 
         target_id, _ = await _parse_target_and_rest(message, m_unban.group(1))
         if not target_id:
-            await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>разбан @user</code>).", parse_mode=ParseMode.HTML)
             return True
 
         _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
@@ -2366,7 +2352,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         title = title.strip()
         if not target_id or not title:
             await message.reply_text(
-                "Укажите пользователя и префикс (например: <code>преф @user Легенда</code> или реплаем <code>преф Легенда</code>).",
                 parse_mode=ParseMode.HTML,
             )
             return True
@@ -2444,7 +2429,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         target_id, _ = await _parse_target_and_rest(message, m_unpref.group(1))
         if not target_id:
             await message.reply_text(
-                "Укажите пользователя реплаем или через @username (например: <code>-преф @user</code>).",
                 parse_mode=ParseMode.HTML,
             )
             return True
@@ -2495,7 +2479,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         target_id, rest = await _parse_target_and_rest(message, m_mute.group(1))
         if not target_id:
             await message.reply_text(
-                "Укажите пользователя и время (например: <code>мут 2ч спам</code> или <code>мут @user 2ч</code>).",
                 parse_mode=ParseMode.HTML,
             )
             return True
@@ -2549,7 +2532,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         target_id, _ = await _parse_target_and_rest(message, m_unmute.group(1))
         if not target_id:
             await message.reply_text(
-                "Укажите пользователя реплаем или через @username (например: <code>размут @user</code>).",
                 parse_mode=ParseMode.HTML,
             )
             return True
