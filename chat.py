@@ -1776,6 +1776,23 @@ def _get_active_mute_db(chat_id: int, user_id: int) -> dict | None:
     finally:
         conn.close()
 
+def _list_mutes_with_reason_db(chat_id: int) -> list[tuple[int, datetime | None, str | None]]:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT user_id, until_at, reason
+                FROM chat_mutes
+                WHERE chat_id = %s
+                ORDER BY until_at ASC NULLS LAST, user_id ASC
+                """,
+                (chat_id,),
+            )
+            return [(int(r[0]), r[1], r[2]) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
 
 def _list_warns_summary_db(chat_id: int) -> list[tuple[int, int]]:
     conn = get_db_connection()
@@ -2562,21 +2579,19 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         return True
 
     # 6.5 МУТ ЛИСТ
-    # 6.5 МУТ ЛИСТ
     if re.match(r"^(?:мут\s*лист|/mutelist)(?:@[A-Za-z0-9_]+)?$", text, flags=re.IGNORECASE):
         if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "mute", "moderator"):
             return True
-        rows = await asyncio.to_thread(_list_mutes_db, chat_id)
+        rows = await asyncio.to_thread(_list_mutes_with_reason_db, chat_id)
         if not rows:
-            await message.reply_text("🔇 Активных мутов в чате нет.")
+            await message.reply_text("<tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> Активных мутов в чате нет.")
             return True
 
         now_utc = datetime.now(timezone.utc)
         lines = ["<blockquote><tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> <b>Список мутов</b></blockquote>"]
         active_count = 0
 
-        for uid, until_at in rows:
-            # Если временный мут уже истёк по времени — подчищаем запись
+        for uid, until_at, reason in rows:
             if until_at:
                 u_dt = until_at if until_at.tzinfo is not None else until_at.replace(tzinfo=timezone.utc)
                 if u_dt <= now_utc:
@@ -2586,6 +2601,8 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             _, u_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": uid})
             time_left_str = _format_mute_time_left(until_at, now_utc)
             lines.append(f"└ {u_html} — {time_left_str}")
+            if reason and reason.strip():
+                lines.append(f"   └ {html.escape(reason.strip())}")
             active_count += 1
 
         if not active_count:
@@ -2598,7 +2615,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             disable_web_page_preview=True,
         )
         return True
-
 
     # 7. МУТ
     m_mute = re.match(r"^(?:/mute|мут)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
