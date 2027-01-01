@@ -2032,6 +2032,49 @@ def _format_mute_duration(minutes: int) -> str:
     if mins or not parts:
         parts.append(f"{mins} мин.")
     return " ".join(parts)
+def _format_mute_time_left(until_at: datetime | None, now_utc: datetime) -> str:
+    if not until_at:
+        return "навсегда"
+
+    target = until_at if until_at.tzinfo is not None else until_at.replace(tzinfo=timezone.utc)
+    diff = target - now_utc
+    total_seconds = int(diff.total_seconds())
+    if total_seconds <= 0:
+        return "истёк"
+
+    def _decl(n: int, one: str, two: str, five: str) -> str:
+        n_abs = abs(n) % 100
+        n_rem = n_abs % 10
+        if 11 <= n_abs <= 19:
+            return f"{n} {five}"
+        if n_rem == 1:
+            return f"{n} {one}"
+        if 2 <= n_rem <= 4:
+            return f"{n} {two}"
+        return f"{n} {five}"
+
+    days, rem = divmod(total_seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+
+    # Если больше или равно 24 часам — только дни и часы (без минут)
+    if days >= 1:
+        parts = [_decl(days, "день", "дня", "дней")]
+        if hours > 0:
+            parts.append(_decl(hours, "час", "часа", "часов"))
+        return "ещё " + " ".join(parts)
+
+    # Если меньше 24 часов — часы и минуты
+    parts = []
+    if hours > 0:
+        parts.append(_decl(hours, "час", "часа", "часов"))
+    if mins > 0:
+        parts.append(_decl(mins, "минуту", "минуты", "минут"))
+
+    if parts:
+        return "ещё " + " ".join(parts)
+
+    return f"ещё {_decl(max(1, secs), 'секунду', 'секунды', 'секунд')}"
 
 
 def _build_warn_settings_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -2519,6 +2562,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         return True
 
     # 6.5 МУТ ЛИСТ
+    # 6.5 МУТ ЛИСТ
     if re.match(r"^(?:мут\s*лист|/mutelist)(?:@[A-Za-z0-9_]+)?$", text, flags=re.IGNORECASE):
         if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "mute", "moderator"):
             return True
@@ -2526,17 +2570,35 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         if not rows:
             await message.reply_text("🔇 Активных мутов в чате нет.")
             return True
-        lines = ["<blockquote>🔇 <b>Список мутов</b></blockquote>"]
+
+        now_utc = datetime.now(timezone.utc)
+        lines = ["<blockquote><tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> <b>Список мутов</b></blockquote>"]
+        active_count = 0
+
         for uid, until_at in rows:
+            # Если временный мут уже истёк по времени — подчищаем запись
+            if until_at:
+                u_dt = until_at if until_at.tzinfo is not None else until_at.replace(tzinfo=timezone.utc)
+                if u_dt <= now_utc:
+                    await asyncio.to_thread(_remove_mute_db, chat_id, uid)
+                    continue
+
             _, u_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": uid})
-            until_str = until_at.strftime("%d.%m %H:%M UTC") if until_at else "навсегда"
-            lines.append(f"└ {u_html} — до <code>{until_str}</code>")
+            time_left_str = _format_mute_time_left(until_at, now_utc)
+            lines.append(f"└ {u_html} — {time_left_str}")
+            active_count += 1
+
+        if not active_count:
+            await message.reply_text("<tg-emoji emoji-id='5890838600433536921'>🔇</tg-emoji> Активных мутов в чате нет.")
+            return True
+
         await message.reply_text(
             "\n".join(lines),
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
         return True
+
 
     # 7. МУТ
     m_mute = re.match(r"^(?:/mute|мут)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
