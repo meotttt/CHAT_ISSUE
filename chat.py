@@ -2194,7 +2194,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
         cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
         warn_count = await asyncio.to_thread(_add_warn_db, chat_id, target_id, actor.id, reason or None)
-        reason_line = f"\n📝 Причина: {html.escape(reason)}" if reason else ""
+        reason_line = f"\n<blockquote> {html.escape(reason)}</blockquote>" if reason else ""
 
         if warn_count >= cfg["warn_limit"]:
             try:
