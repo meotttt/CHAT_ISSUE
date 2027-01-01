@@ -1458,10 +1458,10 @@ async def handle_mod_role_change_command(update: Update, context: ContextTypes.D
 # ==================== МОДЕРАЦИЯ: ВАРНЫ, БАНЫ, ПРЕФИКСЫ ====================
 
 WARN_ACTION_LABELS = {
-    "off": "❌ Выкл",
-    "kick": "❗️ Исключить",
-    "mute": "🔇 Ограничить",
-    "ban": "🚫 Заблокировать",
+    "off": "Выкл",
+    "kick": "Исключить",
+    "mute": "Ограничить",
+    "ban": "Заблокировать",
 }
 
 
@@ -1955,63 +1955,7 @@ def _extract_duration_and_reason(rest: str) -> tuple[int | None, str]:
         return None, text_left
     return total, text_left.strip()
 
-def _build_warn_settings_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
-    limit = cfg["warn_limit"]
-    action = cfg["action"]
-    mute_min = cfg["mute_minutes"]
 
-    action_text = WARN_ACTION_LABELS.get(action, action)
-    if action == "mute":
-        action_text += f" ({_format_mute_duration(mute_min)})"
-
-    text = (
-        "<b>❗️ Предупреждение пользователей</b>\n"
-        "Система предупреждений позволяет выдавать предупреждения пользователям "
-        "за их некорректное поведение в группе, прежде чем наказывать их.\n\n"
-        "В этом меню вы можете установить:\n"
-        "• наказание для пользователей, превысивших максимальное допустимое число предупреждений\n"
-        "• допустимое число предупреждений\n\n"
-        f"<b>Наказание:</b> {action_text}\n"
-        f"<b>Количество предупреждений:</b> {limit}"
-    )
-    kb = [
-        [InlineKeyboardButton("📋 Список предупреждений", callback_data=f"st:warn_list:{chat_id}")],
-        [
-            InlineKeyboardButton(
-                "❌ Выкл",
-                callback_data=f"st:warn_set:{chat_id}:act:off",
-                **({"api_kwargs": {"style": "success"}} if action == "off" else {}),
-            ),
-            InlineKeyboardButton(
-                "❗️ Исключить",
-                callback_data=f"st:warn_set:{chat_id}:act:kick",
-                **({"api_kwargs": {"style": "success"}} if action == "kick" else {}),
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                "🔇 Ограничить",
-                callback_data=f"st:warn_set:{chat_id}:act:mute",
-                **({"api_kwargs": {"style": "success"}} if action == "mute" else {}),
-            ),
-            InlineKeyboardButton(
-                "🚫 Заблокировать",
-                callback_data=f"st:warn_set:{chat_id}:act:ban",
-                **({"api_kwargs": {"style": "success"}} if action == "ban" else {}),
-            ),
-        ],
-        [InlineKeyboardButton("🔇⏱ Длительность ограничения", callback_data=f"st:warn_dur:{chat_id}")],
-        [
-            InlineKeyboardButton(
-                f"{n} ✅" if limit == n else f"{n}",
-                callback_data=f"st:warn_set:{chat_id}:limit:{n}",
-                **({"api_kwargs": {"style": "success"}} if limit == n else {}),
-            )
-            for n in (2, 3, 4, 5, 6)
-        ],
-        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:mod:{chat_id}")],
-    ]
-    return text, InlineKeyboardMarkup(kb)
 
 async def _build_warns_list_menu(bot, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
     cfg = await asyncio.to_thread(_get_warn_settings_db, chat_id)
@@ -2127,58 +2071,68 @@ def _format_mute_time_left(until_at: datetime | None, now_utc: datetime) -> str:
 
     return f"ещё {_decl(max(1, secs), 'секунду', 'секунды', 'секунд')}"
 
+def _warn_btn(text: str, callback_data: str, active: bool = False) -> InlineKeyboardButton:
+    if active:
+        return InlineKeyboardButton(text, callback_data=callback_data, api_kwargs={"style": "success"})
+    return InlineKeyboardButton(text, callback_data=callback_data)
+
+
+def _normalize_warn_action(raw_action: str | None) -> tuple[str, int | None]:
+    act = (raw_action or "mute").lower()
+    if act == "mute_1h":
+        return "mute", 60
+    if act == "mute_24h":
+        return "mute", 1440
+    if act in WARN_ACTION_LABELS:
+        return act, None
+    return "mute", None
+
 
 def _build_warn_settings_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
-    limit = cfg["warn_limit"]
-    action = cfg["action"]
-    mute_min = cfg["mute_minutes"]
+    limit = int(cfg.get("warn_limit") or 3)
+    action, fallback_mins = _normalize_warn_action(cfg.get("action"))
+    mute_minutes = cfg.get("mute_minutes")
+    if mute_minutes is None:
+        mute_minutes = fallback_mins
 
-    action_text = WARN_ACTION_LABELS.get(action, action)
-    if action == "mute":
-        action_text += f" ({_format_mute_duration(mute_min)})"
+    action_label = WARN_ACTION_LABELS.get(action, "Ограничить")
+    dur_text = _format_mute_duration(int(mute_minutes)) if mute_minutes else "1 ч."
+    dur_line = f"\n<b>Длительность ограничения:</b> {dur_text}" if action == "mute" else ""
 
     text = (
-        "<b>⚠️ Настройки варнов (предупреждений)</b>\n\n"
-        f"<b>Лимит варнов:</b> {limit}\n"
-        f"<b>Наказание при лимите:</b> {action_text}\n\n"
-        "<i>После наказания счётчик варнов сбрасывается.</i>"
+        "<b>❗️ Предупреждение пользователей</b>\n"
+        "Система предупреждений позволяет выдавать <u>предупреждения пользователям</u> "
+        "за их некорректное поведение в группе, прежде чем наказывать их.\n\n"
+        "В этом меню вы можете установить:\n"
+        "• <u>наказание</u> для пользователей, превысивших максимальное допустимое число предупреждений\n"
+        "• <u>допустимое число</u> предупреждений\n\n"
+        f"<b>Наказание:</b> {action_label}\n"
+        f"<b>Количество предупреждений:</b> {limit}"
+        f"{dur_line}"
     )
-    kb = [
+
+    keyboard = [
+        [InlineKeyboardButton("📃 Список предупреждений", callback_data=f"st:warn_list:{chat_id}")],
         [
-            InlineKeyboardButton(
-                f"{n}",
-                callback_data=f"st:warn_set:{chat_id}:limit:{n}",
-                **({"api_kwargs": {"style": "success"}} if limit == n else {}),
+            _warn_btn("✖️ Выкл", f"st:warn_set:{chat_id}:act:off", active=(action == "off")),
+            _warn_btn("❗️ Исключить", f"st:warn_set:{chat_id}:act:kick", active=(action == "kick")),
+        ],
+        [
+            _warn_btn("🔇 Ограничить", f"st:warn_set:{chat_id}:act:mute", active=(action == "mute")),
+            _warn_btn("🚷 Заблокировать", f"st:warn_set:{chat_id}:act:ban", active=(action == "ban")),
+        ],
+        [InlineKeyboardButton("🔇⏱️ Длительность ограничения", callback_data=f"st:warn_dur:{chat_id}")],
+        [
+            _warn_btn(
+                f"{n} ✅" if n == limit else str(n),
+                f"st:warn_set:{chat_id}:limit:{n}",
+                active=(n == limit),
             )
-            for n in (2, 3, 4, 5)
+            for n in (2, 3, 4, 5, 6)
         ],
-        [
-            InlineKeyboardButton(
-                "🔇 Мут 1ч",
-                callback_data=f"st:warn_set:{chat_id}:act:mute_60",
-                **({"api_kwargs": {"style": "success"}} if action == "mute" and mute_min == 60 else {}),
-            ),
-            InlineKeyboardButton(
-                "🔇 Мут 24ч",
-                callback_data=f"st:warn_set:{chat_id}:act:mute_1440",
-                **({"api_kwargs": {"style": "success"}} if action == "mute" and mute_min == 1440 else {}),
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                "👢 Кик",
-                callback_data=f"st:warn_set:{chat_id}:act:kick",
-                **({"api_kwargs": {"style": "success"}} if action == "kick" else {}),
-            ),
-            InlineKeyboardButton(
-                "⛔ Бан",
-                callback_data=f"st:warn_set:{chat_id}:act:ban",
-                **({"api_kwargs": {"style": "success"}} if action == "ban" else {}),
-            ),
-        ],
-        [InlineKeyboardButton("⬅️ Назад", callback_data=f"st:mod:{chat_id}")],
+        [InlineKeyboardButton("🔙 Назад", callback_data=f"st:mod:{chat_id}")],
     ]
-    return text, InlineKeyboardMarkup(kb)
+    return text, InlineKeyboardMarkup(keyboard)
 
 
 async def _parse_target_and_rest(message, raw_arg: str | None) -> tuple[int | None, str]:
