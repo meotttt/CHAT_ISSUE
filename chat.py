@@ -1753,6 +1753,30 @@ def _remove_mute_db(chat_id: int, user_id: int) -> bool:
     finally:
         conn.close()
 
+def _get_active_mute_db(chat_id: int, user_id: int) -> dict | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT muted_by, reason, until_at
+                FROM chat_mutes
+                WHERE chat_id = %s AND user_id = %s
+                """,
+                (chat_id, user_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return {
+                "muted_by": int(row[0]) if row[0] is not None else None,
+                "reason": row[1],
+                "until_at": row[2],
+            }
+    finally:
+        conn.close()
+
+
 def _list_warns_summary_db(chat_id: int) -> list[tuple[int, int]]:
     conn = get_db_connection()
     try:
@@ -1815,53 +1839,70 @@ def _list_bans_db(chat_id: int) -> list[tuple[int, str | None]]:
     finally:
         conn.close()
 
-_DURATION_TOKEN_RE = re.compile(
-    r"(\d+)\s*(months?|мес(?:яц(?:ев|а)?)?|days?|дн(?:ей|я)?|д|hours?|час(?:ов|а)?|ч|h|minutes?|мин(?:ут[ы]?)?|м|m|seconds?|сек(?:унд[ы]?)?|с|s)",
-    flags=re.IGNORECASE,
+_DURATION_UNIT_PATTERN = (
+    r"years?|yrs?|y|лет|год(?:а|ов)?|"
+    r"months?|mons?|мес(?:яц(?:а|ев)?)?|"
+    r"weeks?|wks?|w|нед(?:ел[яию]|ель)?|"
+    r"days?|d|дн(?:я|ей)?|день|д|"
+    r"hours?|hrs?|h|час(?:а|ов)?|ч|"
+    r"minutes?|mins?|m|мин(?:ут[ыу]?)?|м|"
+    r"seconds?|secs?|s|сек(?:унд[ыу]?)?|с"
 )
 
+_DURATION_TOKEN_RE = re.compile(
+    rf"(\d+)\s*({_DURATION_UNIT_PATTERN})(?=$|[\s,;])",
+    flags=re.IGNORECASE,
+)
+_DURATION_LEADING_RE = re.compile(
+    rf"^\s*(\d+)\s*({_DURATION_UNIT_PATTERN})(?=$|[\s,;])[\s,;]*",
+    flags=re.IGNORECASE,
+)
+def _unit_to_seconds(unit: str) -> int:
+    u = unit.lower()
+    if u in ("y", "yr", "yrs", "year", "years", "лет") or u.startswith("год"):
+        return 365 * 86400
+    if u.startswith(("month", "mon", "мес")):
+        return 30 * 86400
+    if u in ("w", "wk", "wks", "week", "weeks") or u.startswith("нед"):
+        return 7 * 86400
+    if u.startswith(("day", "д")):
+        return 86400
+    if u.startswith(("hour", "hr", "час", "ч", "h")):
+        return 3600
+    if u.startswith(("min", "мин", "м", "m")):
+        return 60
+    if u.startswith(("sec", "сек", "с", "s")):
+        return 1
+    return 0
+
 def _parse_duration_to_seconds(raw: str) -> int | None:
-    """Парсит '2ч', '30м', '3 month, 2 days, 12 hours' в секунды (30 сек .. 365 дней)."""
+    """Для настроек варнов: минимум 30 сек, максимум 365 дней."""
     if not raw:
         return None
     matches = _DURATION_TOKEN_RE.findall(raw)
     if not matches:
         return None
-    total = 0
-    for num_s, unit_s in matches:
-        n = int(num_s)
-        u = unit_s.lower()
-        if u.startswith(("month", "мес")):
-            total += n * 30 * 86400
-        elif u.startswith(("day", "д")):
-            total += n * 86400
-        elif u.startswith(("hour", "час", "ч", "h")):
-            total += n * 3600
-        elif u.startswith(("min", "мин", "м", "m")):
-            total += n * 60
-        elif u.startswith(("sec", "сек", "с", "s")):
-            total += n
+    total = sum(int(num_s) * _unit_to_seconds(unit_s) for num_s, unit_s in matches)
     if total < 30 or total > 365 * 86400:
         return None
     return total
 
+
 def _extract_duration_and_reason(rest: str) -> tuple[int | None, str]:
-    """Из '2ч спам' или '30м' вытаскивает (секунды, 'спам')."""
-    rest = (rest or "").strip()
-    if not rest:
-        return None, ""
-    parts = rest.split(maxsplit=1)
-    first = parts[0]
-    m = re.fullmatch(
-        r"(\d+)\s*(months?|мес|days?|дн|д|hours?|час|ч|h|minutes?|мин|м|m|seconds?|сек|с|s)",
-        first,
-        flags=re.IGNORECASE,
-    )
-    if m:
-        sec = _parse_duration_to_seconds(first)
-        reason = parts[1].strip() if len(parts) > 1 else ""
-        return sec, reason
-    return None, rest
+    """Забирает срок из начала строки: '6767 минут спам', '88 лет', '2ч 30м флуд'."""
+    text_left = (rest or "").strip()
+    total = 0
+    matched_any = False
+    while text_left:
+        m = _DURATION_LEADING_RE.match(text_left)
+        if not m:
+            break
+        total += int(m.group(1)) * _unit_to_seconds(m.group(2))
+        matched_any = True
+        text_left = text_left[m.end():]
+    if not matched_any:
+        return None, text_left
+    return total, text_left.strip()
 
 def _build_warn_settings_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
     limit = cfg["warn_limit"]
@@ -1981,13 +2022,16 @@ def _clear_all_bans_db(chat_id: int):
 # --- Вспомогательные функции ---
 
 def _format_mute_duration(minutes: int) -> str:
-    if minutes >= 1440 and minutes % 1440 == 0:
-        days = minutes // 1440
-        return f"{days} д."
-    if minutes >= 60 and minutes % 60 == 0:
-        hours = minutes // 60
-        return f"{hours} ч."
-    return f"{minutes} мин."
+    days, rem = divmod(minutes, 1440)
+    hours, mins = divmod(rem, 60)
+    parts = []
+    if days:
+        parts.append(f"{days} д.")
+    if hours:
+        parts.append(f"{hours} ч.")
+    if mins or not parts:
+        parts.append(f"{mins} мин.")
+    return " ".join(parts)
 
 
 def _build_warn_settings_menu(chat_id: int, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -2063,16 +2107,19 @@ async def _parse_target_and_rest(message, raw_arg: str | None) -> tuple[int | No
                 return ent.user.id, rest
 
     # 2. Если аргумент начинается с @username или числового ID
+    # 2. Если аргумент начинается с @username или числового ID (без реплая)
     if arg:
         parts = arg.split(maxsplit=1)
         first_tok = parts[0]
         rest = parts[1].strip() if len(parts) > 1 else ""
-        if first_tok.startswith("@") or first_tok.isdigit():
+        if first_tok.startswith("@"):
             target = await _resolve_target_user(message, first_tok)
             if target:
                 return target[0], rest
             # Если явно указан @username, но он не найден — не подставляем реплай случайно
             return None, rest
+        if first_tok.isdigit() and len(first_tok) >= 6 and not message.reply_to_message:
+            return int(first_tok), rest
 
     # 3. Реплай на реального пользователя (игнорируем служебные сообщения тем форума)
     reply_msg = message.reply_to_message
@@ -2471,6 +2518,26 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             )
         return True
 
+    # 6.5 МУТ ЛИСТ
+    if re.match(r"^(?:мут\s*лист|/mutelist)(?:@[A-Za-z0-9_]+)?$", text, flags=re.IGNORECASE):
+        if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "mute", "moderator"):
+            return True
+        rows = await asyncio.to_thread(_list_mutes_db, chat_id)
+        if not rows:
+            await message.reply_text("🔇 Активных мутов в чате нет.")
+            return True
+        lines = ["<blockquote>🔇 <b>Список мутов</b></blockquote>"]
+        for uid, until_at in rows:
+            _, u_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": uid})
+            until_str = until_at.strftime("%d.%m %H:%M UTC") if until_at else "навсегда"
+            lines.append(f"└ {u_html} — до <code>{until_str}</code>")
+        await message.reply_text(
+            "\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+        return True
+
     # 7. МУТ
     m_mute = re.match(r"^(?:/mute|мут)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
     if m_mute:
@@ -2478,6 +2545,24 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             return True
         target_id, rest = await _parse_target_and_rest(message, m_mute.group(1))
         if not target_id:
+            await message.reply_text(
+                "Укажите пользователя и время (например: <code>мут 2ч спам</code> или <code>мут @user 2ч</code>).",
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+
+    
+    # 7. МУТ
+    m_mute = re.match(r"^(?:/mute|мут)(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$", text, flags=re.IGNORECASE | re.DOTALL)
+    if m_mute:
+        if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "mute", "moderator"):
+            return True
+        target_id, rest = await _parse_target_and_rest(message, m_mute.group(1))
+        if not target_id:
+            await message.reply_text(
+                "Укажите пользователя и время (например: <code>мут 2ч спам</code> или <code>мут @user 2ч</code>).",
+                parse_mode=ParseMode.HTML,
+            )
             return True
         if target_id in (actor.id, context.bot.id, ADMIN_ID):
             await message.reply_text("❌ Нельзя выдать мут этому пользователю.")
@@ -2488,10 +2573,61 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             await message.reply_text("❌ Нельзя выдать мут участнику с равной или более высокой ролью.")
             return True
 
+        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
+
+        # Проверяем, не замучен ли пользователь уже
+        now_utc = datetime.now(timezone.utc)
+        active_mute = await asyncio.to_thread(_get_active_mute_db, chat_id, target_id)
+        if active_mute and active_mute["until_at"]:
+            until_check = active_mute["until_at"]
+            if until_check.tzinfo is None:
+                until_check = until_check.replace(tzinfo=timezone.utc)
+            if until_check <= now_utc:
+                await asyncio.to_thread(_remove_mute_db, chat_id, target_id)
+                active_mute = None
+
+        tg_is_muted = False
+        try:
+            cm = await context.bot.get_chat_member(chat_id, target_id)
+            tg_is_muted = (cm.status == "restricted" and not getattr(cm, "can_send_messages", True))
+            if active_mute and not tg_is_muted:
+                # Мута в Telegram уже нет (сняли вручную) — чистим старую запись
+                await asyncio.to_thread(_remove_mute_db, chat_id, target_id)
+                active_mute = None
+        except Exception:
+            pass
+
+        if active_mute or tg_is_muted:
+            if active_mute and active_mute.get("muted_by"):
+                _, mod_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": active_mute["muted_by"]})
+                by_text = f" модером: {mod_html}"
+            else:
+                by_text = ""
+            if active_mute and active_mute.get("until_at"):
+                until_str = active_mute["until_at"].strftime("%d.%m.%Y %H:%M UTC")
+                until_line = f"\n⏱ До: <code>{until_str}</code>"
+            elif active_mute:
+                until_line = "\n⏱ Срок: <b>навсегда</b>"
+            else:
+                until_line = ""
+            await message.reply_text(
+                f"🔇 {target_html} уже замучен{by_text}{until_line}",
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+            return True
+
         dur_sec, reason = _extract_duration_and_reason(rest)
         if dur_sec is None:
             dur_sec = 3600  # по умолчанию 1 час, если срок не указан
-        until_dt = datetime.now(timezone.utc) + timedelta(seconds=dur_sec)
+        if dur_sec < 30:
+            await message.reply_text("❌ Минимальный срок мута — 30 секунд.")
+            return True
+
+        # В Telegram Bot API срок больше 366 дней = мут навсегда
+        is_permanent = dur_sec > 366 * 86400
+        until_dt = None if is_permanent else (now_utc + timedelta(seconds=dur_sec))
+
         perms = ChatPermissions(
             can_send_messages=False,
             can_send_audios=False,
@@ -2504,16 +2640,24 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             can_send_other_messages=False,
             can_add_web_page_previews=False,
         )
-        _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
         try:
-            await context.bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=perms, until_date=until_dt)
+            if is_permanent:
+                await context.bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=perms)
+                dur_label = "навсегда"
+                msg_text = f"🔇 {target_html} получил(а) мут <b>{dur_label}</b>."
+            else:
+                await context.bot.restrict_chat_member(
+                    chat_id=chat_id,
+                    user_id=target_id,
+                    permissions=perms,
+                    until_date=until_dt,
+                )
+                dur_label = _format_mute_duration(max(1, dur_sec // 60)) if dur_sec >= 60 else f"{dur_sec} сек."
+                msg_text = f"🔇 {target_html} получил(а) мут на <b>{dur_label}</b>."
             await asyncio.to_thread(_add_mute_db, chat_id, target_id, actor.id, reason or None, until_dt)
-            dur_label = _format_mute_duration(max(1, dur_sec // 60)) if dur_sec >= 60 else f"{dur_sec} сек."
-            reason_line = f"\n📝 Причина: {html.escape(reason)}" if reason else ""
-            await message.reply_text(
-                f"🔇 {target_html} получил(а) мут на <b>{dur_label}</b>.{reason_line}",
-                parse_mode=ParseMode.HTML,
-            )
+            if reason:
+                msg_text += f"\n📝 Причина: {html.escape(reason)}"
+            await message.reply_text(msg_text, parse_mode=ParseMode.HTML)
         except Exception as e:
             await message.reply_text(
                 f"❌ Не удалось выдать мут: <code>{html.escape(str(e))}</code>",
@@ -2528,36 +2672,20 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             return True
         target_id, _ = await _parse_target_and_rest(message, m_unmute.group(1))
         if not target_id:
-            await message.reply_text(
-                parse_mode=ParseMode.HTML,
-            )
             return True
         _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
-        full_perms = ChatPermissions(
-            can_send_messages=True,
-            can_send_audios=True,
-            can_send_documents=True,
-            can_send_photos=True,
-            can_send_videos=True,
-            can_send_video_notes=True,
-            can_send_voice_notes=True,
-            can_send_polls=True,
-            can_send_other_messages=True,
-            can_add_web_page_previews=True,
-        )
+        full_perms = ChatPermissions( can_send_messages=True,  can_send_audios=True,
+            can_send_documents=True,  can_send_photos=True,
+            can_send_videos=True,can_send_video_notes=True,
+            can_send_voice_notes=True,can_send_polls=True,
+            can_send_other_messages=True,can_add_web_page_previews=True )
         try:
             await context.bot.restrict_chat_member(chat_id=chat_id, user_id=target_id, permissions=full_perms)
             await asyncio.to_thread(_remove_mute_db, chat_id, target_id)
             await message.reply_text(f"<tg-emoji emoji-id='5890997763331591703'>🔊</tg-emoji>  {target_html} размучен(а)", parse_mode=ParseMode.HTML)
         except Exception as e:
             await message.reply_text(
-                f"❌ Не удалось снять мут: <code>{html.escape(str(e))}</code>",
-                parse_mode=ParseMode.HTML,
-            )
         return True
-
-
-    
     return False
 # ==================== ЦЕНТР НАСТРОЕК И ПРИВЕТСТВИЯ ====================
 
