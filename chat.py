@@ -1437,7 +1437,7 @@ async def handle_mod_role_change_command(update: Update, context: ContextTypes.D
     if sign == "+":
         await asyncio.to_thread(_set_staff_role_db, chat_id, target_id, target_role, actor.id)
         await message.reply_text(
-            f"✅ {target_html} назначен(а) на роль <b>{MOD_ROLE_META[target_role]['emoji']} {role_title}</b>.",
+            f"<tg-emoji emoji-id='5823396554345549784'>⛑</tg-emoji> {target_html} назначен(а) на роль <b>{MOD_ROLE_META[target_role]['emoji']} {role_title}</b>",
             parse_mode=ParseMode.HTML,
         )
     else:
