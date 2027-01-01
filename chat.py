@@ -2177,18 +2177,18 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             await message.reply_text("Укажите пользователя реплаем или через @username (например: <code>варн @user причина</code>).", parse_mode=ParseMode.HTML)
             return True
         if target_id == actor.id:
-            await message.reply_text("❌ Нельзя выдать варн самому себе.")
+            await message.reply_text("<tg-emoji emoji-id='5985346521103604145'>❌</tg-emoji> Нельзя выдать варн самому себе")
             return True
         if target_id == context.bot.id:
-            await message.reply_text("❌ Нельзя выдать варн боту.")
+            await message.reply_text("<tg-emoji emoji-id='5985346521103604145'>❌</tg-emoji> Нельзя выдать варн боту")
             return True
         if target_id == ADMIN_ID:
-            await message.reply_text("❌ Нельзя выдать варн Создателю.")
+            await message.reply_text("<tg-emoji emoji-id='5985346521103604145'>❌</tg-emoji> Нельзя выдать варн Создателю")
             return True
         actor_lvl = await get_user_mod_level(context.bot, chat_id, actor.id)
         target_lvl = await get_user_mod_level(context.bot, chat_id, target_id)
         if actor.id != ADMIN_ID and target_lvl >= actor_lvl and target_lvl > 0:
-            await message.reply_text("❌ Нельзя выдать варн участнику с равной или более высокой ролью.")
+            await message.reply_text("<tg-emoji emoji-id='5985346521103604145'>❌</tg-emoji> Нельзя выдать варн участнику с равной или более высокой ролью")
             return True
 
         _, target_html = await _resolve_staff_display(context.bot, chat_id, {"user_id": target_id})
@@ -2201,19 +2201,19 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
                 punish_text = await _apply_warn_punishment(context.bot, chat_id, target_id, target_html, cfg)
                 await asyncio.to_thread(_clear_warns_db, chat_id, target_id)
                 out = (
-                    f"⚠️ {target_html} получил(а) предупреждение <b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}\n\n"
+                    f"<tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> {target_html} получил(а) предупреждение <b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}\n\n"
                     f"{punish_text}\n"
                     "<i>Счётчик варнов сброшен.</i>"
                 )
             except Exception as e:
                 logger.warning("Не удалось применить наказание за лимит варнов в %s: %s", chat_id, e)
                 out = (
-                    f"⚠️ {target_html} получил(а) предупреждение <b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}\n\n"
-                    f"❌ Не удалось применить наказание (проверь права админа у бота): <code>{html.escape(str(e))}</code>"
+                    f"<tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> {target_html} получил(а) предупреждение <b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}\n\n"
+                    f"<tg-emoji emoji-id='5823396554345549784'>⛑</tg-emoji> Не удалось применить наказание (проверь права админа у бота): <code>{html.escape(str(e))}</code>"
                 )
         else:
             out = (
-                f"⚠️ {target_html} получил(а) предупреждение "
+                f"<tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> {target_html} получил(а) предупреждение "
                 f"<b>{warn_count}/{cfg['warn_limit']}</b>{reason_line}"
             )
         await _reply_or_dm_mod(context, message, perm, out)
