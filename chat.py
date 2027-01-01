@@ -1404,9 +1404,9 @@ async def handle_mod_role_change_command(update: Update, context: ContextTypes.D
     required_level = MOD_ROLE_LEVELS["owner"] if target_role == "moderator" else MOD_ROLE_LEVELS["moderator"]
     if actor_level < required_level:
         if target_role == "moderator":
-            await message.reply_text("❌ Назначать и снимать модераторов могут только Владелец или Создатель.")
+            await message.reply_text("<tg-emoji emoji-id='5823396554345549784'>❌</tg-emoji> Назначать и снимать модераторов могут только Владелец и Создатель")
         else:
-            await message.reply_text("❌ Назначать и снимать хелперов могут только Модератор, Владелец или Создатель.")
+            await message.reply_text("<tg-emoji emoji-id='5823396554345549784'>❌</tg-emoji> Назначать и снимать хелперов могут только Модератор, Владелец и Создатель")
         return True
 
     target = await _resolve_target_user(message, raw_arg)
