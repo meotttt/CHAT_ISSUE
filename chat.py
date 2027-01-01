@@ -2478,9 +2478,6 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
             return True
         target_id, rest = await _parse_target_and_rest(message, m_mute.group(1))
         if not target_id:
-            await message.reply_text(
-                parse_mode=ParseMode.HTML,
-            )
             return True
         if target_id in (actor.id, context.bot.id, ADMIN_ID):
             await message.reply_text("❌ Нельзя выдать мут этому пользователю.")
