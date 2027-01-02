@@ -10597,82 +10597,59 @@ async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAUL
 async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, card_arg: str = ""):
     msg = update.effective_message
     user = update.effective_user
-    if not msg or not user:
-        return
-    if user.id != ADMIN_ID:
+    if not msg or not user or user.id != ADMIN_ID:
         return
 
     if not CARDS:
         await msg.reply_text("В словаре CARDS пока нет карт.")
         return
 
-    # Если передан ID карты — ищем её, иначе берём случайную
+    # --- ЛОГИКА ПОИСКА ПО ID ---
     card_id = None
     arg = card_arg.strip()
     if arg:
         if arg in CARDS:
             card_id = arg
         else:
+            # Ищем по всем ключам (на случай если ID — число в строке)
             for k in CARDS:
                 if str(k).lower() == arg.lower():
                     card_id = k
                     break
         if card_id is None:
-            await msg.reply_text(f"Карта с ID <code>{html.escape(arg)}</code> не найдена.", parse_mode=ParseMode.HTML)
+            await msg.reply_text(f"❌ Карта с ID <code>{html.escape(arg)}</code> не найдена.", parse_mode=ParseMode.HTML)
             return
     else:
         card_id = random.choice(list(CARDS.keys()))
+    # ---------------------------
 
     card_info = CARDS[card_id]
     rarity = FIXED_CARD_RARITIES.get(card_id, "regular card")
-    raw_collection_name = card_info.get("collection", "").strip()
-    collection_name_lower = raw_collection_name.lower()
-    excluded_collection_names = ["", "common", "обычная", "none"]
-    is_real_collection = bool(raw_collection_name and collection_name_lower not in excluded_collection_names)
+    
+    # Чтобы не менять описание в базе, подставляем ТЕСТОВЫЙ ТЕКСТ, если поля пустые
+    role = card_info.get("role", "Убийца")
+    position = card_info.get("position", "Лес")
+    
+    card_desc = card_info.get("description")
+    if not card_desc:
+        card_desc = "Это тестовое описание для проверки макета. Оно показывает, как текст будет переноситься на несколько строк внутри карточки."
+    
+    card_quote = card_info.get("quote")
+    if not card_quote:
+        card_quote = "«Тестовая цитата для предпросмотра»"
 
-    # Переключатель для теста вида повторки (True / False)
-    is_repeat = False
-
-    dia_reward = DIAMONDS_REWARD_BASE.get(rarity.lower(), 10)
-    if is_real_collection:
-        dia_reward += COLLECTION_BONUS
-    if is_repeat:
-        dia_reward *= REPEAT_DIAMOND_MULTIPLIER
-        msg_type = "<blockquote><b>Повторка! Алмазы Х5 !</b></blockquote>"
-    elif is_real_collection:
-        total_in_col = sum(1 for c_id in CARDS if CARDS[c_id].get("collection", "").strip() == raw_collection_name)
-        if total_in_col > 0:
-            msg_type = f"<blockquote><b>Карта 1/{total_in_col} из коллекции {raw_collection_name}!</b></blockquote>"
-        else:
-            msg_type = "<blockquote><b>Новая карта добавлена в коллекцию!</b></blockquote>"
-    else:
-        msg_type = "<blockquote><b>Новая карта добавлена в коллекцию!</b></blockquote>"
-
-    stats_range = RARITY_STATS.get(rarity, RARITY_STATS["regular card"])
-    gained_bo = random.randint(stats_range["min_bo"], stats_range["max_bo"])
-    gained_points = card_info.get("points", stats_range["points"])
-
-    # === ЗОНА ДИЗАЙНА (меняй здесь как нужно) ===
+    today_date = datetime.now().strftime("%d.%m")
+    
+    # Формируем техническую подпись для лога
     caption = (
-        f"🃏<b> {card_info.get('collection', 'COMMON')} • {card_info['name']}</b>\n"
-        f"<blockquote><b>+ {gained_points} ОЧКОВ !</b></blockquote>\n\n"
-        f"✨ <b>Редкость • </b>{rarity}\n"
-        f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <b>БО •</b> {gained_bo}\n"
-        f"<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  <b>Алмазы •</b> {dia_reward}"
-        + (" [x5 🔥]" if is_repeat else "")
-        + f"\n\n{msg_type}"
+        f"🛠 <b>ТЕСТ ДИЗАЙНА</b>\n"
+        f"ID: <code>{card_id}</code> | Редкость: <code>{rarity}</code>\n"
+        f"Арт: <code>{card_info.get('path')}</code>"
     )
-    # === КОНЕЦ ЗОНЫ ДИЗАЙНА ===
 
     card_path = _find_pixel_card_path(card_info.get("path"))
     if card_path:
         try:
-            role = card_info.get("role", "Маг")
-            position = card_info.get("position", "Мид")
-            today_date = datetime.now().strftime("%d.%m")
-            card_desc = (card_info.get("description") or "").strip()
-            card_quote = (card_info.get("quote") or "").strip()
-
             rendered = await asyncio.to_thread(
                 _render_test_card_image,
                 card_path,
@@ -10689,7 +10666,8 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             await msg.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
             return
         except Exception as e:
-            logger.error(f"Ошибка рендера тест-карты ({card_path}): {e}", exc_info=True)
+            logger.error(f"Ошибка рендера тест-карты: {e}", exc_info=True)
+            await msg.reply_text(f"❌ Ошибка рендера: <code>{e}</code>", parse_mode=ParseMode.HTML)
 
 
 
