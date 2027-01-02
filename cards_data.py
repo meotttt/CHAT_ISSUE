@@ -407,7 +407,7 @@ CARDS = {
     181: {"name": "Karina", "path": os.path.join(PHOTO_BASE_PATH, "181.jpg")},
     182: {"name": "Bane", "path": os.path.join(PHOTO_BASE_PATH, "182.jpg")},
     183: {"name": "Wanwan", "path": os.path.join(PHOTO_BASE_PATH, "183.jpg")},
-    184: {"name": "ilong", "path": os.path.join(PHOTO_BASE_PATH, "184.jpg")},
+    184: {"name": "zilong", "path": os.path.join(PHOTO_BASE_PATH, "184.jpg")},
     185: {"name": "Natalia", "path": os.path.join(PHOTO_BASE_PATH, "185.jpg")},
     186: {"name": "Minotaur", "path": os.path.join(PHOTO_BASE_PATH, "186.jpg")},
     187: {"name": "Freya", "path": os.path.join(PHOTO_BASE_PATH, "187.jpg")},
