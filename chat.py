@@ -10206,6 +10206,89 @@ async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAUL
         f"<b>👾 Ник изменен на {safe_name}</b>",
         parse_mode=ParseMode.HTML, )
     logger.info(f"set_name_confirm_callback: Ник пользователя {owner_id} изменен на '{new_name}'.")
+async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, card_arg: str = ""):
+    msg = update.effective_message
+    user = update.effective_user
+    if not msg or not user:
+        return
+    if user.id != ADMIN_ID:
+        return
+
+    if not CARDS:
+        await msg.reply_text("В словаре CARDS пока нет карт.")
+        return
+
+    # Если передан ID карты — ищем её, иначе берём случайную
+    card_id = None
+    arg = card_arg.strip()
+    if arg:
+        if arg in CARDS:
+            card_id = arg
+        else:
+            for k in CARDS:
+                if str(k).lower() == arg.lower():
+                    card_id = k
+                    break
+        if card_id is None:
+            await msg.reply_text(f"Карта с ID <code>{html.escape(arg)}</code> не найдена.", parse_mode=ParseMode.HTML)
+            return
+    else:
+        card_id = random.choice(list(CARDS.keys()))
+
+    card_info = CARDS[card_id]
+    rarity = FIXED_CARD_RARITIES.get(card_id, "regular card")
+    raw_collection_name = card_info.get("collection", "").strip()
+    collection_name_lower = raw_collection_name.lower()
+    excluded_collection_names = ["", "common", "обычная", "none"]
+    is_real_collection = bool(raw_collection_name and collection_name_lower not in excluded_collection_names)
+
+    # Переключатель для теста вида повторки (True / False)
+    is_repeat = False
+
+    dia_reward = DIAMONDS_REWARD_BASE.get(rarity.lower(), 10)
+    if is_real_collection:
+        dia_reward += COLLECTION_BONUS
+    if is_repeat:
+        dia_reward *= REPEAT_DIAMOND_MULTIPLIER
+        msg_type = "<blockquote><b>Повторка! Алмазы Х5 !</b></blockquote>"
+    elif is_real_collection:
+        total_in_col = sum(1 for c_id in CARDS if CARDS[c_id].get("collection", "").strip() == raw_collection_name)
+        if total_in_col > 0:
+            msg_type = f"<blockquote><b>Карта 1/{total_in_col} из коллекции {raw_collection_name}!</b></blockquote>"
+        else:
+            msg_type = "<blockquote><b>Новая карта добавлена в коллекцию!</b></blockquote>"
+    else:
+        msg_type = "<blockquote><b>Новая карта добавлена в коллекцию!</b></blockquote>"
+
+    stats_range = RARITY_STATS.get(rarity, RARITY_STATS["regular card"])
+    gained_bo = random.randint(stats_range["min_bo"], stats_range["max_bo"])
+    gained_points = card_info.get("points", stats_range["points"])
+
+    # === ЗОНА ДИЗАЙНА (меняй здесь как нужно) ===
+    caption = (
+        f"🃏<b> {card_info.get('collection', 'COMMON')} • {card_info['name']}</b>\n"
+        f"<blockquote><b>+ {gained_points} ОЧКОВ !</b></blockquote>\n\n"
+        f"✨ <b>Редкость • </b>{rarity}\n"
+        f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <b>БО •</b> {gained_bo}\n"
+        f"<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  <b>Алмазы •</b> {dia_reward}"
+        + (" [x5 🔥]" if is_repeat else "")
+        + f"\n\n{msg_type}"
+    )
+    # === КОНЕЦ ЗОНЫ ДИЗАЙНА ===
+
+    card_path = card_info.get("path")
+    if card_path:
+        try:
+            with open(card_path, "rb") as photo:
+                await msg.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
+            return
+        except Exception as e:
+            logger.error(f"Ошибка предпросмотра фото тест-карты ({card_path}): {e}")
+
+    await msg.reply_text(
+        f"[без фото] ID: <code>{html.escape(str(card_id))}</code>\n\n{caption}",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, force: bool = False):
@@ -14223,6 +14306,13 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
     univ_msg = update.effective_message
     univ_user = update.effective_user
     clean_text = univ_msg.text.strip().lower() if (univ_msg and univ_msg.text) else ""
+    # 0. ТЕСТ КАРТА (только для ADMIN_ID, без КД и записи в БД)
+    if univ_user and univ_user.id == ADMIN_ID and (
+        clean_text == "тест карта" or clean_text.startswith("тест карта ")
+    ):
+        raw_arg = univ_msg.text.strip()[len("тест карта"):].strip()
+        await test_card_preview(update, context, raw_arg)
+        return
 
     # 1. КОМАНДА: МОЯ ВСЕЛЕННАЯ
     if univ_user and clean_text in ("моя вселенная", "/universe", "вселенная"):
