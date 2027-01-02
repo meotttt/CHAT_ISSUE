@@ -10357,9 +10357,10 @@ def _render_test_card_image(
     rarity_raw: str,
     description: str = "",
     quote: str = "",
-    date_str: str = "02.01",
-    footer_right: str = "ELYTRA",
+    footer_left: str = "",
+    footer_right: str = "ELYTRA • MEONIMAW",
 ) -> BytesIO:
+
     W, H = 900, 1200
 
     style = _get_rarity_style(rarity_raw)
