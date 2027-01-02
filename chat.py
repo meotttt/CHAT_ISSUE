@@ -10190,23 +10190,18 @@ def _load_card_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | I
             except Exception:
                 pass
     return ImageFont.load_default()
-
-def _resolve_card_image_path(card_path: str | None) -> str | None:
-    if card_path:
-        for candidate in (card_path, os.path.join("/app", card_path.lstrip("/"))):
-            if os.path.isfile(candidate):
-                return candidate
-    # Запасной вариант, если у карты нет своего файла
+def _pick_random_pixel_card_path() -> str | None:
+    """Ищет ВСЕ картинки в папке 'пиксели' и каждый раз возвращает СЛУЧАЙНУЮ."""
+    found_files = []
     for folder in ("пиксели", "assets/пиксели", "/app/пиксели"):
         if os.path.isdir(folder):
-            files = [
-                os.path.join(folder, f)
-                for f in sorted(os.listdir(folder))
-                if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
-            ]
-            if files:
-                return random.choice(files)
+            for fname in os.listdir(folder):
+                if fname.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    found_files.append(os.path.join(folder, fname))
+    if found_files:
+        return random.choice(found_files)
     return None
+
 
 def _draw_four_point_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, fill=(255, 255, 255, 255)):
     """Рисует 4-лучевую звёздочку как на референсе."""
@@ -10360,6 +10355,7 @@ def _render_test_card_image(
     footer_left: str = "",
     footer_right: str = "ELYTRA • MEONIMAW",
 ) -> BytesIO:
+
 
     W, H = 900, 1200
 
@@ -10598,79 +10594,66 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     if not msg or not user or user.id != ADMIN_ID:
         return
 
-    if not CARDS:
-        await msg.reply_text("В словаре CARDS пока нет карт.")
+    # 1. Берём случайное фото из папки "пиксели"
+    card_path = _pick_random_pixel_card_path()
+    if not card_path:
+        await msg.reply_text("❌ В папке <code>пиксели</code> не найдено картинок.", parse_mode=ParseMode.HTML)
         return
 
-    # --- ЛОГИКА ПОИСКА ПО ID ---
+    # 2. Выбираем данные карты (по ID или случайную)
     card_id = None
     arg = card_arg.strip()
-    if arg:
+    if arg and CARDS:
         if arg in CARDS:
             card_id = arg
         else:
-            # Ищем по всем ключам (на случай если ID — число в строке)
             for k in CARDS:
                 if str(k).lower() == arg.lower():
                     card_id = k
                     break
-        if card_id is None:
-            await msg.reply_text(f"❌ Карта с ID <code>{html.escape(arg)}</code> не найдена.", parse_mode=ParseMode.HTML)
-            return
-    else:
+    if card_id is None and CARDS:
         card_id = random.choice(list(CARDS.keys()))
-    # ---------------------------
 
-    card_info = CARDS[card_id]
-    rarity = FIXED_CARD_RARITIES.get(card_id, "regular card")
-    
-    # Чтобы не менять описание в базе, подставляем ТЕСТОВЫЙ ТЕКСТ, если поля пустые
-    role = card_info.get("role", "Убийца")
-    position = card_info.get("position", "Лес")
-    
-    card_desc = card_info.get("description")
-    if not card_desc:
-        card_desc = "Это тестовое описание для проверки макета. Оно показывает, как текст будет переноситься на несколько строк внутри карточки."
-    
-    card_quote = card_info.get("quote")
-    if not card_quote:
-        card_quote = "«Тестовая цитата для предпросмотра»"
+    card_info = CARDS.get(card_id, {}) if card_id else {}
+    name = card_info.get("name", "Fredrinn")
+    rarity = FIXED_CARD_RARITIES.get(card_id, "collectible card") if card_id else "collectible card"
+    role = card_info.get("role", "Маг")
+    position = card_info.get("position", "Мид")
 
-    today_date = datetime.now().strftime("%d.%m")
-    
-    # Формируем техническую подпись для лога
+    # Описание и цитата (если в карте есть — берём их, иначе тестовые)
+    card_desc = card_info.get("description") or "Сюда пишется основное описание персонажа и его истории в игре."
+    card_quote = card_info.get("quote") or "«Короткая тестовая цитата через строку под описанием»"
+
+    today_str = datetime.now().strftime("%d/%m")
+    col_title = card_info.get("collection") or "Mobile Legends"
+    footer_left = f"{today_str} • {col_title}"
+    footer_right = "ELYTRA • MEONIMAW"
+
     caption = (
         f"🛠 <b>ТЕСТ ДИЗАЙНА</b>\n"
-        f"ID: <code>{card_id}</code> | Редкость: <code>{rarity}</code>\n"
-        f"Арт: <code>{card_info.get('path')}</code>"
+        f"Карта: <b>{name}</b> (ID: <code>{card_id}</code>)\n"
+        f"Редкость: <code>{rarity}</code>\n"
+        f"Арт из папки: <code>{os.path.basename(card_path)}</code>"
     )
 
-    card_path = _resolve_card_image_path(card_info.get("path"))
-    if card_path:
-        try:
-            today_str = datetime.now().strftime("%d/%m")
-            footer_left = f"{today_str} • Mobile Legends"
-            footer_right = "ELYTRA • MEONIMAW"
-
-            rendered = await asyncio.to_thread(
-                _render_test_card_image,
-                card_path,
-                card_info["name"],
-                str(card_id),
-                role,
-                position,
-                rarity,
-                card_desc,
-                card_quote,
-                footer_left,
-                footer_right,
-            )
-            await msg.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
-            return
-        except Exception as e:
-            logger.error(f"Ошибка рендера тест-карты ({card_path}): {e}", exc_info=True)
-            await msg.reply_text(f"❌ Ошибка рендера: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
-            return
+    try:
+        rendered = await asyncio.to_thread(
+            _render_test_card_image,
+            card_path,
+            name,
+            str(card_id or "8"),
+            role,
+            position,
+            rarity,
+            card_desc,
+            card_quote,
+            footer_left,
+            footer_right,
+        )
+        await msg.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
+    except Exception as e:
+        logger.error(f"Ошибка рендера тест-карты ({card_path}): {e}", exc_info=True)
+        await msg.reply_text(f"❌ Ошибка рендера: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
 
 
 
