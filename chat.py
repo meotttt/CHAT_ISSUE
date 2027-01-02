@@ -10426,11 +10426,41 @@ def _render_test_card_image(
         plate_y0, plate_y1 = 988, 1064
 
     # 5. Звёзды редкости справа на уровне плашки
+    # 5. Звёзды редкости справа на уровне плашки (только актуальное количество)
     star_y = (plate_y0 + plate_y1) // 2
-    star_start_x = 640
-    for i in range(5):
-        color = (255, 255, 255, 255) if i < stars_cnt else (255, 255, 255, 65)
-        _draw_four_point_star(draw, star_start_x + i * 42, star_y, 16, fill=color)
+    star_step = 42
+    right_x = W - m - 44 - 16
+    star_start_x = right_x - (stars_cnt - 1) * star_step
+
+    if is_shiny:
+        # Яркие блестящие сине-голубые звёзды для limited
+        star_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(star_layer)
+        for i in range(stars_cnt):
+            sx = star_start_x + i * star_step
+            # Мягкое свечение (ореол)
+            for gr, ga in ((28, 32), (22, 58), (15, 95)):
+                sd.ellipse([sx - gr, star_y - gr, sx + gr, star_y + gr], fill=(*c2, ga))
+            # Светящаяся основа и яркое белое ядро
+            _draw_four_point_star(sd, sx, star_y, 22, fill=(*c2, 140))
+            _draw_four_point_star(sd, sx, star_y, 18, fill=(215, 248, 255, 240))
+            _draw_four_point_star(sd, sx, star_y, 13, fill=(255, 255, 255, 255))
+
+        # Дополнительные маленькие искорки вокруг ряда звёзд
+        for sp_x, sp_y, sp_r in (
+            (star_start_x - 16, star_y - 16, 6),
+            (star_start_x + 64, star_y + 18, 5),
+            (star_start_x + 148, star_y - 18, 6),
+            (right_x + 15, star_y + 14, 5),
+        ):
+            _draw_four_point_star(sd, sp_x, sp_y, sp_r, fill=(225, 252, 255, 235))
+
+        art = Image.alpha_composite(art, star_layer)
+        draw = ImageDraw.Draw(art, "RGBA")
+    else:
+        for i in range(stars_cnt):
+            sx = star_start_x + i * star_step
+            _draw_four_point_star(draw, sx, star_y, 16, fill=(255, 255, 255, 255))
 
     # 6. Плашка названия с градиентом по редкости
     plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
