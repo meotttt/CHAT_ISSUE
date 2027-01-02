@@ -175,7 +175,9 @@ HERO_GUESS_CARDS = {
 
 CARDS = {
     1: {"name": "Angela", "collection": "KISHIN DENSETSU", "points": 1500,
-        "path": os.path.join(PHOTO_BASE_PATH, "1.jpg")},
+        "path": os.path.join(PHOTO_BASE_PATH, "1.jpg"), "role": "SUPPORT",
+        "position": "роум", "description": "Сюда пишется основное описание карты. Если его убрать или оставить пустым, на картинке просто ничего не нарисуется.",
+        "quote": "«Короткая цитата под описанием»"},
     2: {"name": "Karrie", "collection": "KISHIN DENSETSU", "points": 1500,
         "path": os.path.join(PHOTO_BASE_PATH, "2.jpg")},
     3: {"name": "Lancelot", "collection": "KISHIN DENSETSU", "points": 1500,
