@@ -10285,37 +10285,42 @@ def _lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) ->
     )
 
 
-def _draw_bottom_diamond(
+def _draw_center_pixel_cat(
     draw: ImageDraw.ImageDraw,
     cx: int,
     cy: int,
-    c1: tuple[int, int, int],
-    c2: tuple[int, int, int],
+    scale: int = 2,
+    body_color=(255, 255, 255, 255),
+    eye_color=(16, 12, 24, 255),
 ):
-    """Рисует гранёный алмазик по центру нижней рамки."""
-    light = _lerp_color(c2, (255, 255, 255), 0.55)
-    mid = _lerp_color(c1, c2, 0.5)
-    dark = _lerp_color(c1, (35, 20, 60), 0.35)
+    """Рисует белого пиксельного котика с тёмными глазками по центру (cx, cy)."""
+    cat_matrix = [
+        "                 ##     ",
+        "         ##     ####    ",
+        "        ####   ######   ",
+        "       ###### ########  ",
+        "      ################# ",
+        "     ################## ",
+        "    ################### ",
+        "    ####EEE###EEE###### ",
+        "   #################### ",
+        "####################### ",
+        "###  ################## ",
+        " ##  ################## ",
+    ]
+    rows = len(cat_matrix)
+    cols = len(cat_matrix[0])
+    x0 = cx - (cols * scale) // 2
+    y0 = cy - (rows * scale) // 2
 
-    # Координаты вершин алмаза
-    top_l = (cx - 10, cy - 11)
-    top_r = (cx + 10, cy - 11)
-    mid_l = (cx - 16, cy - 2)
-    mid_c1 = (cx - 6, cy - 2)
-    mid_c2 = (cx + 6, cy - 2)
-    mid_r = (cx + 16, cy - 2)
-    bot = (cx, cy + 16)
-
-    # Верхние грани
-    draw.polygon([top_l, top_r, mid_c2, mid_c1], fill=(*light, 255))
-    draw.polygon([top_l, mid_c1, mid_l], fill=(*mid, 255))
-    draw.polygon([top_r, mid_r, mid_c2], fill=(*dark, 255))
-    # Нижние грани
-    draw.polygon([mid_l, mid_c1, bot], fill=(*mid, 255))
-    draw.polygon([mid_c1, mid_c2, bot], fill=(*light, 255))
-    draw.polygon([mid_c2, mid_r, bot], fill=(*dark, 255))
-    # Тонкая белая обводка
-    draw.line([top_l, top_r, mid_r, bot, mid_l, top_l], fill=(255, 255, 255, 235), width=2)
+    for r_idx, line in enumerate(cat_matrix):
+        for c_idx, ch in enumerate(line):
+            if ch == " ":
+                continue
+            color = eye_color if ch == "E" else body_color
+            px = x0 + c_idx * scale
+            py = y0 + r_idx * scale
+            draw.rectangle([px, py, px + scale - 1, py + scale - 1], fill=color)
 
 
 def _draw_pixel_cat_icon(draw: ImageDraw.ImageDraw, x0: int, y0: int, scale: int = 2, color=(255, 255, 255, 240)):
@@ -10355,8 +10360,6 @@ def _render_test_card_image(
     footer_left: str = "",
     footer_right: str = "ELYTRA • MEONIMAW",
 ) -> BytesIO:
-
-
     W, H = 900, 1200
 
     style = _get_rarity_style(rarity_raw)
@@ -10369,28 +10372,30 @@ def _render_test_card_image(
     art = Image.open(image_path).convert("RGBA")
     art = ImageOps.fit(art, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.25))
 
-    # 2. Нижнее затемнение для читаемости текста
+    # 2. Нижнее затемнение для читаемости текста и футера
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
     grad_start = int(H * 0.48)
     for y in range(grad_start, H):
         t = (y - grad_start) / (H - grad_start)
-        alpha = int(218 * (t ** 1.35))
+        alpha = int(225 * (t ** 1.3))
         od.line([(0, y), (W, y)], fill=(12, 10, 20, alpha))
     art = Image.alpha_composite(art, overlay)
 
-    # 3. Внутренняя скруглённая рамка с разрывом снизу под алмазик
+    # 3. Внутренняя скруглённая рамка (нижний край ПОДНЯТ выше текста футера)
     m = 32
+    frame_bottom = H - 82
     frame_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     fd = ImageDraw.Draw(frame_layer)
-    fd.rounded_rectangle([m, m, W - m, H - m], radius=36, outline=(255, 255, 255, 225), width=3)
-    fd.rectangle([W // 2 - 26, H - m - 10, W // 2 + 26, H - m + 10], fill=(0, 0, 0, 0))
+    fd.rounded_rectangle([m, m, W - m, frame_bottom], radius=36, outline=(255, 255, 255, 225), width=3)
+    # Разрыв по центру нижней линии под котика
+    fd.rectangle([W // 2 - 32, frame_bottom - 12, W // 2 + 32, frame_bottom + 12], fill=(0, 0, 0, 0))
     art = Image.alpha_composite(art, frame_layer)
 
     draw = ImageDraw.Draw(art, "RGBA")
 
-    # Алмазик по центру нижней рамки
-    _draw_bottom_diamond(draw, W // 2, H - m, c1, c2)
+    # Котик по центру нижней линии рамки (вместо алмаза)
+    _draw_center_pixel_cat(draw, W // 2, frame_bottom, scale=2)
 
     # 4. Двойной прозрачный круг в левом верхнем углу (без #)
     bx, by = 108, 108
@@ -10417,21 +10422,34 @@ def _render_test_card_image(
         stroke_fill=(255, 255, 255, 255),
     )
 
-    # Позиция плашки зависит от наличия описания и цитаты
+    # Позиция плашки с запасом над нижней линией рамки
     clean_desc = (description or "").strip()
     clean_quote = (quote or "").strip()
     if clean_desc and clean_quote:
-        plate_y0, plate_y1 = 830, 906
+        plate_y0, plate_y1 = 815, 891
     elif clean_desc or clean_quote:
-        plate_y0, plate_y1 = 910, 986
+        plate_y0, plate_y1 = 890, 966
     else:
-        plate_y0, plate_y1 = 988, 1064
+        plate_y0, plate_y1 = 975, 1051
 
-    # 5. Звёзды редкости справа на уровне плашки (ровно актуальное число)
+    # 5. Звёзды редкости справа на уровне плашки (+ полосы по обе стороны, если звёзд < 5)
     star_y = (plate_y0 + plate_y1) // 2
     star_step = 42
-    right_x = W - m - 44 - 16
-    star_start_x = right_x - (stars_cnt - 1) * star_step
+    zone_left = 598
+    zone_right = W - m - 10
+    center_x = (zone_left + zone_right) // 2
+    half_span = (stars_cnt - 1) * star_step / 2.0
+    star_start_x = center_x - half_span
+    star_end_x = center_x + half_span
+
+    if stars_cnt < 5:
+        line_gap = 26
+        left_line_end = int(star_start_x - line_gap)
+        right_line_start = int(star_end_x + line_gap)
+        if left_line_end > zone_left:
+            draw.line([(zone_left, star_y), (left_line_end, star_y)], fill=(255, 255, 255, 215), width=2)
+        if zone_right > right_line_start:
+            draw.line([(right_line_start, star_y), (zone_right, star_y)], fill=(255, 255, 255, 215), width=2)
 
     if is_shiny:
         star_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -10447,7 +10465,7 @@ def _render_test_card_image(
             (star_start_x - 16, star_y - 16, 6),
             (star_start_x + 64, star_y + 18, 5),
             (star_start_x + 148, star_y - 18, 6),
-            (right_x + 15, star_y + 14, 5),
+            (star_end_x + 15, star_y + 14, 5),
         ):
             _draw_four_point_star(sd, sp_x, sp_y, sp_r, fill=(225, 252, 255, 235))
         art = Image.alpha_composite(art, star_layer)
@@ -10539,20 +10557,16 @@ def _render_test_card_image(
         f_quote = _load_card_font(20, bold=False)
         draw.text((m + 44, dy), clean_quote, font=f_quote, fill=(220, 210, 235, 225))
 
-    # 11. Футер: Котик + дата/название слева, ELYTRA • MEONIMAW справа
+    # 11. Футер СТРОГО НИЖЕ нижней границы рамки
     f_foot = _load_card_font(20, bold=True)
-    cat_x = m + 44
-    cat_y = H - m - 44
-    _draw_pixel_cat_icon(draw, cat_x, cat_y, scale=2, color=(255, 255, 255, 240))
-
+    footer_y = frame_bottom + 28
     if footer_left:
-        draw.text((cat_x + 62, H - m - 40), footer_left, font=f_foot, fill=(255, 255, 255, 235))
-
+        draw.text((m + 18, footer_y), footer_left, font=f_foot, fill=(255, 255, 255, 235))
     if footer_right:
         rw = draw.textlength(footer_right, font=f_foot)
-        draw.text((W - m - 44 - rw, H - m - 40), footer_right, font=f_foot, fill=(255, 255, 255, 235))
+        draw.text((W - m - 18 - rw, footer_y), footer_right, font=f_foot, fill=(255, 255, 255, 235))
 
-    # Сохраняем в RGB без прозрачности — белых уголков больше не будет
+    # Сохраняем в RGB без прозрачности — белых уголков нет
     buf = BytesIO()
     art.convert("RGB").save(buf, format="PNG")
     buf.seek(0)
