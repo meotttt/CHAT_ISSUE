@@ -10191,15 +10191,21 @@ def _load_card_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | I
                 pass
     return ImageFont.load_default()
 
-def _find_pixel_card_path(fallback_path: str | None = None) -> str | None:
-    """Ищет первую картинку в папке 'пиксели' (или возвращает fallback_path)."""
+def _resolve_card_image_path(card_path: str | None) -> str | None:
+    if card_path:
+        for candidate in (card_path, os.path.join("/app", card_path.lstrip("/"))):
+            if os.path.isfile(candidate):
+                return candidate
+    # Запасной вариант, если у карты нет своего файла
     for folder in ("пиксели", "assets/пиксели", "/app/пиксели"):
         if os.path.isdir(folder):
-            for fname in sorted(os.listdir(folder)):
-                if fname.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                    return os.path.join(folder, fname)
-    if fallback_path and os.path.exists(fallback_path):
-        return fallback_path
+            files = [
+                os.path.join(folder, f)
+                for f in sorted(os.listdir(folder))
+                if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+            ]
+            if files:
+                return random.choice(files)
     return None
 
 def _draw_four_point_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, fill=(255, 255, 255, 255)):
@@ -10376,18 +10382,17 @@ def _render_test_card_image(
         od.line([(0, y), (W, y)], fill=(12, 10, 20, alpha))
     art = Image.alpha_composite(art, overlay)
 
-    # 3. Внутренняя скруглённая рамка с аккуратным разрывом снизу под алмазик
+    # 3. Внутренняя скруглённая рамка с разрывом снизу под алмазик
     m = 32
     frame_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     fd = ImageDraw.Draw(frame_layer)
     fd.rounded_rectangle([m, m, W - m, H - m], radius=36, outline=(255, 255, 255, 225), width=3)
-    # Очищаем небольшой промежуток по центру нижней линии под алмазик
     fd.rectangle([W // 2 - 26, H - m - 10, W // 2 + 26, H - m + 10], fill=(0, 0, 0, 0))
     art = Image.alpha_composite(art, frame_layer)
 
     draw = ImageDraw.Draw(art, "RGBA")
 
-    # Алмазик внизу по центру
+    # Алмазик по центру нижней рамки
     _draw_bottom_diamond(draw, W // 2, H - m, c1, c2)
 
     # 4. Двойной прозрачный круг в левом верхнем углу (без #)
@@ -10415,7 +10420,7 @@ def _render_test_card_image(
         stroke_fill=(255, 255, 255, 255),
     )
 
-    # Если описания и цитаты нет — сдвигаем плашку ниже к футеру
+    # Позиция плашки зависит от наличия описания и цитаты
     clean_desc = (description or "").strip()
     clean_quote = (quote or "").strip()
     if clean_desc and clean_quote:
@@ -10425,28 +10430,22 @@ def _render_test_card_image(
     else:
         plate_y0, plate_y1 = 988, 1064
 
-    # 5. Звёзды редкости справа на уровне плашки
-    # 5. Звёзды редкости справа на уровне плашки (только актуальное количество)
+    # 5. Звёзды редкости справа на уровне плашки (ровно актуальное число)
     star_y = (plate_y0 + plate_y1) // 2
     star_step = 42
     right_x = W - m - 44 - 16
     star_start_x = right_x - (stars_cnt - 1) * star_step
 
     if is_shiny:
-        # Яркие блестящие сине-голубые звёзды для limited
         star_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         sd = ImageDraw.Draw(star_layer)
         for i in range(stars_cnt):
             sx = star_start_x + i * star_step
-            # Мягкое свечение (ореол)
             for gr, ga in ((28, 32), (22, 58), (15, 95)):
                 sd.ellipse([sx - gr, star_y - gr, sx + gr, star_y + gr], fill=(*c2, ga))
-            # Светящаяся основа и яркое белое ядро
             _draw_four_point_star(sd, sx, star_y, 22, fill=(*c2, 140))
             _draw_four_point_star(sd, sx, star_y, 18, fill=(215, 248, 255, 240))
             _draw_four_point_star(sd, sx, star_y, 13, fill=(255, 255, 255, 255))
-
-        # Дополнительные маленькие искорки вокруг ряда звёзд
         for sp_x, sp_y, sp_r in (
             (star_start_x - 16, star_y - 16, 6),
             (star_start_x + 64, star_y + 18, 5),
@@ -10454,7 +10453,6 @@ def _render_test_card_image(
             (right_x + 15, star_y + 14, 5),
         ):
             _draw_four_point_star(sd, sp_x, sp_y, sp_r, fill=(225, 252, 255, 235))
-
         art = Image.alpha_composite(art, star_layer)
         draw = ImageDraw.Draw(art, "RGBA")
     else:
@@ -10473,7 +10471,6 @@ def _render_test_card_image(
         a = int(230 * (1.0 - t ** 2.15))
         pd.line([(x, plate_y0), (x, plate_y1)], fill=(*rgb, a))
 
-    # Для limited — добавляем мягкий глянцевый блик и искорки
     if is_shiny:
         shine_polys = [
             [(m + 90, plate_y0), (m + 145, plate_y0), (m + 95, plate_y1), (m + 40, plate_y1)],
@@ -10499,7 +10496,6 @@ def _render_test_card_image(
         pw = (tb[2] - tb[0]) + 28
         ph = 29
         if i == 0:
-            # Градиентная заливка для тега роли
             tag_bg = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
             tgd = ImageDraw.Draw(tag_bg)
             for gx in range(pw):
@@ -10521,7 +10517,7 @@ def _render_test_card_image(
     draw.text((m + 44, plate_y0 + 11), title, font=f_title, fill=(255, 255, 255, 255))
 
     # 9. Описание (только если передано)
-    dy = plate_y1 + 18
+    dy = plate_y1 + 20
     if clean_desc:
         f_desc = _load_card_font(22, bold=False)
         words = clean_desc.split()
@@ -10538,31 +10534,32 @@ def _render_test_card_image(
         for line in lines[:3]:
             draw.text((m + 44, dy), line, font=f_desc, fill=(240, 236, 248, 245))
             dy += 29
-        dy += 10
+        # Пустая строка перед цитатой
+        dy += 28
 
     # 10. Цитата (только если передана)
     if clean_quote:
         f_quote = _load_card_font(20, bold=False)
-        draw.text((m + 44, dy), clean_quote, font=f_quote, fill=(220, 210, 235, 220))
+        draw.text((m + 44, dy), clean_quote, font=f_quote, fill=(220, 210, 235, 225))
 
-    # 11. Футер: Котик + Дата (день.месяц) слева, ELYTRA справа
-    f_foot = _load_card_font(21, bold=True)
+    # 11. Футер: Котик + дата/название слева, ELYTRA • MEONIMAW справа
+    f_foot = _load_card_font(20, bold=True)
     cat_x = m + 44
-    cat_y = H - m - 42
+    cat_y = H - m - 44
     _draw_pixel_cat_icon(draw, cat_x, cat_y, scale=2, color=(255, 255, 255, 240))
 
-    date_x = cat_x + 62
-    draw.text((date_x, H - m - 38), date_str, font=f_foot, fill=(255, 255, 255, 235))
+    if footer_left:
+        draw.text((cat_x + 62, H - m - 40), footer_left, font=f_foot, fill=(255, 255, 255, 235))
 
-    rw = draw.textlength(footer_right, font=f_foot)
-    draw.text((W - m - 44 - rw, H - m - 38), footer_right, font=f_foot, fill=(255, 255, 255, 235))
+    if footer_right:
+        rw = draw.textlength(footer_right, font=f_foot)
+        draw.text((W - m - 44 - rw, H - m - 40), footer_right, font=f_foot, fill=(255, 255, 255, 235))
 
-    # Сохраняем в RGB без прозрачных углов, чтобы Telegram не делал их белыми
+    # Сохраняем в RGB без прозрачности — белых уголков больше не будет
     buf = BytesIO()
     art.convert("RGB").save(buf, format="PNG")
     buf.seek(0)
     return buf
-
 async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     action, owner_id_str = query.data.split(":", 1)
