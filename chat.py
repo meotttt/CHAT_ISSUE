@@ -14197,11 +14197,13 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         elif message_text_lower == 'моя инфа':
             await update.message.reply_text(f'Ваш ID: {user.id}', parse_mode=ParseMode.HTML)
             return
-    clean_text = text.strip().lower()
+    univ_msg = update.effective_message
+    univ_user = update.effective_user
+    clean_text = univ_msg.text.strip().lower() if (univ_msg and univ_msg.text) else ""
 
     # 1. КОМАНДА: МОЯ ВСЕЛЕННАЯ
-    if clean_text in ("моя вселенная", "/universe", "вселенная"):
-        cur_key = await asyncio.to_thread(_get_user_universe_db, user.id)
+    if univ_user and clean_text in ("моя вселенная", "/universe", "вселенная"):
+        cur_key = await asyncio.to_thread(_get_user_universe_db, univ_user.id)
         if cur_key and cur_key in CARD_UNIVERSES:
             u_info = CARD_UNIVERSES[cur_key]
             status_text = f"{u_info['emoji']} <b>{u_info['title']}</b>"
@@ -14216,50 +14218,46 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("🔄 Сменить вселенную", callback_data="univ:menu")]
         ])
-        await message.reply_text(text_msg, parse_mode=ParseMode.HTML, reply_markup=kb)
-        return True
+        await univ_msg.reply_text(text_msg, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
 
     # 2. ПРЯМЫЕ КОМАНДЫ (не меняют дефолтную вселенную)
-    # Если написали конкретно "моба", "лав иска" или "абусс"
     direct_universe = None
-    for u_key, u_data in CARD_UNIVERSES.items():
-        if clean_text in u_data["triggers"]:
-            direct_universe = u_key
-            break
+    if univ_user and clean_text:
+        for u_key, u_data in CARD_UNIVERSES.items():
+            if clean_text in u_data["triggers"]:
+                direct_universe = u_key
+                break
 
     if direct_universe:
-        # Выдаем карту напрямую из выбранной вселенной
         await give_card_by_universe(update, context, direct_universe)
-        return True
+        return
 
     # 3. ОБЩАЯ КОМАНДА: КАРТА / КАРТУ
-    if clean_text in ("карта", "карту", "/card"):
-        user_universe = await asyncio.to_thread(_get_user_universe_db, user.id)
+    if univ_user and clean_text in ("карта", "карту", "/card"):
+        user_universe = await asyncio.to_thread(_get_user_universe_db, univ_user.id)
 
-        # Если вселенная еще НЕ выбрана:
         if not user_universe or user_universe not in CARD_UNIVERSES:
-            if message.chat.type in ("group", "supergroup"):
+            if univ_msg.chat.type in ("group", "supergroup"):
                 bot_username = context.bot.username or "ElytraMLbot"
                 kb = InlineKeyboardMarkup([
                     [InlineKeyboardButton("🌌 Выбрать вселенную в ЛС", url=f"https://t.me/{bot_username}?start=universe")]
                 ])
-                await message.reply_text(
-                    f"@{user.username or user.first_name}, вы ещё не выбрали свою вселенную карт!\n"
+                await univ_msg.reply_text(
+                    f"@{univ_user.username or univ_user.first_name}, вы ещё не выбрали свою вселенную карт!\n"
                     f"Нажмите кнопку ниже, чтобы выбрать её в личных сообщениях с ботом:",
                     reply_markup=kb,
                 )
             else:
-                # Если команду написали прямо в ЛС
-                await message.reply_text(
+                await univ_msg.reply_text(
                     "<b>🌌 Выберите вселенную для получения карт:</b>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=_build_universe_picker_markup(),
                 )
-            return True
+            return
 
-        # Если вселенная уже выбрана — выдаем карту из неё
         await give_card_by_universe(update, context, user_universe)
-        return True
+        return
 
 
 COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
