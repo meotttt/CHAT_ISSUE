@@ -10175,7 +10175,177 @@ async def ask_set_name_confirm(update: Update, context: ContextTypes.DEFAULT_TYP
         f"<b>🔖 Добавить ник «{safe_name}» в аккаунт?</b>",
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,)
+def _load_card_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = [
+        # Положи сюда свой шрифт с кириллицей, если хочешь 100% совпадение стиля
+        "assets/fonts/Montserrat-Bold.ttf" if bold else "assets/fonts/Montserrat-Regular.ttf",
+        "Montserrat-Bold.ttf" if bold else "Montserrat-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
 
+def _find_pixel_card_path(fallback_path: str | None = None) -> str | None:
+    """Ищет первую картинку в папке 'пиксели' (или возвращает fallback_path)."""
+    for folder in ("пиксели", "assets/пиксели", "/app/пиксели"):
+        if os.path.isdir(folder):
+            for fname in sorted(os.listdir(folder)):
+                if fname.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    return os.path.join(folder, fname)
+    if fallback_path and os.path.exists(fallback_path):
+        return fallback_path
+    return None
+
+def _draw_four_point_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, fill=(255, 255, 255, 255)):
+    """Рисует 4-лучевую звёздочку как на референсе."""
+    inner = r * 0.28
+    pts = [
+        (cx, cy - r),
+        (cx + inner, cy - inner),
+        (cx + r, cy),
+        (cx + inner, cy + inner),
+        (cx, cy + r),
+        (cx - inner, cy + inner),
+        (cx - r, cy),
+        (cx - inner, cy - inner),
+    ]
+    draw.polygon(pts, fill=fill)
+
+def _render_test_card_image(
+    image_path: str,
+    title: str,
+    tag_left: str,
+    tag_right: str,
+    points_badge: str,
+    description: str,
+    quote: str,
+    footer_left: str,
+    footer_right: str = "© ElytraMLbot",
+    stars: int = 5,
+    accent_color: tuple[int, int, int] = (196, 108, 162),
+) -> BytesIO:
+    W, H = 1024, 1024
+    radius = 54
+
+    # 1. Основа: загружаем арт и кадрируем под 1024x1024
+    art = Image.open(image_path).convert("RGBA")
+    art = ImageOps.fit(art, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.25))
+
+    # 2. Нижний тёмный градиент для читаемости текста
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    grad_start = int(H * 0.48)
+    for y in range(grad_start, H):
+        t = (y - grad_start) / (H - grad_start)
+        alpha = int(215 * (t ** 1.35))
+        od.line([(0, y), (W, y)], fill=(14, 10, 24, alpha))
+    art = Image.alpha_composite(art, overlay)
+
+    draw = ImageDraw.Draw(art, "RGBA")
+
+    # 3. Тонкая внутренняя рамка со скруглением
+    m = 34
+    draw.rounded_rectangle([m, m, W - m, H - m], radius=36, outline=(255, 255, 255, 220), width=3)
+
+    # 4. Круглый бейдж с числом (очками) в левом верхнем углу
+    bx, by, br = 96, 96, 52
+    draw.ellipse([bx - br - 5, by - br - 5, bx + br + 5, by + br + 5], fill=(18, 12, 28, 170), outline=(255, 255, 255, 235), width=3)
+    draw.ellipse([bx - br + 3, by - br + 3, bx + br - 3, by + br - 3], outline=(255, 255, 255, 190), width=2)
+    f_badge = _load_card_font(54, bold=True)
+    bbox = draw.textbbox((0, 0), points_badge, font=f_badge)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text((bx - tw / 2, by - th / 2 - 6), points_badge, font=f_badge, fill=(255, 255, 255, 255))
+
+    # 5. Вертикальная капсула с 3 звёздочками под бейджем
+    pill_x0, pill_y0, pill_x1, pill_y1 = 74, 168, 118, 304
+    draw.rounded_rectangle([pill_x0, pill_y0, pill_x1, pill_y1], radius=22, fill=(18, 12, 28, 160), outline=(255, 255, 255, 230), width=3)
+    for sy in (200, 236, 272):
+        _draw_four_point_star(draw, 96, sy, 12, fill=(255, 255, 255, 255))
+
+    # 6. Звёзды редкости справа над описанием
+    star_y = 748
+    star_start_x = 768
+    for i in range(5):
+        color = (255, 255, 255, 255) if i < stars else (255, 255, 255, 75)
+        _draw_four_point_star(draw, star_start_x + i * 44, star_y, 17, fill=color)
+
+    # 7. Розово-фиолетовая плашка названия (с плавным исчезновением вправо)
+    plate_y0, plate_y1 = 712, 784
+    plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(plate)
+    plate_end_x = 690
+    for x in range(m, plate_end_x):
+        t = (x - m) / (plate_end_x - m)
+        a = int(215 * (1.0 - t ** 2.2))
+        pd.line([(x, plate_y0), (x, plate_y1)], fill=(*accent_color, a))
+    art = Image.alpha_composite(art, plate)
+    draw = ImageDraw.Draw(art, "RGBA")
+
+    # 8. Два маленьких тега над плашкой (как FLOWER / TRAVELLER)
+    f_tag = _load_card_font(20, bold=True)
+    tx = m + 36
+    ty = plate_y0 - 38
+    for i, tag_txt in enumerate((tag_left.upper(), tag_right.upper())):
+        if not tag_txt:
+            continue
+        tb = draw.textbbox((0, 0), tag_txt, font=f_tag)
+        pw = (tb[2] - tb[0]) + 28
+        ph = 30
+        bg_fill = (*accent_color, 235) if i == 0 else (255, 255, 255, 240)
+        txt_fill = (255, 255, 255, 255) if i == 0 else (160, 72, 128, 255)
+        draw.rounded_rectangle([tx, ty, tx + pw, ty + ph], radius=15, fill=bg_fill)
+        draw.text((tx + 14, ty + 4), tag_txt, font=f_tag, fill=txt_fill)
+        tx += pw + 10
+
+    # 9. Название карты на плашке
+    f_title = _load_card_font(44, bold=True)
+    draw.text((m + 52, plate_y0 + 11), title, font=f_title, fill=(255, 255, 255, 255))
+
+    # 10. Описание (с переносом строк)
+    f_desc = _load_card_font(22, bold=False)
+    words = description.split()
+    lines, cur = [], ""
+    for w in words:
+        test_line = f"{cur} {w}".strip()
+        if draw.textlength(test_line, font=f_desc) <= 780:
+            cur = test_line
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    dy = 804
+    for line in lines[:3]:
+        draw.text((m + 52, dy), line, font=f_desc, fill=(240, 236, 248, 245))
+        dy += 30
+
+    # 11. Цитата
+    f_quote = _load_card_font(21, bold=False)
+    if quote:
+        draw.text((m + 52, 902), quote, font=f_quote, fill=(225, 215, 240, 225))
+
+    # 12. Футер (низ карточки)
+    f_foot = _load_card_font(20, bold=True)
+    draw.text((m + 52, H - m - 36), footer_left, font=f_foot, fill=(255, 255, 255, 235))
+    rw = draw.textlength(footer_right, font=f_foot)
+    draw.text((W - m - 52 - rw, H - m - 36), footer_right, font=f_foot, fill=(255, 255, 255, 235))
+
+    # 13. Внешнее скругление всей карточки
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W, H], radius=radius, fill=255)
+    out_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    out_img.paste(art, (0, 0), mask=mask)
+
+    buf = BytesIO()
+    out_img.save(buf, format="PNG")
+    buf.seek(0)
+    return buf
 
 async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -10206,6 +10376,8 @@ async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAUL
         f"<b>👾 Ник изменен на {safe_name}</b>",
         parse_mode=ParseMode.HTML, )
     logger.info(f"set_name_confirm_callback: Ник пользователя {owner_id} изменен на '{new_name}'.")
+
+
 async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, card_arg: str = ""):
     msg = update.effective_message
     user = update.effective_user
@@ -10276,19 +10448,32 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     )
     # === КОНЕЦ ЗОНЫ ДИЗАЙНА ===
 
-    card_path = card_info.get("path")
+    card_path = _find_pixel_card_path(card_info.get("path"))
     if card_path:
         try:
-            with open(card_path, "rb") as photo:
-                await msg.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
+            rendered = await asyncio.to_thread(
+                _render_test_card_image,
+                card_path,
+                card_info["name"],
+                raw_collection_name or "COMMON",
+                rarity,
+                str(gained_points),
+                f"Редкость: {rarity}. БО: {gained_bo}. Алмазы: {dia_reward}.",
+                f"«{card_info['name']}» — тестовый макет рамки",
+                f"01/31 • {(raw_collection_name or 'COMMON').upper()}",
+                "© ElytraMLbot",
+                5 if "legend" in rarity.lower() else 4,
+            )
+            await msg.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
             return
         except Exception as e:
-            logger.error(f"Ошибка предпросмотра фото тест-карты ({card_path}): {e}")
+            logger.error(f"Ошибка рендера тест-карты ({card_path}): {e}", exc_info=True)
 
     await msg.reply_text(
         f"[без фото] ID: <code>{html.escape(str(card_id))}</code>\n\n{caption}",
         parse_mode=ParseMode.HTML,
     )
+
 
 
 async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, force: bool = False):
