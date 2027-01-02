@@ -13899,16 +13899,19 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
             return
 
     if context.args and context.args[0] == "universe":
-        text = (
-            "<b>🌌 Выбор вселенной карт</b>\n\n"
-            "Выберите вселенную, из которой бот будет выдавать вам карты по команде <code>карта</code>:"
-        )
-        await message.reply_text(
-            text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=_build_universe_picker_markup(),
-        )
+        msg = update.effective_message
+        if msg:
+            text = (
+                "<b>🌌 Выбор вселенной карт</b>\n\n"
+                "Выберите вселенную, из которой бот будет выдавать вам карты по команде <code>карта</code>:"
+            )
+            await msg.reply_text(
+                text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=_build_universe_picker_markup(),
+            )
         return
+
 
     
     if context.args and context.args[0] == "poll_reg":
