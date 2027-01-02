@@ -2373,6 +2373,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
     chat_id = message.chat.id
     actor = message.from_user
     # 0.5 ВАРН ЛИСТ / ПРЕД ЛИСТ
+    # 0.5 ВАРН ЛИСТ / ПРЕД ЛИСТ
     if re.match(r"^(?:(?:варн|пред)\s*лист|/warnlist)(?:@[A-Za-z0-9_]+)?$", text, flags=re.IGNORECASE):
         if not await _check_mod_cmd_access(context.bot, chat_id, actor.id, "warn", "helper"):
             return True
@@ -2380,7 +2381,10 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         warn_limit = int(cfg.get("warn_limit", 3))
         rows = await asyncio.to_thread(_list_warns_with_reason_db, chat_id)
         if not rows:
-            await message.reply_text("<tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> Активных предупреждений в чате нет.")
+            await message.reply_text(
+                "<tg-emoji emoji-id='5881702736843511327'>⚠️</tg-emoji> Активных предупреждений в чате нет",
+                parse_mode=ParseMode.HTML,
+            )
             return True
 
         grouped: dict[int, list[str | None]] = {}
@@ -2402,6 +2406,7 @@ async def handle_moderation_actions_command(update: Update, context: ContextType
         )
         return True
 
+    
 
     
     # 1. ВАРН / ПРЕД
