@@ -10218,22 +10218,104 @@ def _draw_four_point_star(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: fl
     draw.polygon(pts, fill=fill)
 
 RARITY_STYLE_MAP = {
-    "common": {"stars": 1, "color": (120, 135, 155)},
-    "regular card": {"stars": 1, "color": (120, 135, 155)},
-    "rare": {"stars": 2, "color": (45, 145, 235)},
-    "epic": {"stars": 4, "color": (165, 75, 225)},
-    "legendary": {"stars": 5, "color": (235, 160, 40)},
+    "regular card": {
+        "stars": 1,
+        "c1": (72, 187, 120),     # зелёная
+        "c2": (72, 187, 120),
+        "shiny": False,
+    },
+    "rare card": {
+        "stars": 2,
+        "c1": (56, 178, 245),     # голубая
+        "c2": (56, 178, 245),
+        "shiny": False,
+    },
+    "exclusive card": {
+        "stars": 3,
+        "c1": (236, 98, 168),     # розовая
+        "c2": (236, 98, 168),
+        "shiny": False,
+    },
+    "epic card": {
+        "stars": 4,
+        "c1": (160, 82, 232),     # фиолетовая
+        "c2": (160, 82, 232),
+        "shiny": False,
+    },
+    "collectible card": {
+        "stars": 5,
+        "c1": (245, 138, 72),     # оранжево-розовая
+        "c2": (232, 94, 158),
+        "shiny": False,
+    },
+    "limited": {
+        "stars": 5,
+        "c1": (40, 140, 255),     # сине-голубая блестящая
+        "c2": (125, 235, 255),
+        "shiny": True,
+    },
 }
 
-def _get_rarity_style(rarity_raw: str) -> tuple[int, tuple[int, int, int]]:
+
+def _get_rarity_style(rarity_raw: str) -> dict:
     r = (rarity_raw or "").lower().strip()
-    if "legend" in r:
-        return 5, (235, 160, 40)
+    if r in RARITY_STYLE_MAP:
+        return RARITY_STYLE_MAP[r]
+    # Запасной поиск по частичному совпадению
+    if "limit" in r:
+        return RARITY_STYLE_MAP["limited"]
+    if "collect" in r:
+        return RARITY_STYLE_MAP["collectible card"]
     if "epic" in r:
-        return 4, (165, 75, 225)
+        return RARITY_STYLE_MAP["epic card"]
+    if "exclus" in r:
+        return RARITY_STYLE_MAP["exclusive card"]
     if "rare" in r:
-        return 2, (45, 145, 235)
-    return 1, (120, 135, 155)
+        return RARITY_STYLE_MAP["rare card"]
+    return RARITY_STYLE_MAP["regular card"]
+
+
+def _lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * t),
+        int(c1[1] + (c2[1] - c1[1]) * t),
+        int(c1[2] + (c2[2] - c1[2]) * t),
+    )
+
+
+def _draw_bottom_diamond(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    c1: tuple[int, int, int],
+    c2: tuple[int, int, int],
+):
+    """Рисует гранёный алмазик по центру нижней рамки."""
+    light = _lerp_color(c2, (255, 255, 255), 0.55)
+    mid = _lerp_color(c1, c2, 0.5)
+    dark = _lerp_color(c1, (35, 20, 60), 0.35)
+
+    # Координаты вершин алмаза
+    top_l = (cx - 10, cy - 11)
+    top_r = (cx + 10, cy - 11)
+    mid_l = (cx - 16, cy - 2)
+    mid_c1 = (cx - 6, cy - 2)
+    mid_c2 = (cx + 6, cy - 2)
+    mid_r = (cx + 16, cy - 2)
+    bot = (cx, cy + 16)
+
+    # Верхние грани
+    draw.polygon([top_l, top_r, mid_c2, mid_c1], fill=(*light, 255))
+    draw.polygon([top_l, mid_c1, mid_l], fill=(*mid, 255))
+    draw.polygon([top_r, mid_r, mid_c2], fill=(*dark, 255))
+    # Нижние грани
+    draw.polygon([mid_l, mid_c1, bot], fill=(*mid, 255))
+    draw.polygon([mid_c1, mid_c2, bot], fill=(*light, 255))
+    draw.polygon([mid_c2, mid_r, bot], fill=(*dark, 255))
+    # Тонкая белая обводка
+    draw.line([top_l, top_r, mid_r, bot, mid_l, top_l], fill=(255, 255, 255, 235), width=2)
+
 
 def _draw_pixel_cat_icon(draw: ImageDraw.ImageDraw, x0: int, y0: int, scale: int = 2, color=(255, 255, 255, 240)):
     """Рисует контурного пиксельного котика 1-в-1 по твоему образцу."""
@@ -10267,136 +10349,187 @@ def _render_test_card_image(
     role_tag: str,
     pos_tag: str,
     rarity_raw: str,
-    description: str,
-    quote: str,
-    date_str: str = "02.01.2027",
+    description: str = "",
+    quote: str = "",
+    date_str: str = "02.01",
     footer_right: str = "ELYTRA",
 ) -> BytesIO:
-    # Формат карточки 3:4
     W, H = 900, 1200
-    radius = 50
 
-    stars_cnt, accent_color = _get_rarity_style(rarity_raw)
+    style = _get_rarity_style(rarity_raw)
+    stars_cnt = style["stars"]
+    c1 = style["c1"]
+    c2 = style["c2"]
+    is_shiny = style["shiny"]
 
-    # 1. Загрузка и кадрирование арта под 900x1200
+    # 1. Загрузка и кадрирование арта под 900x1200 (без прозрачных углов)
     art = Image.open(image_path).convert("RGBA")
     art = ImageOps.fit(art, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.25))
 
-    # 2. Нижнее затемнение для текста
+    # 2. Нижнее затемнение для читаемости текста
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
-    grad_start = int(H * 0.45)
+    grad_start = int(H * 0.48)
     for y in range(grad_start, H):
         t = (y - grad_start) / (H - grad_start)
-        alpha = int(220 * (t ** 1.35))
+        alpha = int(218 * (t ** 1.35))
         od.line([(0, y), (W, y)], fill=(12, 10, 20, alpha))
     art = Image.alpha_composite(art, overlay)
 
+    # 3. Внутренняя скруглённая рамка с аккуратным разрывом снизу под алмазик
+    m = 32
+    frame_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(frame_layer)
+    fd.rounded_rectangle([m, m, W - m, H - m], radius=36, outline=(255, 255, 255, 225), width=3)
+    # Очищаем небольшой промежуток по центру нижней линии под алмазик
+    fd.rectangle([W // 2 - 26, H - m - 10, W // 2 + 26, H - m + 10], fill=(0, 0, 0, 0))
+    art = Image.alpha_composite(art, frame_layer)
+
     draw = ImageDraw.Draw(art, "RGBA")
 
-    # 3. Тонкая скруглённая рамка
-    m = 32
-    draw.rounded_rectangle([m, m, W - m, H - m], radius=34, outline=(255, 255, 255, 210), width=3)
+    # Алмазик внизу по центру
+    _draw_bottom_diamond(draw, W // 2, H - m, c1, c2)
 
-    # 4. Прозрачный круг в левом верхнем углу (НОМЕР КАРТЫ без #)
-    bx, by, br = 96, 96, 48
-    draw.ellipse(
-        [bx - br, by - br, bx + br, by + br],
-        fill=None,
-        outline=(255, 255, 255, 235),
-        width=3,
-    )
+    # 4. Двойной прозрачный круг в левом верхнем углу (без #)
+    bx, by = 108, 108
+    br_out, br_in = 58, 49
+    draw.ellipse([bx - br_out, by - br_out, bx + br_out, by + br_out], fill=None, outline=(255, 255, 255, 235), width=3)
+    draw.ellipse([bx - br_in, by - br_in, bx + br_in, by + br_in], fill=None, outline=(255, 255, 255, 215), width=2)
+
     num_txt = card_number_str.lstrip("#").strip()
-    font_size = 44 if len(num_txt) <= 2 else (34 if len(num_txt) == 3 else 26)
+    if len(num_txt) <= 2:
+        font_size = 54
+    elif len(num_txt) == 3:
+        font_size = 40
+    else:
+        font_size = 30
     f_badge = _load_card_font(font_size, bold=True)
-    bbox = draw.textbbox((0, 0), num_txt, font=f_badge)
+    bbox = draw.textbbox((0, 0), num_txt, font=f_badge, stroke_width=1)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text((bx - tw / 2, by - th / 2 - bbox[1]), num_txt, font=f_badge, fill=(255, 255, 255, 255))
+    draw.text(
+        (bx - tw / 2, by - th / 2 - bbox[1]),
+        num_txt,
+        font=f_badge,
+        fill=(255, 255, 255, 255),
+        stroke_width=1,
+        stroke_fill=(255, 255, 255, 255),
+    )
 
-    # 5. Звёзды редкости справа над описанием
-    star_y = 868
+    # Если описания и цитаты нет — сдвигаем плашку ниже к футеру
+    clean_desc = (description or "").strip()
+    clean_quote = (quote or "").strip()
+    if clean_desc and clean_quote:
+        plate_y0, plate_y1 = 830, 906
+    elif clean_desc or clean_quote:
+        plate_y0, plate_y1 = 910, 986
+    else:
+        plate_y0, plate_y1 = 988, 1064
+
+    # 5. Звёзды редкости справа на уровне плашки
+    star_y = (plate_y0 + plate_y1) // 2
     star_start_x = 640
     for i in range(5):
-        color = (255, 255, 255, 255) if i < stars_cnt else (255, 255, 255, 70)
+        color = (255, 255, 255, 255) if i < stars_cnt else (255, 255, 255, 65)
         _draw_four_point_star(draw, star_start_x + i * 42, star_y, 16, fill=color)
 
-    # 6. Плашка названия с адаптивным цветом редкости
-    plate_y0, plate_y1 = 830, 906
+    # 6. Плашка названия с градиентом по редкости
     plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(plate)
-    plate_end_x = 580
+    plate_end_x = 595
+    plate_w = plate_end_x - m
     for x in range(m, plate_end_x):
-        t = (x - m) / (plate_end_x - m)
-        a = int(220 * (1.0 - t ** 2.2))
-        pd.line([(x, plate_y0), (x, plate_y1)], fill=(*accent_color, a))
+        t = (x - m) / plate_w
+        rgb = _lerp_color(c1, c2, t)
+        a = int(230 * (1.0 - t ** 2.15))
+        pd.line([(x, plate_y0), (x, plate_y1)], fill=(*rgb, a))
+
+    # Для limited — добавляем мягкий глянцевый блик и искорки
+    if is_shiny:
+        shine_polys = [
+            [(m + 90, plate_y0), (m + 145, plate_y0), (m + 95, plate_y1), (m + 40, plate_y1)],
+            [(m + 245, plate_y0), (m + 280, plate_y0), (m + 230, plate_y1), (m + 195, plate_y1)],
+            [(m + 370, plate_y0), (m + 392, plate_y0), (m + 342, plate_y1), (m + 320, plate_y1)],
+        ]
+        for poly in shine_polys:
+            pd.polygon(poly, fill=(255, 255, 255, 62))
+        for sx, sy, sr in ((m + 315, plate_y0 + 18, 9), (m + 435, plate_y1 - 20, 7), (m + 175, plate_y0 + 22, 6)):
+            _draw_four_point_star(pd, sx, sy, sr, fill=(255, 255, 255, 220))
+
     art = Image.alpha_composite(art, plate)
     draw = ImageDraw.Draw(art, "RGBA")
 
-    # 7. Теги РОЛИ и ПОЗИЦИИ (Маг / Мид и т. д.)
+    # 7. Теги РОЛИ и ПОЗИЦИИ
     f_tag = _load_card_font(20, bold=True)
     tx = m + 32
-    ty = plate_y0 - 36
+    ty = plate_y0 - 38
     for i, tag_txt in enumerate((role_tag.upper(), pos_tag.upper())):
         if not tag_txt:
             continue
         tb = draw.textbbox((0, 0), tag_txt, font=f_tag)
-        pw = (tb[2] - tb[0]) + 26
-        ph = 28
-        bg_fill = (*accent_color, 240) if i == 0 else (255, 255, 255, 240)
-        txt_fill = (255, 255, 255, 255) if i == 0 else (20, 20, 30, 255)
-        draw.rounded_rectangle([tx, ty, tx + pw, ty + ph], radius=14, fill=bg_fill)
-        draw.text((tx + 13, ty + 3), tag_txt, font=f_tag, fill=txt_fill)
+        pw = (tb[2] - tb[0]) + 28
+        ph = 29
+        if i == 0:
+            # Градиентная заливка для тега роли
+            tag_bg = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+            tgd = ImageDraw.Draw(tag_bg)
+            for gx in range(pw):
+                col = _lerp_color(c1, c2, gx / max(1, pw - 1))
+                tgd.line([(gx, 0), (gx, ph)], fill=(*col, 245))
+            tmask = Image.new("L", (pw, ph), 0)
+            ImageDraw.Draw(tmask).rounded_rectangle([0, 0, pw, ph], radius=14, fill=255)
+            art.paste(tag_bg, (tx, ty), mask=tmask)
+            draw = ImageDraw.Draw(art, "RGBA")
+            txt_fill = (255, 255, 255, 255)
+        else:
+            draw.rounded_rectangle([tx, ty, tx + pw, ty + ph], radius=14, fill=(255, 255, 255, 242))
+            txt_fill = (20, 20, 30, 255)
+        draw.text((tx + 14, ty + 3), tag_txt, font=f_tag, fill=txt_fill)
         tx += pw + 10
 
     # 8. Название карты
-    f_title = _load_card_font(42, bold=True)
-    draw.text((m + 44, plate_y0 + 12), title, font=f_title, fill=(255, 255, 255, 255))
+    f_title = _load_card_font(44, bold=True)
+    draw.text((m + 44, plate_y0 + 11), title, font=f_title, fill=(255, 255, 255, 255))
 
-    # 9. Описание карты
-    f_desc = _load_card_font(22, bold=False)
-    words = description.split()
-    lines, cur = [], ""
-    for w in words:
-        test_line = f"{cur} {w}".strip()
-        if draw.textlength(test_line, font=f_desc) <= 700:
-            cur = test_line
-        else:
+    # 9. Описание (только если передано)
+    dy = plate_y1 + 18
+    if clean_desc:
+        f_desc = _load_card_font(22, bold=False)
+        words = clean_desc.split()
+        lines, cur = [], ""
+        for w in words:
+            test_line = f"{cur} {w}".strip()
+            if draw.textlength(test_line, font=f_desc) <= 740:
+                cur = test_line
+            else:
+                lines.append(cur)
+                cur = w
+        if cur:
             lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    dy = 924
-    for line in lines[:3]:
-        draw.text((m + 44, dy), line, font=f_desc, fill=(240, 236, 248, 245))
-        dy += 29
+        for line in lines[:3]:
+            draw.text((m + 44, dy), line, font=f_desc, fill=(240, 236, 248, 245))
+            dy += 29
+        dy += 10
 
-    # 10. Цитата
-    f_quote = _load_card_font(20, bold=False)
-    if quote:
-        draw.text((m + 44, 1022), quote, font=f_quote, fill=(220, 210, 235, 220))
+    # 10. Цитата (только если передана)
+    if clean_quote:
+        f_quote = _load_card_font(20, bold=False)
+        draw.text((m + 44, dy), clean_quote, font=f_quote, fill=(220, 210, 235, 220))
 
-    # 11. Футер: Котик + Дата слева, ELYTRA справа
+    # 11. Футер: Котик + Дата (день.месяц) слева, ELYTRA справа
     f_foot = _load_card_font(21, bold=True)
     cat_x = m + 44
-    cat_y = H - m - 40
+    cat_y = H - m - 42
     _draw_pixel_cat_icon(draw, cat_x, cat_y, scale=2, color=(255, 255, 255, 240))
 
-    # Подпись даты получения рядом с котиком
     date_x = cat_x + 62
     draw.text((date_x, H - m - 38), date_str, font=f_foot, fill=(255, 255, 255, 235))
 
-    # Надпись ELYTRA справа
     rw = draw.textlength(footer_right, font=f_foot)
     draw.text((W - m - 44 - rw, H - m - 38), footer_right, font=f_foot, fill=(255, 255, 255, 235))
 
-    # 12. Внешнее скругление карточки
-    mask = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W, H], radius=radius, fill=255)
-    out_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    out_img.paste(art, (0, 0), mask=mask)
-
+    # Сохраняем в RGB без прозрачных углов, чтобы Telegram не делал их белыми
     buf = BytesIO()
-    out_img.save(buf, format="PNG")
+    art.convert("RGB").save(buf, format="PNG")
     buf.seek(0)
     return buf
 
@@ -10507,29 +10640,26 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             role = card_info.get("role", "Маг")
             position = card_info.get("position", "Мид")
             today_date = datetime.now().strftime("%d.%m")
+            card_desc = (card_info.get("description") or "").strip()
+            card_quote = (card_info.get("quote") or "").strip()
 
             rendered = await asyncio.to_thread(
                 _render_test_card_image,
                 card_path,
                 card_info["name"],
-                str(card_id),       # Номер карты в кружочек
-                role,               # Тег 1: Роль
-                position,           # Тег 2: Позиция
-                rarity,             # Редкость (определяет цвет плашки и звёзды)
-                f"Редкость: {rarity}. Сила БО: {gained_bo}. Алмазов: {dia_reward}.",
-                f"«{card_info['name']}» — тестовый макет 3:4",
-                today_date,         # Дата под котиком
-                "ELYTRA",           # Текст справа внизу
+                str(card_id),
+                role,
+                position,
+                rarity,
+                card_desc,
+                card_quote,
+                today_date,
+                "ELYTRA",
             )
             await msg.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
             return
         except Exception as e:
             logger.error(f"Ошибка рендера тест-карты ({card_path}): {e}", exc_info=True)
-
-    await msg.reply_text(
-        f"[без фото] ID: <code>{html.escape(str(card_id))}</code>\n\n{caption}",
-        parse_mode=ParseMode.HTML,
-    )
 
 
 
