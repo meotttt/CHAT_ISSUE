@@ -10776,12 +10776,12 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, forc
             f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <b>БО •</b> {gained_bo}\n"
             f"<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  <b>Алмазы •</b> {dia_reward}" + (" [x5 🔥]" if is_repeat else "") + "\n"
                                                                                    f"\n{msg_type}" )
-try:
-    with open(card_info["path"], 'rb') as photo:
-        await update.message.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
-except Exception as e:
-    logger.error(f"Ошибка при отправке фото карты: {e}")
-    await update.message.reply_text(f"Вы получили карту: {card_info['name']}\n\n{caption}",
+    try:
+        with open(card_info["path"], 'rb') as photo:
+            await update.message.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
+    except Exception as e:
+        logger.error(f"Ошибка при отправке фото карты: {e}")
+        await update.message.reply_text(f"Вы получили карту: {card_info['name']}\n\n{caption}",
                                     parse_mode=ParseMode.HTML)
 
 async def get_unique_card_count_for_user(user_id):
