@@ -10235,21 +10235,22 @@ def _get_rarity_style(rarity_raw: str) -> tuple[int, tuple[int, int, int]]:
         return 2, (45, 145, 235)
     return 1, (120, 135, 155)
 
-def _draw_pixel_cat_icon(draw: ImageDraw.ImageDraw, x0: int, y0: int, scale: int = 2, color=(255, 255, 255, 235)):
-    """Рисует контурного пиксельного котика по твоему образцу."""
+def _draw_pixel_cat_icon(draw: ImageDraw.ImageDraw, x0: int, y0: int, scale: int = 2, color=(255, 255, 255, 240)):
+    """Рисует контурного пиксельного котика 1-в-1 по твоему образцу."""
     art_matrix = [
-        "                 #     ",
-        "        #       ###    ",
-        "       ###     #####   ",
-        "      # # #   # # # #  ",
-        "     #     # #       # ",
-        "    #                 #",
-        "   #                   #",
-        "  #     ##     ##       #",
-        " #                       #",
-        "#                         #",
-        "#  ###                    #",
-        " ##   ####################",
+        "                  ##      ",
+        "        ##       #  #     ",
+        "       #  #     # #  #    ",
+        "      # #  #   #  # # #   ",
+        "      # ##  ###   ### #   ",
+        "     #                #   ",
+        "    #                  #  ",
+        "   #                    # ",
+        "   #     ###     ###    # ",
+        "  #                      #",
+        "#####                    #",
+        "#    #                  # ",
+        " ##   ##################  ",
     ]
     for row_idx, line in enumerate(art_matrix):
         for col_idx, ch in enumerate(line):
@@ -10257,6 +10258,7 @@ def _draw_pixel_cat_icon(draw: ImageDraw.ImageDraw, x0: int, y0: int, scale: int
                 px = x0 + col_idx * scale
                 py = y0 + row_idx * scale
                 draw.rectangle([px, py, px + scale - 1, py + scale - 1], fill=color)
+
 
 def _render_test_card_image(
     image_path: str,
@@ -10296,14 +10298,20 @@ def _render_test_card_image(
     m = 32
     draw.rounded_rectangle([m, m, W - m, H - m], radius=34, outline=(255, 255, 255, 210), width=3)
 
-    # 4. Круг в левом верхнем углу (НОМЕР КАРТЫ)
-    bx, by, br = 92, 92, 48
-    draw.ellipse([bx - br - 4, by - br - 4, bx + br + 4, by + br + 4], fill=(16, 12, 24, 170), outline=(255, 255, 255, 230), width=3)
-    f_badge = _load_card_font(44, bold=True)
-    num_txt = card_number_str if card_number_str.startswith("#") else f"#{card_number_str}"
+    # 4. Прозрачный круг в левом верхнем углу (НОМЕР КАРТЫ без #)
+    bx, by, br = 96, 96, 48
+    draw.ellipse(
+        [bx - br, by - br, bx + br, by + br],
+        fill=None,
+        outline=(255, 255, 255, 235),
+        width=3,
+    )
+    num_txt = card_number_str.lstrip("#").strip()
+    font_size = 44 if len(num_txt) <= 2 else (34 if len(num_txt) == 3 else 26)
+    f_badge = _load_card_font(font_size, bold=True)
     bbox = draw.textbbox((0, 0), num_txt, font=f_badge)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text((bx - tw / 2, by - th / 2 - 5), num_txt, font=f_badge, fill=(255, 255, 255, 255))
+    draw.text((bx - tw / 2, by - th / 2 - bbox[1]), num_txt, font=f_badge, fill=(255, 255, 255, 255))
 
     # 5. Звёзды редкости справа над описанием
     star_y = 868
@@ -10374,7 +10382,7 @@ def _render_test_card_image(
     _draw_pixel_cat_icon(draw, cat_x, cat_y, scale=2, color=(255, 255, 255, 240))
 
     # Подпись даты получения рядом с котиком
-    date_x = cat_x + 58
+    date_x = cat_x + 62
     draw.text((date_x, H - m - 38), date_str, font=f_foot, fill=(255, 255, 255, 235))
 
     # Надпись ELYTRA справа
@@ -10498,7 +10506,7 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         try:
             role = card_info.get("role", "Маг")
             position = card_info.get("position", "Мид")
-            today_date = datetime.now().strftime("%d.%m.%Y")
+            today_date = datetime.now().strftime("%d.%m")
 
             rendered = await asyncio.to_thread(
                 _render_test_card_image,
