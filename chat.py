@@ -10776,56 +10776,13 @@ async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, forc
             f"<tg-emoji emoji-id='5266998105382895459'>🔥</tg-emoji> <b>БО •</b> {gained_bo}\n"
             f"<tg-emoji emoji-id='5267077867220547369'>🔥</tg-emoji>  <b>Алмазы •</b> {dia_reward}" + (" [x5 🔥]" if is_repeat else "") + "\n"
                                                                                    f"\n{msg_type}" )
-    # Определяем реальный путь к арту конкретной карты
-    raw_card_path = card_info.get("path", "")
-    card_path = None
-    if raw_card_path:
-        for candidate in (raw_card_path, os.path.join("/app", raw_card_path.lstrip("/"))):
-            if os.path.isfile(candidate):
-                card_path = candidate
-                break
-
-    if card_path:
-        role = (card_info.get("role") or "").strip()
-        position = (card_info.get("position") or "").strip()
-        card_desc = (card_info.get("description") or "").strip()
-        card_quote = (card_info.get("quote") or "").strip()
-
-        today_str = datetime.now().strftime("%d/%m")
-        col_title = raw_collection_name if is_real_collection else "Mobile Legends"
-        footer_left = f"{today_str} • {col_title}"
-        footer_right = "ELYTRA • MEONIMAW"
-
-        try:
-            rendered = await asyncio.to_thread(
-                _render_test_card_image,
-                card_path,
-                card_info["name"],
-                str(card_id),
-                role,
-                position,
-                rarity,
-                card_desc,
-                card_quote,
-                footer_left,
-                footer_right,
-            )
-            await update.message.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
-            return
-        except Exception as e:
-            logger.error(f"Ошибка рендера рамки карты {card_id} ({card_path}): {e}", exc_info=True)
-            # Запасной вариант: отправляем исходное фото, чтобы игрок не потерял карту
-            try:
-                with open(card_path, "rb") as photo:
-                    await update.message.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
-                return
-            except Exception as e2:
-                logger.error(f"Ошибка при отправке исходного фото карты {card_id}: {e2}")
-
-    await update.message.reply_text(
-        f"Вы получили карту: {card_info['name']}\n\n{caption}",
-        parse_mode=ParseMode.HTML,
-    )
+try:
+    with open(card_info["path"], 'rb') as photo:
+        await update.message.reply_photo(photo, caption=caption, parse_mode=ParseMode.HTML)
+except Exception as e:
+    logger.error(f"Ошибка при отправке фото карты: {e}")
+    await update.message.reply_text(f"Вы получили карту: {card_info['name']}\n\n{caption}",
+                                    parse_mode=ParseMode.HTML)
 
 async def get_unique_card_count_for_user(user_id):
     conn = None  
