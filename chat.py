@@ -10644,9 +10644,13 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         f"Арт: <code>{card_info.get('path')}</code>"
     )
 
-    card_path = _find_pixel_card_path(card_info.get("path"))
+    card_path = _resolve_card_image_path(card_info.get("path"))
     if card_path:
         try:
+            today_str = datetime.now().strftime("%d/%m")
+            footer_left = f"{today_str} • Mobile Legends"
+            footer_right = "ELYTRA • MEONIMAW"
+
             rendered = await asyncio.to_thread(
                 _render_test_card_image,
                 card_path,
@@ -10657,14 +10661,15 @@ async def test_card_preview(update: Update, context: ContextTypes.DEFAULT_TYPE, 
                 rarity,
                 card_desc,
                 card_quote,
-                today_date,
-                "ELYTRA",
+                footer_left,
+                footer_right,
             )
             await msg.reply_photo(rendered, caption=caption, parse_mode=ParseMode.HTML)
             return
         except Exception as e:
-            logger.error(f"Ошибка рендера тест-карты: {e}", exc_info=True)
-            await msg.reply_text(f"❌ Ошибка рендера: <code>{e}</code>", parse_mode=ParseMode.HTML)
+            logger.error(f"Ошибка рендера тест-карты ({card_path}): {e}", exc_info=True)
+            await msg.reply_text(f"❌ Ошибка рендера: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
+            return
 
 
 
