@@ -607,6 +607,131 @@ def _replace_cmd_placeholder(text: str, name: str, value: str) -> str:
     )
     return pattern.sub(lambda _: value, text)
 
+def init_card_universe_table():
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_card_universe (
+                    user_id BIGINT PRIMARY KEY,
+                    universe VARCHAR(64) NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_user_universe_db(user_id: int) -> str | None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT universe FROM user_card_universe WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cur.fetchone()
+            return row[0] if row else None
+    finally:
+        conn.close()
+
+CARD_UNIVERSES = {
+    "love_iska": {
+        "title": "Лав Иска",
+        "emoji": "💖",
+        "triggers": ("лав иска", "лависка", "/love_iska"),
+    },
+    "moba": {
+        "title": "Моба",
+        "emoji": "⚔️",
+        "triggers": ("моба", "/moba"),
+    },
+    "abyss": {
+        "title": "Абусс",
+        "emoji": "🌌",
+        "triggers": ("абусс", "абисс", "/abyss"),
+    },
+}
+async def handle_universe_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    query = update.callback_query
+    if not query or not query.data:
+        return False
+
+    data = query.data
+    user = query.from_user
+
+    if data == "univ:menu":
+        await query.answer()
+        cur_key = await asyncio.to_thread(_get_user_universe_db, user.id)
+        cur_name = CARD_UNIVERSES.get(cur_key, {}).get("title", "Не выбрана")
+        cur_emoji = CARD_UNIVERSES.get(cur_key, {}).get("emoji", "❓")
+        text = (
+            f"<b>🌌 Выбор вселенной карт</b>\n\n"
+            f"Текущая вселенная: <b>{cur_emoji} {cur_name}</b>\n\n"
+            f"Выберите вселенную, из которой вы хотите получать карты по команде <code>карта</code>:"
+        )
+        await query.edit_message_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=_build_universe_picker_markup(),
+        )
+        return True
+
+    if data.startswith("univ:set:"):
+        key = data.split(":", 2)[2]
+        if key not in CARD_UNIVERSES:
+            await query.answer("Неизвестная вселенная.", show_alert=True)
+            return True
+
+        await asyncio.to_thread(_set_user_universe_db, user.id, key)
+        u_info = CARD_UNIVERSES[key]
+        await query.answer(f"Вселенная установлена: {u_info['title']} ✅")
+
+        text = (
+            f"<blockquote>{u_info['emoji']} <b>Вселенная выбрана: {u_info['title']}</b></blockquote>\n"
+            f"└ Теперь по команде <code>карта</code> или <code>карту</code> вы будете получать карточки этой вселенной!\n\n"
+            f"<i>Вы всегда можете изменить её командой <code>моя вселенная</code>.</i>"
+        )
+        await query.edit_message_text(
+            text,
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    return False
+
+
+def _build_universe_picker_markup() -> InlineKeyboardMarkup:
+    buttons = []
+    for key, data in CARD_UNIVERSES.items():
+        buttons.append([
+            InlineKeyboardButton(
+                f"{data['emoji']} {data['title']}",
+                callback_data=f"univ:set:{key}",
+            )
+        ])
+    return InlineKeyboardMarkup(buttons)
+
+def _set_user_universe_db(user_id: int, universe: str) -> None:
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO user_card_universe (user_id, universe, updated_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (user_id) DO UPDATE
+                SET universe = EXCLUDED.universe,
+                    updated_at = NOW()
+                """,
+                (user_id, universe),
+            )
+        conn.commit()
+    finally:
+        conn.close()
 
 async def handle_custom_command_trigger(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.effective_message
@@ -10063,9 +10188,12 @@ async def set_name_confirm_callback(update: Update, context: ContextTypes.DEFAUL
     logger.info(f"set_name_confirm_callback: Ник пользователя {owner_id} изменен на '{new_name}'.")
 
 
-async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text: return
-    if update.message.text.lower().strip() != "моба": return
+async def mobba_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, force: bool = False):
+    if not update.message or not update.message.text:
+        return
+    if not force and update.message.text.lower().strip() != "моба":
+        return
+
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id
     register_moba_chat_activity(user_id, chat_id)
@@ -13770,6 +13898,17 @@ async def unified_start_command(update: Update, context: ContextTypes.DEFAULT_TY
                 await update.effective_message.reply_text("❌ Не удалось отправить правила.")
             return
 
+    if context.args and context.args[0] == "universe":
+        text = (
+            "<b>🌌 Выбор вселенной карт</b>\n\n"
+            "Выберите вселенную, из которой бот будет выдавать вам карты по команде <code>карта</code>:"
+        )
+        await message.reply_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=_build_universe_picker_markup(),
+        )
+        return
 
     
     if context.args and context.args[0] == "poll_reg":
@@ -13958,6 +14097,13 @@ async def check_hero_guess_answer(update: Update, context: ContextTypes.DEFAULT_
     }
     session["wake"].set()
     return True
+async def give_card_by_universe(update: Update, context: ContextTypes.DEFAULT_TYPE, universe_key: str):
+    if universe_key == "moba":
+        await mobba_handler(update, context, force=True)
+    elif universe_key == "love_iska":
+        await lav_iska(update, context)
+    elif universe_key == "abyss":
+        await update.effective_message.reply_text("🌌 Вселенная «Абусс» пока в разработке!")
 
 async def unified_text_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await handle_settings_input_text(update, context):
@@ -14051,6 +14197,71 @@ async def unified_text_message_handler(update: Update, context: ContextTypes.DEF
         elif message_text_lower == 'моя инфа':
             await update.message.reply_text(f'Ваш ID: {user.id}', parse_mode=ParseMode.HTML)
             return
+    clean_text = text.strip().lower()
+
+    # 1. КОМАНДА: МОЯ ВСЕЛЕННАЯ
+    if clean_text in ("моя вселенная", "/universe", "вселенная"):
+        cur_key = await asyncio.to_thread(_get_user_universe_db, user.id)
+        if cur_key and cur_key in CARD_UNIVERSES:
+            u_info = CARD_UNIVERSES[cur_key]
+            status_text = f"{u_info['emoji']} <b>{u_info['title']}</b>"
+        else:
+            status_text = "<i>не выбрана</i>"
+
+        text_msg = (
+            f"<blockquote>🌌 <b>Ваша карточная вселенная</b></blockquote>\n"
+            f"└ Текущая: {status_text}\n\n"
+            f"По команде <code>карта</code> вы получаете карты именно из этой вселенной."
+        )
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔄 Сменить вселенную", callback_data="univ:menu")]
+        ])
+        await message.reply_text(text_msg, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return True
+
+    # 2. ПРЯМЫЕ КОМАНДЫ (не меняют дефолтную вселенную)
+    # Если написали конкретно "моба", "лав иска" или "абусс"
+    direct_universe = None
+    for u_key, u_data in CARD_UNIVERSES.items():
+        if clean_text in u_data["triggers"]:
+            direct_universe = u_key
+            break
+
+    if direct_universe:
+        # Выдаем карту напрямую из выбранной вселенной
+        await give_card_by_universe(update, context, direct_universe)
+        return True
+
+    # 3. ОБЩАЯ КОМАНДА: КАРТА / КАРТУ
+    if clean_text in ("карта", "карту", "/card"):
+        user_universe = await asyncio.to_thread(_get_user_universe_db, user.id)
+
+        # Если вселенная еще НЕ выбрана:
+        if not user_universe or user_universe not in CARD_UNIVERSES:
+            if message.chat.type in ("group", "supergroup"):
+                bot_username = context.bot.username or "ElytraMLbot"
+                kb = InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🌌 Выбрать вселенную в ЛС", url=f"https://t.me/{bot_username}?start=universe")]
+                ])
+                await message.reply_text(
+                    f"@{user.username or user.first_name}, вы ещё не выбрали свою вселенную карт!\n"
+                    f"Нажмите кнопку ниже, чтобы выбрать её в личных сообщениях с ботом:",
+                    reply_markup=kb,
+                )
+            else:
+                # Если команду написали прямо в ЛС
+                await message.reply_text(
+                    "<b>🌌 Выберите вселенную для получения карт:</b>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_build_universe_picker_markup(),
+                )
+            return True
+
+        # Если вселенная уже выбрана — выдаем карту из неё
+        await give_card_by_universe(update, context, user_universe)
+        return True
+
+
 COMMAND_LIST_TEXT = """⚙️ <b>Основные команды</b>
 <b>👾 MOBA</b>
 /account — профиль, карты и сумка
@@ -14597,6 +14808,7 @@ async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     init_db()
     ensure_broadcast_tables()
+    init_card_universe_table()
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler(CommandHandler("gameworld", start_gameworld_round))
     application.add_handler( CommandHandler("emojiid", get_custom_emoji_id) )
